@@ -1,0 +1,9 @@
+packages:
+  - packages/*
+  - apps/*
+allowBuilds:
+  esbuild: true
+# pnpm holds back releases younger than a day; vite 8.4.2 (published 2026-12-08) was taken early. Remove this once
+# that date is a day behind: nothing else needs it.
+minimumReleaseAgeExclude:
+  - vite@8.4.2

@@ -1,0 +1,9 @@
+user:
+<user_query>
+write tests first
+</user_query>
+A:
+[Thinking] planning
+Sure, writing the tests.
+[Tool call] write_file
+[Tool result] ok

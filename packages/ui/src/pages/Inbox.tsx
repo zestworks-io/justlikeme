@@ -1,0 +1,630 @@
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { api } from '../api';
+import { CandidateCard, ConflictPair, CoveredRow, RelatedGroup } from '../components/CandidateCard';
+import { PlaybookSuggestion, type PlaybookSuggestionData } from '../components/PlaybookSuggestion';
+import { NotFollowedCard, StaleCard, staleReason } from '../components/RuleHealthCard';
+import { ConfirmBox, Empty, Icon, PageHead, Skeleton } from '../components/ui';
+import { decidedSummary, money, plural } from '../format';
+import { useConfig } from '../hooks/useConfig';
+import { BATCH, composeBatch, setBatch, setShowAll, startBatch, useBatch, type DecisionKind } from '../inboxBatch';
+import { t } from '../i18n';
+import { byEvidence, noteProjectScopes, quoteCount, playbookTitle, reviewOrder, scopeLabel, TYPE_LABEL, type Candidate, type DomainId, type NotFollowed, type Rule, type RuleHealth, type StaleRule, type Status } from '../types';
+
+/** A rule backed by this many quotes shows its count in bold. */
+const STRONG = 5;
+
+/** The list's sections, in order; every row opens in the detail pane. */
+type SectionId = 'playbooks' | 'clash' | 'unfollowed' | 'new' | 'covered' | 'stale' | 'waiting';
+/** One row in the list. */
+type Item =
+  | { key: string; kind: 'playbook'; s: PlaybookSuggestionData }
+  | { key: string; kind: 'pair'; newer: Candidate; older: Candidate }
+  | { key: string; kind: 'rule'; c: Candidate; section: 'clash' | 'new' | 'covered' | 'waiting' }
+  | { key: string; kind: 'unfollowed'; r: Rule; nf: NotFollowed }
+  | { key: string; kind: 'stale'; r: Rule; s: StaleRule };
+/** A run of rows under a heading; new rules have one per playbook. */
+type Group = { id: string; section: SectionId; title: string; items: Item[] };
+
+/** New rules by playbook, the biggest first; inside each, red lines then what was said most often. */
+function byPlaybook(xs: Candidate[]): [DomainId, Candidate[]][] {
+  const by = new Map<DomainId, Candidate[]>();
+  for (const c of xs) by.set(c.domain, [...(by.get(c.domain) ?? []), c]);
+  return [...by]
+    .map(([d, cs]) => [d, cs.sort(byEvidence)] as [DomainId, Candidate[]])
+    .sort((a, b) => b[1].length - a[1].length || playbookTitle(a[0]).localeCompare(playbookTitle(b[0])));
+}
+
+/** The flagged rules with the rules they are about (a rule deleted since is left out). */
+async function loadHealth(): Promise<{ unfollowed: { r: Rule; nf: NotFollowed }[]; stale: { r: Rule; s: StaleRule }[] }> {
+  const h = await api.get<RuleHealth & { rules?: Rule[] }>('/api/rule-health');
+  const rules = new Map((h.rules ?? []).map((r) => [r.id, r]));
+  return {
+    unfollowed: (h.notFollowed ?? []).flatMap((nf) => (rules.has(nf.ruleId) ? [{ r: rules.get(nf.ruleId)!, nf }] : [])),
+    stale: (h.stale ?? []).flatMap((s) => (rules.has(s.ruleId) ? [{ r: rules.get(s.ruleId)!, s }] : [])),
+  };
+}
+
+/**
+ * Everything waiting on you, as a list in groups (like a mail inbox): select a row to see it in full beside the list.
+ * New rules can be decided from the list itself (tick several, hover, or A / R), so the short ones need no click.
+ * Rules your agents don't follow, and rules gone stale, are decided here too (`onOpenPlaybooks`: to apply a change).
+ */
+export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSettings }: { status: Status | null; refreshStatus: () => void; onOpenPlaybooks: () => void; onOpenLearningSettings?: () => void }) {
+  const [cands, setCands] = useState<{ pending: Candidate[]; waiting?: Candidate[]; conflicts: [string, string][] } | null>(null);
+  const { cfg, put } = useConfig();
+  /** The "Decide for me" button: asking, then the outcome of the pass. */
+  const [deciding, setDeciding] = useState<'ask' | 'busy' | null>(null);
+  const [decided, setDecided] = useState<{ note?: string; error?: string } | null>(null);
+  // The outcome takes focus when it appears, so it is read out and focus is not lost with the box.
+  const decidedRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (decided?.note) decidedRef.current?.focus();
+  }, [decided?.note]);
+  const [suggested, setSuggested] = useState<PlaybookSuggestionData[]>([]);
+  const [health, setHealth] = useState<Awaited<ReturnType<typeof loadHealth>>>({ unfollowed: [], stale: [] });
+  /** A health decision changed a rule: the agents get it on the next Apply to agents. */
+  const [needsApply, setNeedsApply] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** The selected row, and on a narrow window whether its detail has the screen. */
+  const [sel, setSel] = useState<string | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  /** On a wide window the detail pane can be closed for a full-width list; selecting a row opens it again. */
+  const [paneClosed, setPaneClosed] = useState(() => {
+    try {
+      return localStorage.getItem('jlm-inbox-pane') === 'closed';
+    } catch {
+      return false;
+    }
+  });
+  const showPane = (on: boolean) => {
+    setDetailOpen(on);
+    setPaneClosed(!on);
+    try {
+      localStorage.setItem('jlm-inbox-pane', on ? 'open' : 'closed');
+    } catch {
+      /* per-viewer convenience only */
+    }
+  };
+  /** Folded groups, once the user folds or opens one; until then covered and waiting start folded (see below). */
+  const [foldedSet, setFolded] = useState<Set<string> | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [confirm, setConfirm] = useState<'reject' | 'merge' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** Where the selection was, so the row that takes a decided one's place is selected next. */
+  const lastAt = useRef(0);
+  const listRef = useRef<HTMLDivElement>(null);
+  /** The latest load: an older one that answers after it (a card's change racing a decision) is dropped. */
+  const loadSeq = useRef(0);
+
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    // Suggested playbooks come with the rules, so the list does not shift under the selection.
+    const [c, pbs, h] = await Promise.all([
+      api.get<{ pending: Candidate[]; waiting?: Candidate[]; conflicts: [string, string][] }>('/api/candidates'),
+      api.get<PlaybookSuggestionData[]>('/api/playbook-suggestions'),
+      loadHealth(),
+    ]);
+    if (seq !== loadSeq.current) return;
+    setSuggested(Array.isArray(pbs) ? pbs : []);
+    setHealth(h);
+    setCands(c);
+    // The sidebar's count follows on its own: every decision sends a "candidates" event, and App refreshes the status.
+  }, []);
+
+  useEffect(() => {
+    load().catch((e) => setLoadError((e as Error).message));
+  }, [load]);
+
+  // Learning pauses on a quota or sign-in error, or when it is turned off in Learning settings.
+  const paused = status?.jobs.find((j) => j.name === 'learn' && j.paused);
+  noteProjectScopes([...(cands?.pending ?? []), ...(cands?.waiting ?? [])].map((c) => c.scope));
+
+  // Members of a group point at their anchor (a combined rule, or an older same-habit group's lead): they are
+  // reviewed through it and never listed on their own.
+  const byId = new Map(cands?.pending.map((c) => [c.id, c]) ?? []);
+  const members = new Map<string, Candidate[]>();
+  for (const c of cands?.pending ?? []) if (c.relatedTo && c.relatedTo !== c.id && byId.has(c.relatedTo)) members.set(c.relatedTo, [...(members.get(c.relatedTo) ?? []), c]);
+  const grouped = new Set([...members.values()].flat().map((c) => c.id));
+  const inConflict = new Set(cands?.conflicts.flat() ?? []);
+  const units = reviewOrder(cands?.pending.filter((c) => !inConflict.has(c.id) && !grouped.has(c.id)) ?? []);
+  const clashes = units.filter((c) => c.conflictsRule);
+  const covered = units.filter((c) => !c.conflictsRule && c.similar);
+  const fresh = units.filter((c) => !c.conflictsRule && !c.similar);
+  const pairs = (cands?.conflicts ?? []).filter(([n, o]) => byId.get(n) && byId.get(o));
+  const waiting = [...(cands?.waiting ?? [])].sort((a, b) => b.confidence - a.confidence);
+
+  // Every decision waiting, in the order they are asked: contradictions, rules your agents don't follow, suggested
+  // playbooks, then new rules (red lines and the surest first, reviewOrder). The keys are the rows' keys.
+  const decisionList: { key: string; kind: DecisionKind }[] = [
+    ...pairs.map(([n]) => ({ key: `pair:${n}`, kind: 'clash' as const })), ...clashes.map((c) => ({ key: c.id, kind: 'clash' as const })),
+    ...health.unfollowed.map((x) => ({ key: `nf:${x.r.id}`, kind: 'unfollowed' as const })),
+    ...suggested.map((x) => ({ key: `pb:${x.id}`, kind: 'playbook' as const })), ...fresh.map((c) => ({ key: c.id, kind: 'rule' as const })),
+  ];
+  const decisionKeys = decisionList.map((d) => d.key);
+  const decisions = decisionKeys.length;
+  // 10 at a time (inboxBatch.ts): the batch is fixed when it starts, so what learning adds meanwhile waits for the
+  // next one, and finishing it is a moment of its own. "Show all" lists everything, as before.
+  const batch = useBatch();
+  /** Everything at once instead of ten at a time; shared with the sidebar badge (inboxBatch.ts). */
+  const showAll = batch.all;
+  const live = new Set(decisionKeys);
+  const batchKeys = batch.keys ?? composeBatch(decisionList);
+  const inBatch = new Set(batchKeys.filter((k) => live.has(k)));
+  const queued = decisions - inBatch.size;
+  // An Inbox of ten or fewer is listed as it is; once more than ten wait, batches go on until it is empty.
+  const batchMode = !showAll && (decisions > BATCH || batch.keys !== null);
+  const batchDone = batchMode && batch.keys !== null && !inBatch.size && decisions > 0;
+  useEffect(() => {
+    if (!cands) return;
+    if (showAll || !decisions) setBatch({ keys: null, left: null, quietAt: null, resting: false });
+    else if (batch.keys === null) {
+      if (decisions > BATCH) startBatch(composeBatch(decisionList));
+    } else {
+      setBatch({ left: inBatch.size });
+      // Finished, whether or not "Next" or "Done for now" is chosen: the badge counts only what arrives from here.
+      if (!inBatch.size && batch.quietAt === null) setBatch({ quietAt: decisions });
+    }
+  });
+  // The groups, in the order things need you: decisions first, then what only adds quotes.
+  const rule = (section: 'clash' | 'new' | 'covered' | 'waiting') => (c: Candidate): Item => ({ key: c.id, kind: 'rule', c, section });
+  const allGroups: Group[] = [
+    { id: 'playbooks', section: 'playbooks' as const, title: t('Suggested playbooks'), items: suggested.map((s): Item => ({ key: `pb:${s.id}`, kind: 'playbook', s })) },
+    {
+      id: 'clash', section: 'clash' as const, title: t('Contradictions'),
+      items: [...pairs.map(([n, o]): Item => ({ key: `pair:${n}`, kind: 'pair', newer: byId.get(n)!, older: byId.get(o)! })), ...clashes.map(rule('clash'))],
+    },
+    { id: 'unfollowed', section: 'unfollowed' as const, title: t('Not followed'), items: health.unfollowed.map((x): Item => ({ key: `nf:${x.r.id}`, kind: 'unfollowed', ...x })) },
+    ...byPlaybook(fresh).map(([d, cs]) => ({ id: `new:${d}`, section: 'new' as const, title: playbookTitle(d), items: cs.map(rule('new')) })),
+    { id: 'covered', section: 'covered' as const, title: t('Already covered'), items: covered.map(rule('covered')) },
+    { id: 'stale', section: 'stale' as const, title: t('Possibly stale'), items: health.stale.map((x): Item => ({ key: `st:${x.r.id}`, kind: 'stale', ...x })) },
+    { id: 'waiting', section: 'waiting' as const, title: t('Waiting for more evidence'), items: waiting.map(rule('waiting')) },
+  ].filter((g) => g.items.length);
+  // In a batch only its decisions are listed. What only adds quotes, may be stale or waits for more evidence stays
+  // below them, folded, as it is no decision of the batch's.
+  const isDecision = (g: Group) => g.section === 'playbooks' || g.section === 'clash' || g.section === 'unfollowed' || g.section === 'new';
+  const groups = !batchMode
+    ? allGroups
+    : allGroups.map((g) => (isDecision(g) ? { ...g, items: g.items.filter((i) => inBatch.has(i.key)) } : g)).filter((g) => g.items.length);
+  const newCount = groups.filter((g) => g.section === 'new').reduce((n, g) => n + g.items.length, 0);
+  // What waits for more evidence and what may be stale start folded, and so does what is already covered while
+  // anything else is left.
+  const folded = foldedSet ?? new Set(['waiting', 'stale', ...(decisions || suggested.length ? ['covered'] : [])]);
+  // Rows that can be selected: those in open groups.
+  const order = groups.filter((g) => !folded.has(g.id)).flatMap((g) => g.items);
+  // Red lines among what waits on you, pairs that disagree included (a covered one is already a rule you accepted).
+  const redlines = [...clashes, ...fresh, ...pairs.flat().map((id) => byId.get(id)!)].filter((c) => c.type === 'redline').length;
+
+  // The selection follows the list: a decided row is replaced by the one now in its place; the first decision is
+  // selected to start with.
+  const current = order.find((i) => i.key === sel) ?? order[Math.min(lastAt.current, order.length - 1)] ?? null;
+  useEffect(() => {
+    if (current && current.key !== sel) setSel(current.key);
+    if (current) lastAt.current = order.indexOf(current);
+  });
+
+  // Keys pressed with nothing focused (the Inbox just opened, or after a click on empty space) go to the list too.
+  // Not while a dialog is open, and the arrows keep scrolling the page.
+  const keyRef = useRef(onKey);
+  keyRef.current = onKey;
+  useEffect(() => {
+    const onPageKey = (e: globalThis.KeyboardEvent) => {
+      const at = document.activeElement;
+      if (at && at !== document.body) return;
+      if (e.key.startsWith('Arrow') || document.querySelector('[aria-modal="true"]')) return;
+      keyRef.current(e as never);
+    };
+    window.addEventListener('keydown', onPageKey);
+    return () => window.removeEventListener('keydown', onPageKey);
+  }, []);
+
+  const ids = new Set(fresh.map((c) => c.id));
+  const selected = [...picked].filter((id) => ids.has(id));
+  const pick = (id: string, on: boolean) => setPicked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  const fold = (id: string) => setFolded(() => { const n = new Set(folded); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const choose = (key: string) => (setSel(key), showPane(true));
+
+  async function decide(list: string[], kind: 'accept' | 'reject') {
+    setBusy(true);
+    setError(null);
+    try {
+      for (const id of list) {
+        await api.post(`/api/candidates/${id}`, { kind });
+        // Rejecting a combined rule rejects what it was written from too. An older same-habit group's members are not
+        // rejected with its lead: they were never shown, and come back as rows of their own.
+        if (kind === 'reject' && byId.get(id)?.combines) for (const m of members.get(id) ?? []) await api.post(`/api/candidates/${m.id}`, { kind: 'reject' });
+      }
+      setPicked(new Set());
+      setConfirm(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    await reload();
+  }
+
+  /**
+   * Decides what is ready in one pass and applies (core autoResolve); `always` also turns "decide for me" on, which
+   * starts that same pass. The outcome stays in a note; the run is in Activity as "Decided for you".
+   */
+  async function decideForMe(always: boolean) {
+    setDeciding('busy');
+    try {
+      if (always && !(await put({ review: 'auto' }, (c) => ({ ...c, review: 'auto' })))) {
+        setDecided({ error: t("Couldn't turn on Decide for me. Try again.") });
+        setDeciding('ask');
+        return;
+      }
+      const run = await api.post<{ status: string; output?: string; error?: string }>('/api/inbox/decide');
+      setDecided(run.status === 'done' ? { note: decidedSummary(run.output) ?? undefined } : { error: run.error });
+      setDeciding(run.status === 'done' ? null : 'ask');
+      await reload();
+    } catch (e) {
+      setDecided({ error: (e as Error).message });
+      setDeciding('ask');
+    }
+  }
+
+  /** Reloads after a decision; a failed reload is shown instead of leaving the list stuck busy. */
+  async function reload() {
+    try {
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Merges every covered suggestion into the accepted rule it matches: the rule keeps its wording and gains the quotes. */
+  async function mergeAll() {
+    setBusy(true);
+    setError(null);
+    try {
+      for (const c of covered) await api.post(`/api/candidates/${c.id}`, { kind: 'attach', ruleId: c.similar!.id });
+      setConfirm(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    await reload();
+  }
+
+  /** After a health decision: the list reloads; a changed rule waits for the next apply to reach the agents. */
+  const healthChanged = (apply: boolean) => {
+    if (apply) setNeedsApply(true);
+    return load();
+  };
+
+  async function resume() {
+    await api.post('/api/jobs/learn/resume');
+    refreshStatus();
+  }
+
+  /** Creates a suggested playbook under its suggested name, or turns it down (its card's two buttons). */
+  async function decidePlaybook(x: PlaybookSuggestionData, kind: 'accept' | 'reject') {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(`/api/playbook-suggestions/${x.id}`, kind === 'accept' ? { kind, title: x.title } : { kind });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    await reload();
+  }
+
+  /**
+   * J / K or the arrows move the selection; A / R decide a new rule or a suggested playbook, X ticks a new rule, Enter
+   * goes into the detail. Also reached from the page itself (below), so the keys work before anything is clicked.
+   */
+  function onKey(e: Pick<KeyboardEvent<HTMLElement>, 'key' | 'target' | 'metaKey' | 'ctrlKey' | 'altKey' | 'preventDefault'>) {
+    const el = e.target as HTMLElement;
+    if (e.metaKey || e.ctrlKey || e.altKey || busy || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+    const k = e.key.toLowerCase();
+    const at = current ? order.indexOf(current) : -1;
+    const move = (d: number) => {
+      const next = order[Math.max(0, Math.min(order.length - 1, at + d))];
+      if (next) {
+        setSel(next.key);
+        const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-key]') ?? [];
+        [...rows].find((el) => el.dataset.key === next.key)?.querySelector<HTMLElement>('.inbox-row-main')?.focus();
+      }
+    };
+    const target = current?.kind === 'rule' && (current.section === 'new' || current.section === 'waiting') ? current.c : null;
+    if (k === 'j' || k === 'arrowdown') move(1);
+    else if (k === 'k' || k === 'arrowup') move(-1);
+    else if (k === 'a' && target) void decide([target.id], 'accept');
+    else if (k === 'r' && target) void decide([target.id], 'reject');
+    else if ((k === 'a' || k === 'r') && current?.kind === 'playbook') void decidePlaybook(current.s, k === 'a' ? 'accept' : 'reject');
+    else if (k === 'x' && target && current?.kind === 'rule' && current.section === 'new') pick(target.id, !picked.has(target.id));
+    else if (k === 'escape' && !paneClosed) showPane(false);
+    else if (k === 'enter' && current) {
+      showPane(true);
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('.inbox-detail [data-review], .inbox-detail button')?.focus());
+    } else return;
+    e.preventDefault();
+  }
+
+  const row = (i: Item) => {
+    const on = current?.key === i.key;
+    // The rule or suggestion a row is about (a suggested playbook and a pair have none of their own).
+    const c = i.kind === 'rule' ? i.c : i.kind === 'unfollowed' || i.kind === 'stale' ? i.r : null;
+    const isNew = i.kind === 'rule' && i.section === 'new';
+    const text = i.kind === 'playbook' ? i.s.title : i.kind === 'pair' ? i.newer.text : c!.text;
+    // What matters at a glance, after the text: where it applies (when not everywhere), how it relates to your rules,
+    // and how strongly it is backed (STRONG quotes or more stands out).
+    const parts: ReactNode[] = [];
+    if (i.kind === 'playbook') parts.push(t('{n} rules would move here', { n: i.s.items.length }));
+    else if (i.kind === 'unfollowed') parts.push(t('Said again in {sessions}', { sessions: plural(i.nf.sessions, 'session') }));
+    else if (i.kind === 'stale') parts.push(staleReason(i.s));
+    else if (i.kind === 'pair') parts.push(t('Disagrees with: {text}', { text: i.older.text }));
+    else if (i.section === 'clash') parts.push(t('Contradicts: {text}', { text: i.c.conflictsRule!.text }));
+    else if (i.section === 'covered') parts.push(t('Already says: {text}', { text: i.c.similar!.text }));
+    else {
+      // The count first, so a long project name can't cut it off.
+      const q = quoteCount(i.c);
+      parts.push(<span key="q" className={q >= STRONG ? 'strong' : undefined}>{plural(q, 'quote')}</span>);
+    }
+    if (c && c.scope !== 'global') parts.push(<span key="scope" className="inbox-chip">{scopeLabel(c.scope)}</span>);
+    // One colour per kind of attention: red lines, contradictions, suggested playbooks. The rest stay neutral, and
+    // what only adds quotes (covered) or waits for a second mention is quieter.
+    const level =
+      c?.type === 'redline' ? ' p-red'
+      : i.kind === 'pair' || (i.kind === 'rule' && i.section === 'clash') ? ' p-amber'
+      : i.kind === 'playbook' ? ' p-blue'
+      : i.kind === 'stale' || (i.kind === 'rule' && (i.section === 'covered' || i.section === 'waiting')) ? ' p-low'
+      : '';
+    return (
+      <li key={i.key} className={`inbox-row${on ? ' on' : ''}${level}`} data-key={i.key} aria-current={on || undefined}>
+        {isNew ? <input type="checkbox" checked={picked.has(c!.id)} onChange={(e) => pick(c!.id, e.target.checked)} aria-label={t('Select: {rule}', { rule: c!.text })} /> : null}
+        <button className="inbox-row-main" onClick={() => choose(i.key)} aria-label={text}>
+          <span className="inbox-row-text">
+            {c ? <span className={`tag tag-${c.type}`}>{c.type === 'rule' ? null : TYPE_LABEL[c.type]}</span> : null}
+            {text}
+          </span>
+          <span className="inbox-row-meta">{parts.map((x, k) => <span key={k}>{k ? ' · ' : ''}{x}</span>)}</span>
+        </button>
+        {c && i.kind === 'rule' && (isNew || i.section === 'waiting') ? (
+          <span className="inbox-row-acts">
+            <button className="sm act-accept" disabled={busy} onClick={() => void decide([c.id], 'accept')} aria-label={t('Accept: {rule}', { rule: c.text })} title={t('Accept (A)')}><Icon name="check" size={14} /></button>
+            <button className="sm act-reject" disabled={busy} onClick={() => void decide([c.id], 'reject')} aria-label={t('Reject: {rule}', { rule: c.text })} title={t('Reject (R)')}><Icon name="close" size={14} /></button>
+          </span>
+        ) : null}
+      </li>
+    );
+  };
+
+  const groupHead = (g: Group) => {
+    const open = !folded.has(g.id);
+    const ruleIds = g.section === 'new' ? g.items.map((i) => (i as { c: Candidate }).c.id) : [];
+    const all = ruleIds.length > 0 && ruleIds.every((id) => picked.has(id));
+    const some = !all && ruleIds.some((id) => picked.has(id));
+    return (
+      <div className={`inbox-group-head${g.section === 'new' ? ' sub' : ''}`}>
+        {g.section === 'new' ? (
+          <input
+            type="checkbox"
+            checked={all}
+            ref={(el) => { if (el) el.indeterminate = some; }}
+            onChange={(e) => setPicked((s) => { const n = new Set(s); for (const id of ruleIds) if (e.target.checked) n.add(id); else n.delete(id); return n; })}
+            aria-label={t('Select all in {area}', { area: g.title })}
+          />
+        ) : null}
+        <button className="inbox-group-toggle" aria-expanded={open} onClick={() => fold(g.id)}>
+          <Icon name="chevron" size={13} />
+          <span className="inbox-group-name">{g.title}</span>
+          <span className={`count${g.section === 'clash' || g.section === 'unfollowed' ? ' warn' : g.section === 'covered' || g.section === 'stale' || g.section === 'waiting' ? ' quiet' : ''}`}>{g.items.length}</span>
+        </button>
+        {g.section === 'covered' && open ? <button className="ghost sm" onClick={() => setConfirm('merge')}>{t('Merge all {n}', { n: covered.length })}</button> : null}
+      </div>
+    );
+  };
+
+  const detail = (i: Item | null): ReactNode => {
+    if (!i) return <p className="muted inbox-detail-empty">{t('Select something on the left to see it here.')}</p>;
+    if (i.kind === 'playbook') return <PlaybookSuggestion key={i.key} s={i.s} onChanged={load} />;
+    if (i.kind === 'pair') return <ConflictPair key={i.key} newer={i.newer} older={i.older} onChanged={load} />;
+    if (i.kind === 'unfollowed') return <NotFollowedCard key={i.key} r={i.r} nf={i.nf} onChanged={healthChanged} />;
+    if (i.kind === 'stale') return <StaleCard key={i.key} r={i.r} s={i.s} onChanged={healthChanged} />;
+    const c = i.c;
+    const under = members.get(c.id);
+    if (i.section === 'covered') return <ul key={i.key} className="covered-list"><CoveredRow c={c} onChanged={load} /></ul>;
+    const inArea = i.section === 'new';
+    if (under && c.combines) return <CandidateCard key={i.key} c={c} onChanged={load} inArea={inArea} alsoReject={under.map((m) => m.id)} />;
+    if (under) return <RelatedGroup key={i.key} items={[c, ...under]} onChanged={load} />;
+    return <CandidateCard key={i.key} c={c} onChanged={load} inArea={inArea} />;
+  };
+  const where = (i: Item | null) => {
+    if (!i) return '';
+    if (i.kind === 'playbook') return t('Suggested playbook');
+    if (i.kind === 'unfollowed') return t('Not followed · {area}', { area: playbookTitle(i.r.domain) });
+    if (i.kind === 'stale') return t('Possibly stale · {area}', { area: playbookTitle(i.r.domain) });
+    if (i.kind === 'pair' || i.section === 'clash') return t('Contradiction');
+    if (i.section === 'covered') return t('Already covered');
+    if (i.section === 'waiting') return t('Waiting for more evidence');
+    return t('New rule · {area}', { area: playbookTitle(i.c.domain) });
+  };
+
+  const nothing = cands && !groups.length && !batchDone;
+  // What "Decide for me" can settle (core autoResolve): new rules, repeats, suggested playbooks, and rules not followed
+  // that have firmer wording. Contradictions, stale rules and what waits for a second mention stay.
+  const decidable = fresh.length + covered.length + suggested.length + health.unfollowed.filter((x) => x.nf.stronger).length;
+  return (
+    <main className="page wide inbox">
+      <PageHead title={t('Inbox')} sub={t('What needs you now: suggested rules and playbooks, contradictions, and rules your agents are not following or that may be stale.')}>
+        {cfg && cfg.review !== 'auto' && decidable ? (
+          <button type="button" className="ghost" aria-expanded={!!deciding} disabled={deciding === 'busy'} onClick={() => (setDecided(null), setDeciding(deciding ? null : 'ask'))}>
+            <Icon name="check" size={14} />
+            {t('Decide for me')}
+          </button>
+        ) : null}
+      </PageHead>
+      {deciding ? (
+        <ConfirmBox
+          label={t('Decide for me')}
+          error={decided?.error}
+          actions={
+            <>
+              <button autoFocus disabled={deciding === 'busy'} onClick={() => void decideForMe(false)}>{deciding === 'busy' ? t('Deciding…') : t('Decide now')}</button>
+              <button className="ghost" disabled={deciding === 'busy'} onClick={() => void decideForMe(true)}>{t('Always decide for me')}</button>
+              <button className="quiet" disabled={deciding === 'busy'} onClick={() => setDeciding(null)}>{t('Cancel')}</button>
+            </>
+          }
+        >
+          <p>{t("JustLikeMe accepts every rule that is ready, merges repeats into the rules you have, creates the suggested playbooks, gives firmer wording to rules your agents don't follow, and applies it all to your agents. Contradictions stay here for you. Every rule can be deleted and every apply undone.")}</p>
+        </ConfirmBox>
+      ) : null}
+      {decided?.note ? <p className="callout" role="status" tabIndex={-1} ref={decidedRef}>{decided.note}</p> : null}
+      {cfg?.review === 'auto' ? (
+        <p className="callout">
+          <span>{t('Decide for me is on: after each learning run JustLikeMe accepts what it learned and applies it. What is left here needs you.')}</span>
+          {onOpenLearningSettings ? <button type="button" className="ghost sm" onClick={onOpenLearningSettings}>{t('Learning settings')}</button> : null}
+        </p>
+      ) : null}
+      {status?.agents.claude.warnings?.map((w) => (
+        <p key={w.code} className="warning" role="alert">
+          <span><strong>{w.message}</strong> <span className="muted">{w.hint}</span></span>
+        </p>
+      ))}
+      {paused ? (
+        <p className="warning">
+          <span>
+            <strong>{t('Learning paused')}</strong>
+            {paused.pauseReason ? <span className="muted"> ({paused.pauseReason})</span> : null}
+          </span>{' '}
+          <button className="ghost sm" onClick={() => void resume()}>{t('Resume')}</button>
+        </p>
+      ) : null}
+      {status?.spending?.over && status.spending.budgetUsd !== undefined ? (
+        <p className="warning">
+          <span>
+            <strong>{t("This month's learning budget is used up")}</strong>
+            <span className="muted"> ({t('≈{spent} of {budget}; learning goes on next month', { spent: money(status.spending.usd), budget: money(status.spending.budgetUsd) })})</span>
+          </span>{' '}
+          {onOpenLearningSettings ? <button className="ghost sm" onClick={onOpenLearningSettings}>{t('Learning settings')}</button> : null}
+        </p>
+      ) : null}
+      {needsApply ? (
+        <p className="callout plain" role="status">
+          <span>{t('Saved. Your agents get the change the next time you apply.')}</span>{' '}
+          <button className="ghost sm" onClick={onOpenPlaybooks}>{t('Open Playbooks')}</button>
+        </p>
+      ) : null}
+      {!cands && loadError ? <p className="callout red" role="alert"><span>{loadError}</span></p> : !cands ? <Skeleton rows={4} /> : null}
+      {nothing ? <Empty title={t("You're all caught up")}>{t('New rules show up here as you keep working with your agents.')}</Empty> : null}
+      {cands && batchDone ? (
+        <section className="batch-done" aria-label={t('Batch done')}>
+          <Icon name="check" size={20} />
+          {!batch.resting ? (
+            <>
+              <h2>{t('Batch done')}</h2>
+              <p className="muted">{t('{n} more are waiting, the most important first.', { n: queued })}</p>
+              <div className="actions">
+                <button type="button" autoFocus onClick={() => startBatch(composeBatch(decisionList))}>{t('Next {n}', { n: Math.min(BATCH, queued) })}</button>
+                <button type="button" className="ghost" onClick={() => setBatch({ resting: true, quietAt: Math.min(batch.quietAt ?? decisions, decisions) })}>{t('Done for now')}</button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h2>{t('Done for now')}</h2>
+              <p className="muted">{t('{n} decisions wait for your next batch. Until then the sidebar counts only what is new.', { n: decisions })}</p>
+              <div className="actions">
+                <button type="button" onClick={() => startBatch(composeBatch(decisionList))}>{t('Review the next {n}', { n: Math.min(BATCH, decisions) })}</button>
+              </div>
+            </>
+          )}
+        </section>
+      ) : null}
+      {cands && groups.length ? (
+        <div className={`inbox-split${detailOpen ? ' detail-open' : ''}${paneClosed ? ' pane-closed' : ''}`}>
+          <div className="inbox-list" ref={listRef} onKeyDown={onKey} aria-label={t('Inbox items')} role="region">
+            {!batchMode ? (
+              <p className="inbox-summary muted" aria-live="polite">
+                {decisions ? plural(decisions, 'decision') : t('No decisions waiting')}
+                {redlines ? <span className="red-note"> · {plural(redlines, 'red line')}</span> : null}
+                {showAll && decisions > BATCH ? <> · <button type="button" className="link" onClick={() => setShowAll(false)}>{t('{n} at a time', { n: BATCH })}</button></> : null}
+              </p>
+            ) : (
+              <div className="batch-head" aria-live="polite">
+                <span className="batch-bar" role="progressbar" aria-label={t('This batch')} aria-valuemin={0} aria-valuemax={batchKeys.length} aria-valuenow={batchKeys.length - inBatch.size}>
+                  <i style={{ width: `${Math.round(((batchKeys.length - inBatch.size) / Math.max(1, batchKeys.length)) * 100)}%` }} />
+                </span>
+                <span className="batch-line">
+                  <strong>{t('{done} of {size} decided', { done: batchKeys.length - inBatch.size, size: batchKeys.length })}</strong>
+                  {queued ? <span className="muted"> · {t('{n} more after this batch', { n: queued })}</span> : null}
+                  {' · '}<button type="button" className="link" onClick={() => setShowAll(true)}>{t('Show all {n}', { n: decisions })}</button>
+                </span>
+              </div>
+            )}
+            <p className="inbox-summary muted">
+              <span className="keys-hint" aria-hidden="true">
+                <kbd>J</kbd>/<kbd>K</kbd> {t('move')}
+                {current?.kind === 'playbook' ? <> · <kbd>A</kbd> {t('create')} · <kbd>R</kbd> {t('no thanks')}</>
+                  : current?.kind === 'rule' && current.section === 'new' ? <> · <kbd>A</kbd> {t('accept')} · <kbd>R</kbd> {t('reject')} · <kbd>X</kbd> {t('select')}</>
+                  : current?.kind === 'rule' && current.section === 'waiting' ? <> · <kbd>A</kbd> {t('accept')} · <kbd>R</kbd> {t('reject')}</>
+                  : current ? <> · {t('answer on the right')}</> : null}
+              </span>
+              <span className="inbox-legend" aria-hidden="true">
+                <span className="p-red">{t('Red line')}</span>
+                <span className="p-amber">{t('Contradiction')}</span>
+                <span className="p-blue">{t('Suggested playbook')}</span>
+              </span>
+            </p>
+            {/* A decision from a row or a key has no box of its own to show what went wrong. */}
+            {error && !selected.length && confirm !== 'merge' ? <p className="error" role="alert">{error}</p> : null}
+            {groups.map((g, gi) => (
+              <section key={g.id} className={`inbox-group ${g.section}`} aria-label={g.title}>
+                {g.section === 'new' && groups[gi - 1]?.section !== 'new' ? <h2 className="inbox-section-title">{t('New rules')} <span className="count">{newCount}</span></h2> : null}
+                {groupHead(g)}
+                {g.section === 'covered' && confirm === 'merge' ? (
+                  <ConfirmBox
+                    label={t('Merge all')}
+                    error={error}
+                    actions={<>
+                      <button className="sm" disabled={busy} onClick={() => void mergeAll()}>{t('Merge {n} suggestions', { n: covered.length })}</button>
+                      <button className="ghost sm" disabled={busy} onClick={() => (setConfirm(null), setError(null))}>{t('Cancel')}</button>
+                    </>}
+                  >
+                    <p>{t('Each one goes into the rule it repeats. The rules keep their wording.')}</p>
+                  </ConfirmBox>
+                ) : null}
+                {!folded.has(g.id) ? <ul className="inbox-rows">{g.items.map(row)}</ul> : null}
+              </section>
+            ))}
+            {selected.length ? (
+              <div className="bulk-bar" role="region" aria-label={t('Selected rules')}>
+                {confirm === 'reject' ? (
+                  <ConfirmBox
+                    label={t('Reject selected')}
+                    error={error}
+                    actions={<>
+                      <button className="sm" disabled={busy} onClick={() => void decide(selected, 'reject')}>{t('Reject {n}', { n: selected.length })}</button>
+                      <button className="ghost sm" disabled={busy} onClick={() => setConfirm(null)}>{t('Cancel')}</button>
+                    </>}
+                  >
+                    <p>{t('They are not suggested again. You can still write any of them as a rule yourself.')}</p>
+                  </ConfirmBox>
+                ) : (
+                  <>
+                    <span className="bulk-count" aria-live="polite">{t('{n} selected', { n: selected.length })}</span>
+                    <button className="sm" disabled={busy} onClick={() => void decide(selected, 'accept')}>{t('Accept {n}', { n: selected.length })}</button>
+                    <button className="ghost sm" disabled={busy} onClick={() => setConfirm('reject')}>{t('Reject…')}</button>
+                    <button className="quiet sm" disabled={busy} onClick={() => setPicked(new Set())}>{t('Clear')}</button>
+                    {error ? <span className="error" role="status">{error}</span> : null}
+                  </>
+                )}
+              </div>
+            ) : null}
+          </div>
+          <aside className="inbox-detail" aria-label={t('Selected item')}>
+            <div className="inbox-detail-head">
+              <button className="ghost sm inbox-back" onClick={() => showPane(false)}>{t('Back to the list')}</button>
+              <span className="muted">{where(current)}</span>
+              {current ? <span className="faint">{t('{n} of {total}', { n: order.indexOf(current) + 1, total: order.length })}</span> : null}
+              <button className="quiet sm inbox-close" onClick={() => showPane(false)} aria-label={t('Close the panel')} title={t('Close the panel (Esc)')}><Icon name="close" size={14} /></button>
+            </div>
+            {detail(current)}
+          </aside>
+        </div>
+      ) : null}
+    </main>
+  );
+}

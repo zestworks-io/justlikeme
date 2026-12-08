@@ -1,0 +1,57 @@
+name: An agent changed its format
+description: A coding agent moved or changed its session logs, rules file or skills folder, and JustLikeMe no longer reads or writes it correctly.
+labels: [agent-format]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        JustLikeMe reads each agent's own session files and writes its global rules and skills
+        (packages/core/src/agents/descriptors.ts, packages/core/src/sources/). Agents change these without notice.
+        Please do not paste real session content: describe the shape, or redact it.
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      options:
+        - Claude Code
+        - Codex
+        - Gemini CLI
+        - GitHub Copilot (CLI or VS Code)
+        - Cursor
+        - OpenCode
+        - Antigravity
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: agent-version
+    attributes:
+      label: Agent version
+      placeholder: e.g. codex 0.80.0
+    validations:
+      required: true
+  - type: dropdown
+    id: what
+    attributes:
+      label: What changed
+      multiple: true
+      options:
+        - Session logs (where they are, or their format)
+        - Global rules file (path or how it is read)
+        - Skills folder
+        - The CLI used for learning (flags, output)
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Old and new paths, a redacted sample line of the new format, a link to the agent's changelog or docs.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`jlm doctor` output"
+      render: text

@@ -1,0 +1,190 @@
+import { createPortal } from 'react-dom';
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { t } from '../i18n';
+
+/** 16px line icons, drawn on a 16 grid with a 1.5 stroke so they sit on the text baseline. */
+const PATHS: Record<string, ReactNode> = {
+  inbox: <><path d="M2 9.5 3.8 3.6A1 1 0 0 1 4.8 3h6.4a1 1 0 0 1 1 .6L14 9.5V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9.5Z" /><path d="M2 9.5h3.2l.8 1.5h4l.8-1.5H14" /></>,
+  book: <><path d="M3 3.5A1.5 1.5 0 0 1 4.5 2H13v10H4.5A1.5 1.5 0 0 0 3 13.5v-10Z" /><path d="M3 13.5A1.5 1.5 0 0 0 4.5 15H13v-3" /><path d="M6 5.5h4" /></>,
+  pulse: <><path d="M1.5 8h3l1.5-4 3 8 1.5-4h4" /></>,
+  layers: <><path d="m8 2 6 3-6 3-6-3 6-3Z" /><path d="m2 8 6 3 6-3M2 11l6 3 6-3" /></>,
+  terminal: <><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="m5 6.5 2 1.75L5 10M8.5 10h2.5" /></>,
+  // A cog: the 24-grid outline (Lucide "settings", ISC) drawn at 16 with the same 1.5 stroke.
+  gear: (
+    <g transform="scale(0.6667)" strokeWidth="2.25">
+      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+      <circle cx="12" cy="12" r="3" />
+    </g>
+  ),
+  close: <><path d="m4 4 8 8M12 4l-8 8" /></>,
+  spark: <><path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l1.8 1.8M10.2 10.2 12 12M4 12l1.8-1.8M10.2 5.8 12 4" /></>,
+  review: <><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2v-7Z" /><path d="M5.5 6.5h5M5.5 8.5h3" /></>,
+  check: <><path d="m3 8.5 3.2 3L13 4.5" /></>,
+  quote: <><path d="M3 7.5h3v3.5H3V7.5Zm0 0C3 5.5 4 4.3 5.8 4M9.5 7.5h3v3.5h-3V7.5Zm0 0c0-2 1-3.2 2.8-3.5" /></>,
+  chevron: <><path d="m4 6 4 4 4-4" /></>,
+  plus: <><path d="M8 3v10M3 8h10" /></>,
+  search: <><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></>,
+  pencil: <><path d="M10.5 2.5 13.5 5.5 5.5 13.5H2.5V10.5Z" /><path d="M9 4l3 3" /></>,
+};
+
+export function Icon({ name, size = 16 }: { name: keyof typeof PATHS | string; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {PATHS[name]}
+    </svg>
+  );
+}
+
+/** The mark: an opening quote in highlighter yellow — rules come from your own words. */
+export function Logo({ size = 22 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="1" y="1" width="22" height="22" rx="6.5" fill="#18191c" stroke="#ffffff1f" />
+      {[0, 6.4].map((dx) => (
+        <g key={dx} transform={`translate(${dx} 0)`}>
+          <circle cx="8.7" cy="13.6" r="2.5" fill="#ffd84a" />
+          <path d="M6.3 13.8c-.1-3.2 1.2-5.4 3.9-6.6" stroke="#ffd84a" strokeWidth="2" fill="none" strokeLinecap="round" />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+/** Four-step meter for confidence; the number stays next to it for screen readers and precision. */
+export function Meter({ value }: { value: number }) {
+  const on = Math.max(1, Math.round(value * 4));
+  return (
+    <span className="meter" aria-hidden="true">
+      {[0, 1, 2, 3].map((i) => <i key={i} className={i < on ? 'on' : ''} />)}
+    </span>
+  );
+}
+
+export function PageHead({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="page-head">
+      <div>
+        <h1>{title}</h1>
+        {sub ? <p className="sub">{sub}</p> : null}
+      </div>
+      {children ? <div className="actions">{children}</div> : null}
+    </header>
+  );
+}
+
+/** Placeholder rows while a list loads; screen readers hear `label`. */
+export function Skeleton({ rows = 3, label = t('Loading…') }: { rows?: number; label?: string }) {
+  return (
+    <div className="skeleton" role="status" aria-live="polite">
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="skeleton-row" aria-hidden="true">
+          <i style={{ width: `${[62, 48, 70, 55][i % 4]}%` }} />
+          <i className="short" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="empty">
+      <strong>{title}</strong>
+      {children}
+    </div>
+  );
+}
+
+/** An error shown in place, under the control that caused it. */
+export function InlineError({ children }: { children: ReactNode }) {
+  return <p className="error" role="alert">{children}</p>;
+}
+
+/** An inline confirmation step: what will happen, then the buttons, then any error from confirming. */
+export function ConfirmBox({ label, danger, actions, error, children }: {
+  label: string;
+  /** Red, for actions that leave this computer or cannot be undone. */
+  danger?: boolean;
+  actions: ReactNode;
+  error?: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className={danger ? 'confirm red' : 'confirm'} role="dialog" aria-label={label}>
+      {children}
+      <div className="actions">{actions}</div>
+      {error ? <InlineError>{error}</InlineError> : null}
+    </div>
+  );
+}
+
+/** What Tab can land on inside a drawer. */
+const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
+
+/**
+ * A panel over the right side of the page: a scrim behind it, Esc or the scrim closes it, focus moves to its close
+ * button and back to what opened it. The page behind stays put while it is open (see .scrim in styles.css).
+ * Portaled to <body>: opened from a sticky, scrolling pane (the Inbox's detail), WebKit (the desktop app) would place
+ * and clip a fixed drawer inside that pane.
+ */
+export function Drawer({ label, head, className = '', closeLabel, onClose, children }: { label: string; head: ReactNode; className?: string; closeLabel?: string; onClose: () => void; children: ReactNode }) {
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    closeBtn.current?.focus();
+    // Back to what opened it, if that is still on the page (a row decided meanwhile is gone).
+    return () => {
+      if (opener?.isConnected) opener.focus?.();
+    };
+  }, []);
+  /** Tab and Shift+Tab stay inside the drawer (it is modal): past the last control comes the first, and back. */
+  const trap = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Tab' || !panel.current) return;
+    const all = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => !el.hasAttribute('disabled') && el.tabIndex >= 0);
+    if (!all.length) return;
+    const first = all[0];
+    const last = all[all.length - 1];
+    const at = document.activeElement;
+    if (e.shiftKey && (at === first || !panel.current.contains(at))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (at === last || !panel.current.contains(at))) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose]);
+  return createPortal(
+    <>
+      <div className="scrim" onClick={onClose} />
+      <aside ref={panel} className={`drawer ${className}`} role="dialog" aria-modal="true" aria-label={label} onKeyDown={trap}>
+        <header className="drawer-head">
+          <div className="drawer-title">{head}</div>
+          <button ref={closeBtn} type="button" className="quiet" onClick={onClose} aria-label={closeLabel ?? t('Close')}><Icon name="close" /></button>
+        </header>
+        {children}
+      </aside>
+    </>,
+    document.body,
+  );
+}
+
+/** A small set of choices shown side by side, one picked (a radio group). */
+export function Segmented<T extends string>({ name, value, options, onChange }: { name: string; value: T; options: [T, ReactNode][]; onChange: (v: T) => void }) {
+  return (
+    <div className="segmented sm" role="radiogroup" aria-label={name}>
+      {options.map(([v, label]) => (
+        <label key={v} className={value === v ? 'on' : ''}>
+          <input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} />
+          {label}
+        </label>
+      ))}
+    </div>
+  );
+}

@@ -1,0 +1,17 @@
+{
+  "id": "ses_7f3a1b2c4ffeQm8Xk2Lp9Rt4Vw",
+  "slug": "quiet-garden",
+  "projectID": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+  "directory": "/tmp/jlm-fixture-proj",
+  "title": "Add a greeting helper",
+  "version": "1.18.1",
+  "summary": {
+    "additions": 3,
+    "deletions": 0,
+    "files": 1
+  },
+  "time": {
+    "created": 1795863600000,
+    "updated": 1795863660000
+  }
+}

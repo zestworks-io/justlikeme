@@ -1,0 +1,16 @@
+{"sessionId":"aaaa1111-0000-0000-0000-000000000000","projectHash":"x","startTime":"2026-11-20T10:00:00.000Z","lastUpdated":"2026-11-20T10:00:00.000Z","kind":"main"}
+{"id":"m1","timestamp":"2026-11-20T10:00:05.000Z","type":"user","content":[{"text":"look at @src/app.ts\n--- Content from src/app.ts ---\nexport const x = 1;"}],"displayContent":[{"text":"look at @src/app.ts and never delete photos on the test phone"}]}
+{"id":"m2","timestamp":"2026-11-20T10:00:09.000Z","type":"gemini","content":"Reading the file now.","model":"gemini-2.5-pro"}
+{"id":"m3","timestamp":"2026-11-20T10:00:10.000Z","type":"user","content":[{"functionResponse":{"name":"read_file","response":{"output":"export const x = 1;"}}}]}
+{"id":"m4","timestamp":"2026-11-20T10:01:00.000Z","type":"info","content":"Checkpoint saved."}
+{"id":"m5","timestamp":"2026-11-20T10:02:00.000Z","type":"user","content":"/memory show"}
+{"id":"m6","timestamp":"2026-11-20T10:03:00.000Z","type":"user","content":"/work/keepic/README.md is out of date, rewrite it shorter"}
+{"id":"m7","timestamp":"2026-11-20T10:04:00.000Z","type":"user","content":"<session_context>branch main</session_context>"}
+{"id":"m8","timestamp":"2026-11-20T10:05:00.000Z","type":"user","content":"a draft that gets rewound"}
+{"id":"m9","timestamp":"2026-11-20T10:05:30.000Z","type":"gemini","content":"Working on the draft."}
+{"$rewindTo":"m8"}
+{"id":"m10","timestamp":"2026-11-20T10:06:00.000Z","type":"user","content":"first wording"}
+{"id":"m10","timestamp":"2026-11-20T10:06:00.000Z","type":"user","content":"always run the tests before committing"}
+{"id":"m11","timestamp":"2026-11-20T10:07:00.000Z","type":"user","content":"a message removed by a patch"}
+{"$patch":{"removeIds":["m11"]}}
+{"$set":{"lastUpdated":"2026-11-20T10:08:00.000Z"}}

@@ -1,0 +1,77 @@
+# Privacy
+
+JustLikeMe runs on your computer. There is no JustLikeMe server, no account, no analytics and no telemetry. This page
+lists everything it reads, everything that leaves your machine, and where it keeps what it stores.
+
+## What it reads
+
+- **Agent sessions**, for the messages you typed: Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`,
+  `archived_sessions`), Gemini CLI (`~/.gemini/tmp`), Cursor agent transcripts (`~/.cursor/projects/*/agent-transcripts`),
+  GitHub Copilot (`~/.copilot/session-state`, and VS Code's `workspaceStorage/*/chatSessions`), OpenCode
+  (`~/.local/share/opencode/opencode.db`, read-only) and Antigravity (`~/.gemini/antigravity-cli/brain`,
+  `~/.gemini/antigravity/brain`). Each agent can be switched off on the Agents page, and any project (its whole repo,
+  with its GitHub review comments) or single session can be left out on the Sessions page: what was said there is
+  forgotten, and no rules are written into a left-out project.
+  From each session it keeps your own messages, the last part of the agent reply before a short or reacting message
+  (to understand what you were correcting), and the **paths** of files the agent edited around each message, never
+  their contents.
+- **Your GitHub review comments**, when learning from them is on: the pull request review comments you wrote, through
+  your own `gh` login.
+- **Your projects**, only to know what they are: `.git` (to identify the repository), file names, and build manifests
+  such as `package.json`. Never your source code or commit history.
+- **Your agents' rule files**, to show and update the section JustLikeMe manages in them.
+
+## What is sent to the learning model
+
+Learning runs through **your own** `claude`, `codex` or `gemini` command line, signed in with your account, so it
+goes to that provider under your existing terms, exactly like your normal sessions. Each call runs with every tool
+disabled: text in, text out.
+
+What a learning call contains (`packages/core/src/distill/prompt.ts`, `batch.ts`):
+
+- Your own messages, each cut to 4,000 characters, with text you pasted left out (only its first 300 characters are
+  sent, marked as pasted, for context). A message repeated word for word is sent once.
+- For short or reacting messages, up to 600 characters of the agent reply before it.
+- Up to 10 paths of files the agent was editing around each message.
+- The folder path of each project the messages came from (listed once, as `P1 = …`), and your playbook names and
+  descriptions.
+- The rules and suggestions learned so far, and the suggestions you rejected (so they are not suggested again).
+
+Other model calls send the texts of suggested and accepted rules, with the quotes that support them, to fold
+duplicates, spot contradictions, suggest playbooks and reword rules you are not following.
+
+**Redaction** (`packages/core/src/redact.ts`) is applied to your messages, review comments and agent-reply excerpts
+when they are stored, so their unredacted text is never kept or sent. A rule the model returns that holds a secret is
+dropped, and the rest are redacted again.
+File and project paths are not redacted. It replaces with `[REDACTED:<kind>]`: private keys; Anthropic,
+OpenAI, GitHub, AWS, Google and Slack keys and tokens; Slack webhooks; passwords in URLs; values assigned to
+`password` / `secret` / `token` / `api_key`-like names; JWTs; `Bearer` tokens; email addresses; phone numbers; IP
+addresses (IPv4 and IPv6); and
+long random-looking strings (by character mix and entropy). Redaction is pattern based: it cannot catch every secret,
+so treat what you type to your agents as what may be sent.
+
+## Other network calls
+
+- **`gh`** calls the GitHub API (`api.github.com`, or your GitHub Enterprise host) with your login, to list your
+  review comments. Only when learning from GitHub is on (Settings).
+- **Update check** (desktop app only): on launch it fetches
+  `https://github.com/zestworks-io/justlikeme/releases/latest/download/latest.json`. When a newer version exists it
+  downloads it from GitHub Releases and verifies its signature, then asks you; nothing is installed until you choose
+  *Restart to install*. The request carries no identifier beyond what any HTTPS request does (your IP address, the
+  app's user agent).
+- **`jlm doctor` and first launch** run your installed agent CLIs (`--version`, auth status). Those are local
+  commands; whatever they do on the network is theirs.
+
+Nothing else: no crash reporting, no usage statistics, no remote configuration.
+
+## What it stores, and where
+
+Everything is in `~/.justlikeme` (`%APPDATA%\JustLikeMe` on Windows), created readable only by you: the database
+of redacted messages and suggestions (`jlm.db`), your settings, your playbooks, generated skills, backups for undo,
+and run logs. Activity (runs and their logs) older than 90 days is deleted (Settings → Learning → Clear Activity after;
+this month's is always kept). See [ARCHITECTURE.md](ARCHITECTURE.md#where-data-lives). Delete the folder to remove all of it.
+
+## What it writes outside that folder
+
+Only what you apply: a marked section in your agents' global rules files, project rule files kept out of git, and
+skill links. You see the diff first, and every apply can be undone.

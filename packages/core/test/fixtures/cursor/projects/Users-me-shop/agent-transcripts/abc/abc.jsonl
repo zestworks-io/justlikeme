@@ -1,0 +1,6 @@
+{"role":"user","message":{"content":[{"type":"text","text":"<user_info>OS: darwin, shell zsh</user_info>\n<open_and_recently_viewed_files>src/app.ts</open_and_recently_viewed_files>\n<timestamp>Thursday, Sep 3, 2026, 6:52 PM (UTC-7)</timestamp>\n<user_query>\nnever force-push to main\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Understood."},{"type":"tool_use","name":"read_file","input":{"path":"src/app.ts"}}]}}
+{"type":"turn_ended"}
+{"role":"user","message":{"content":[{"type":"text","text":"<system_reminder>The user changed files.</system_reminder>"}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Thursday, Sep 3, 2026, 7:05 PM (UTC-7)</timestamp>\nkeep the changelog short"}]}}
+not json

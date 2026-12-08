@@ -1,0 +1,94 @@
+{
+  "version": 3,
+  "requesterUsername": "fixture-user",
+  "responderUsername": "GitHub Copilot",
+  "initialLocation": "panel",
+  "sessionId": "11111111-1111-4111-8111-111111111111",
+  "creationDate": 1795856400000,
+  "lastMessageDate": 1795856460000,
+  "customTitle": "Add a greeting helper",
+  "hasPendingEdits": false,
+  "requests": [
+    {
+      "requestId": "request_aaaa0001",
+      "timestamp": 1795856400000,
+      "message": {
+        "text": "Add a greet(name) function to src/app.ts and export it",
+        "parts": [
+          {
+            "range": { "start": 0, "endExclusive": 55 },
+            "editorRange": { "startLineNumber": 1, "startColumn": 1, "endLineNumber": 1, "endColumn": 56 },
+            "text": "Add a greet(name) function to src/app.ts and export it",
+            "kind": "text"
+          }
+        ]
+      },
+      "variableData": { "variables": [] },
+      "agent": {
+        "id": "github.copilot.editsAgent",
+        "name": "agent",
+        "isDefault": true,
+        "locations": ["panel"],
+        "modes": ["agent"],
+        "extensionId": { "value": "GitHub.copilot-chat", "_lower": "github.copilot-chat" }
+      },
+      "modelId": "copilot/auto",
+      "modeInfo": { "kind": "agent", "isBuiltin": true, "modeId": "agent", "modeName": "agent" },
+      "responseId": "response_bbbb0001",
+      "response": [
+        {
+          "value": "I'll add the function to `src/app.ts`.",
+          "supportThemeIcons": false,
+          "supportHtml": false
+        },
+        {
+          "kind": "toolInvocationSerialized",
+          "toolId": "copilot_replaceString",
+          "toolCallId": "call_cccc0001",
+          "invocationMessage": { "value": "Editing [](file:///tmp/jlm-fixture-proj/src/app.ts)", "supportThemeIcons": false, "supportHtml": false },
+          "pastTenseMessage": { "value": "Edited [](file:///tmp/jlm-fixture-proj/src/app.ts)", "supportThemeIcons": false, "supportHtml": false },
+          "originMessage": null,
+          "isConfirmed": { "type": 1 },
+          "isComplete": true,
+          "source": { "type": "internal", "label": "Built-In" }
+        },
+        {
+          "kind": "textEditGroup",
+          "uri": { "$mid": 1, "fsPath": "/tmp/jlm-fixture-proj/src/app.ts", "external": "file:///tmp/jlm-fixture-proj/src/app.ts", "path": "/tmp/jlm-fixture-proj/src/app.ts", "scheme": "file" },
+          "edits": [
+            [
+              {
+                "text": "export function greet(name: string): string {\n  return `Hello, ${name}!`;\n}\n",
+                "range": { "startLineNumber": 1, "startColumn": 1, "endLineNumber": 1, "endColumn": 1 }
+              }
+            ],
+            []
+          ],
+          "done": true
+        },
+        {
+          "kind": "codeblockUri",
+          "uri": { "$mid": 1, "fsPath": "/tmp/jlm-fixture-proj/src/app.ts", "external": "file:///tmp/jlm-fixture-proj/src/app.ts", "path": "/tmp/jlm-fixture-proj/src/app.ts", "scheme": "file" },
+          "isEdit": true
+        },
+        {
+          "value": "Added `greet` and exported it.",
+          "supportThemeIcons": false,
+          "supportHtml": false
+        }
+      ],
+      "result": { "timings": { "firstProgress": 900, "totalElapsed": 5200 }, "metadata": {} },
+      "modelState": { "value": 1, "completedAt": 1795856405200 },
+      "followups": [],
+      "isCanceled": false,
+      "contentReferences": [],
+      "codeCitations": [],
+      "editedFileEvents": [
+        {
+          "uri": { "$mid": 1, "fsPath": "/tmp/jlm-fixture-proj/src/app.ts", "external": "file:///tmp/jlm-fixture-proj/src/app.ts", "path": "/tmp/jlm-fixture-proj/src/app.ts", "scheme": "file" },
+          "eventKind": 1
+        }
+      ]
+    }
+  ]
+}

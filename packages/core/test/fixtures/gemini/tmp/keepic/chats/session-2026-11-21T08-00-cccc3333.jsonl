@@ -1,0 +1,12 @@
+{"sessionId":"cccc3333-0000-0000-0000-000000000000","projectHash":"x","startTime":"2026-11-21T08:00:00.000Z","lastUpdated":"2026-11-21T08:00:00.000Z"}
+{"id":"a","timestamp":"2026-11-21T08:00:01.000Z","type":"user","content":"thrown away by a rewind to an unknown id"}
+{"$rewindTo":"no-such-id"}
+{"id":"b","timestamp":"2026-11-21T08:01:00.000Z","type":"user","content":"I ran the following shell command:\n```sh\nls\n```"}
+{"id":"c","timestamp":"2026-11-21T08:02:00.000Z","type":"user","content":"Here is the user's editor context as a JSON object. {}"}
+{"id":"d","timestamp":"2026-11-21T08:03:00.000Z","type":"user","content":"User steering update: go faster"}
+{"id":"e","timestamp":"2026-11-21T08:04:00.000Z","type":"user","content":"draft text"}
+{"id":"f","timestamp":"2026-11-21T08:05:00.000Z","type":"user","content":"keep the changelog short"}
+{"id":"g","timestamp":"2026-11-21T08:05:30.000Z","type":"gemini","content":[{"text":"Binary content received. Proceeding with analysis.","thought":true},{"text":"Done."}]}
+{"id":"h","timestamp":"2026-11-21T08:06:00.000Z","type":"user","content":"/tmp is full, clean it"}
+{"id":"i","timestamp":"2026-11-21T08:06:30.000Z","type":"user","content":"/memory show"}
+{"$patch":{"updates":[{"id":"e","content":"write commit messages in English"}],"orderIds":["e"]}}

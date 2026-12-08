@@ -1,0 +1,19 @@
+{
+  "_": "Labelled pairs for the token-level merge (merge.ts): same = merged, different = kept apart, conflict = flagged as contradicting. Opposites by word order are a conflict in meaning, but only the model's pass (dedupe.ts) can tell; the token pass must never merge them, so they are labelled different.",
+  "pairs": [
+    { "a": "release notes should be concise and not expose internals", "b": "keep release notes concise and do not expose internals", "label": "same" },
+    { "a": "keep release notes concise", "b": "keep the release notes concise", "label": "same" },
+    { "a": "always run the tests before committing", "b": "always run all the tests before committing", "label": "same" },
+    { "a": "release note 要简洁，不暴露细节", "b": "release note 要简洁，不要暴露细节", "label": "same" },
+    { "a": "Use pnpm, not npm", "b": "Use npm, not pnpm", "label": "different" },
+    { "a": "Always use pnpm instead of npm for installing packages in this repo", "b": "Always use npm instead of pnpm for installing packages in this repo", "label": "different" },
+    { "a": "Prefer tabs over spaces", "b": "Prefer spaces over tabs", "label": "different" },
+    { "a": "Test on iOS before Android", "b": "Test on Android before iOS", "label": "different" },
+    { "a": "先写测试再写代码", "b": "先写代码再写测试", "label": "different" },
+    { "a": "release notes should be concise", "b": "test on a real android phone", "label": "different" },
+    { "a": "Squash commits before merging", "b": "Rebase on main before merging", "label": "different" },
+    { "a": "run the tests on a real device", "b": "never run the tests on a real device", "label": "conflict" },
+    { "a": "push straight to main", "b": "don't push straight to main", "label": "conflict" },
+    { "a": "删除测试数据", "b": "不要删除测试数据", "label": "conflict" }
+  ]
+}

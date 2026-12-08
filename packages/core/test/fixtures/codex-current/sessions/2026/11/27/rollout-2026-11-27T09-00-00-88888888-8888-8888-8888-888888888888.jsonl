@@ -1,0 +1,4 @@
+{"timestamp":"2026-11-27T09:00:00.000Z","type":"session_meta","payload":{"id":"88888888-8888-8888-8888-888888888888","cwd":"/work/app","timestamp":"2026-11-27T09:00:00.000Z","source":"cli","thread_source":"user","forked_from_id":"55555555-5555-5555-5555-555555555555"}}
+{"timestamp":"2026-11-25T09:00:02.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"run the tests before you push"}]}}}
+{"timestamp":"2026-11-27T09:00:00.500Z","type":"event_msg","payload":{"type":"thread_settings_applied"}}
+{"timestamp":"2026-11-27T09:00:01.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"now try the other approach"}]}}}

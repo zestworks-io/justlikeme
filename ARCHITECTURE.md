@@ -1,0 +1,87 @@
+# Architecture
+
+JustLikeMe is a local program. A background service (the daemon) reads coding-agent sessions on your computer, asks
+your own agent CLI to distill them into suggested rules, keeps them for you to review, and writes the ones you accept
+into the files each agent reads. There is no JustLikeMe server.
+
+## Packages
+
+| Path | What it is |
+|---|---|
+| `packages/core` | Everything that does work: session readers, indexer, learning, playbooks, apply, scheduler, the HTTP server and the daemon. TypeScript on Node 22.13+ (`node:sqlite`). |
+| `packages/cli` | The `jlm` command (published to npm as `justlikeme`). A thin layer over core: `ui` starts the daemon if needed; `learn`, `apply` and `undo` go through a running daemon, and otherwise run core in-process like the rest. Its build bundles the UI. |
+| `packages/ui` | The React app (Vite). Served by the daemon for `jlm ui`, and loaded by the desktop app. Talks to the daemon over HTTP only. |
+| `apps/desktop` | The Tauri 2 shell (`src-tauri/src/main.rs`): starts core as a sidecar, shows the UI in a window, lives in the tray, checks for updates. |
+
+## Processes
+
+- **Daemon** (`core/src/daemon.ts`): opens the database, starts the scheduler and the HTTP server, and writes
+  `daemon.json` (pid, port, token; mode 0600). One per data folder: a second one sees the first and exits.
+- **HTTP server** (`core/src/server.ts`): bound to `127.0.0.1` on a random port. Every request needs the token
+  (`x-jlm-token` header; `?token=` for the EventSource stream at `/api/events`). `jlm ui` opens
+  `http://127.0.0.1:<port>/#token=…`, and the UI moves the token out of the URL into sessionStorage.
+- **Desktop sidecar** (`core/src/sidecar.ts`, built by `core/scripts/build-sidecar.mjs` into a Node single-executable
+  from the official Node build named in `.node-version`): the daemon, run by the Tauri app with `--exit-with-stdin`,
+  so it stops when the app does. The window opens at once on a "Starting" page; once the daemon answers, main.rs
+  loads the UI with port and token in the URL fragment, which an initialization script turns into `window.__JLM__`.
+- **Agent CLIs**: learning runs `claude`, `codex` or `gemini` as a child process with every tool disabled, prompt on
+  stdin, JSON out (`core/src/runner/run.ts`). Each run is in its own process group, killed as a tree on cancel,
+  timeout or quit (`core/src/exec.ts`); a crash's leftovers are reaped on the next start.
+
+## The flow: sources → indexer → distill → inbox → apply
+
+1. **Sources** (`core/src/sources/*.ts`): one reader per agent, implementing `Source` (`home()`, `files(home)`,
+   `parse(file)`, optional `stat(file)`). A reader returns the messages the user typed (`isOriginal: true`), the agent
+   reply before each (for context), and the paths of files the agent edited nearby (`sources/edits.ts`).
+   `sources/github.ts` reads the pull request review comments you wrote, through `gh api`. Each agent's paths, rules
+   files and skills support are declared once in `core/src/agents/descriptors.ts`.
+2. **Indexer** (`core/src/indexer.ts`): scans changed session files (by mtime and size, table `files`), records
+   `sessions`, and stores each message as `evidence`, redacted (`core/src/redact.ts`) before it is written. The
+   project is found from the session's folder (`projects.ts`), and its traits (ios, web, node, …) from file names and
+   manifests (`traits.ts`), never from source code.
+3. **Distill** (`core/src/distill/`): `batch.ts` groups undistilled evidence (your own words only, pasted blocks
+   left out, each item capped), `prompt.ts` builds the prompt, the runner asks your agent, and `extract.ts` validates
+   the JSON, redacts it again, and stores `candidates`. `dedupe.ts` / `merge.ts` fold repeats and spot
+   contradictions with accepted rules, `suggest.ts` proposes new playbooks, `review.ts` decides the inbox when you
+   chose *Decide for me*.
+4. **Inbox** (the `candidates` table, `ui/src/pages/Inbox.tsx`): you accept, edit, rescope or reject. Accepted rules
+   go into a playbook: a Markdown file in `playbooks/` (`core/src/playbooks/store.ts`), with per-rule metadata in
+   `rules_meta`. Rejections are kept so they are never suggested again.
+5. **Apply** (`core/src/apply/`): plans every change as a diff (marked blocks in `~/.claude/CLAUDE.md`,
+   `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`, project files, path-limited
+   rule files, skills), backs up what it replaces, writes, and records an apply id for undo. Skills are generated
+   under `skills/` in the data folder and linked into each agent's skills folder.
+6. **Health** (`core/src/health.ts`): after a rule is applied, saying it again in new sessions marks it *Not
+   followed*; rules for projects you no longer work in become *Possibly stale*.
+
+The scheduler (`core/src/scheduler.ts`, cron syntax) runs two jobs: a scan every 10 minutes (reading new sessions;
+local, no model), and the learn job (scan, then distill) every `learnEveryHours` (1, 2, 4, 6, 12 or 24, a quarter past
+the hour, after onboarding; a run with nothing new calls no model), with catch-up after sleep. Each tick also deletes
+Activity older than `activityRetentionDays` once a day (this month's runs are kept: spending is counted from them). `jlm learn` and *Run now* run the same job.
+Reading history (most calls) uses `extractModel`, else `model`, else a cheaper default per agent (`READ_MODEL`:
+Sonnet for Claude Code); combining and reviewing use `model`. An optional `monthlyBudgetUsd` stops model calls once the
+month's estimated cost reaches it, and suggestions left undecided `inboxExpiryDays` with nothing new said leave the
+Inbox (status `expired`).
+
+## Where data lives
+
+Everything is in the data folder: `~/.justlikeme`, or `%APPDATA%\JustLikeMe` on Windows, or `$JLM_HOME`. It is
+created owner-only (0700) and tightened to that on open.
+
+| Path | Contents |
+|---|---|
+| `jlm.db` | SQLite (WAL): files, sessions, evidence, candidates, rules_meta, runs, settings, exclusions. Schema version in `user_version`; migrations in `core/src/db.ts` (a backup `jlm.db.bak-v<old>` is made before migrating). |
+| `config.json` | Settings: learning agent and models, scan window, learning schedule, review mode, monthly budget, Inbox expiry, Activity retention, GitHub, per-agent switches, theme and language. |
+| `playbooks/*.md` | Your playbooks: plain Markdown, editable by hand. |
+| `skills/` | Generated skills, linked into each agent's skills folder. |
+| `apply/` | One folder per apply: what was replaced, for `jlm undo`. |
+| `runs/` | Per-run records and logs of learning runs. |
+| `gemini/` | Gemini CLI's working folder and no-tools policy for learning runs. |
+| `live/` | Process groups of running agent calls, so a crash's leftovers can be killed. |
+| `daemon.json` | Port, token and pid of the running daemon (0600). |
+
+## Tests
+
+Vitest everywhere (`pnpm test`). Core tests use fixtures in `packages/core/test/fixtures` and temporary
+`JLM_HOME` folders; nothing in a test touches your real agent folders. Model calls are replaced through `setExec` or
+a fake runner.
