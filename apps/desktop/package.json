@@ -1,0 +1,15 @@
+{
+  "name": "@justlikeme/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "build:debug": "tauri build --debug --no-bundle",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

@@ -1,0 +1,803 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { CandidateCard } from '../src/components/CandidateCard';
+import { EvidenceDrawer } from '../src/components/EvidenceDrawer';
+import { tildify } from '../src/format';
+import { Inbox } from '../src/pages/Inbox';
+import { AgentCheck } from '../src/pages/Onboarding';
+import { Playbooks } from '../src/pages/Playbooks';
+import { Runs } from '../src/pages/Runs';
+import { playbookTitle, type Status } from '../src/types';
+import { calls, choose, responses, useHarness } from './harness';
+
+useHarness();
+
+const cand = (over: object = {}) => ({
+  id: 'c1', domain: 'release', type: 'rule', scope: 'global', text: 'Release notes are concise',
+  evidenceIds: ['e1'], confidence: 0.6, status: 'pending', createdAt: '2026-11-20', ...over,
+});
+
+const status = (jobs: Status['jobs'] = []) =>
+  ({
+    agents: { claude: { installed: true, loggedIn: true }, codex: { installed: false }, gh: { installed: true, loggedIn: true } },
+    jobs,
+    counts: { evidence: 0, pending: 0, rules: 0 },
+    onboarded: true,
+  }) as Status;
+
+function inbox(o: { pending?: unknown[]; jobs?: Status['jobs'] } = {}) {
+  responses['/api/candidates'] = { pending: o.pending ?? [], conflicts: [] };
+  responses['/api/runs'] = [];
+  render(<Inbox status={status(o.jobs)} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+}
+
+describe('Inbox: notices', () => {
+  it('says learning is paused, and why, with Resume', async () => {
+    inbox({ jobs: [{ name: 'learn', cron: '', paused: true, pauseReason: 'quota: usage limit reached', running: false }] });
+    expect(await screen.findByText('Learning paused')).toBeTruthy();
+    expect(screen.getByText('(quota: usage limit reached)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/resume')).map((c) => c.url)).toEqual(['/api/jobs/learn/resume']));
+  });
+});
+
+describe('CandidateCard keyboard review', () => {
+  it('A accepts and R rejects when the row has focus', async () => {
+    render(<CandidateCard c={cand() as never} onChanged={() => {}} />);
+    const row = screen.getByRole('article');
+    row.focus();
+    fireEvent.keyDown(row, { key: 'a' });
+    await waitFor(() => expect(calls.at(-1)?.body).toEqual({ kind: 'accept' }));
+    fireEvent.keyDown(row, { key: 'R' });
+    await waitFor(() => expect(calls.at(-1)?.body).toEqual({ kind: 'reject' }));
+  });
+
+  it('E opens the editor; typing in it does not trigger shortcuts', async () => {
+    render(<CandidateCard c={cand() as never} onChanged={() => {}} />);
+    fireEvent.keyDown(screen.getByRole('article'), { key: 'e' });
+    const box = screen.getByLabelText('Rule text');
+    expect(document.activeElement).toBe(box);
+    fireEvent.keyDown(box, { key: 'a' });
+    fireEvent.keyDown(box, { key: 'r' });
+    expect(calls.filter((c) => c.url === '/api/candidates/c1')).toHaveLength(0);
+  });
+
+  it('J and K move focus between rows; modifier keys are left alone', () => {
+    render(
+      <>
+        <CandidateCard c={cand() as never} onChanged={() => {}} />
+        <CandidateCard c={cand({ id: 'c2', text: 'Second' }) as never} onChanged={() => {}} />
+      </>,
+    );
+    const [first, second] = screen.getAllByRole('article');
+    first.focus();
+    fireEvent.keyDown(first, { key: 'j' });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second, { key: 'k' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: 'a', metaKey: true });
+    expect(calls.filter((c) => c.url.startsWith('/api/candidates/'))).toHaveLength(0);
+  });
+
+  it('after an action, focus moves to the row that takes its place', async () => {
+    let shown = [cand(), cand({ id: 'c2', text: 'Second' })];
+    const { rerender } = render(<List />);
+    function List() {
+      return <>{shown.map((c) => <CandidateCard key={c.id} c={c as never} onChanged={async () => { shown = shown.slice(1); rerender(<List />); }} />)}</>;
+    }
+    const first = screen.getAllByRole('article')[0];
+    first.focus();
+    fireEvent.keyDown(first, { key: 'a' });
+    await waitFor(() => expect(document.activeElement?.textContent).toContain('Second'));
+  });
+});
+
+describe('EvidenceDrawer', () => {
+  it('shows the rule, moves focus to Close and gives it back on close', async () => {
+    responses['/api/evidence/e1'] = { id: 'e1', kind: 'prompt', text: 'keep it short', project: '/p/app', ts: '2026-11-20', ref: '' };
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const { unmount } = render(<EvidenceDrawer ids={['e1']} rule="Release notes are concise" onClose={() => {}} />);
+    expect(screen.getByText('Release notes are concise')).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
+    await screen.findByText('keep it short');
+    unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+});
+
+describe('Onboarding AgentCheck', () => {
+  it('a missing agent is optional (not red) when the other one is ready', () => {
+    const { container } = render(<AgentCheck agents={{ claude: { installed: true, loggedIn: true }, codex: { installed: false, hint: 'brew install codex' }, gh: { installed: false } }} />);
+    expect(screen.getAllByText('Not installed (optional)')).toHaveLength(2);
+    expect(container.querySelectorAll('li.missing')).toHaveLength(0);
+  });
+});
+
+describe('Activity', () => {
+  const run = (over: object) => ({ playbookVersions: {}, status: 'done', ...over });
+  const learnLog = 'scan: 1 new sessions, 0 review comments\ndistill: 3 candidates, 0 dropped';
+
+  it('lists runs by day, each named in words, and opens one in a panel with its log', async () => {
+    responses['/api/runs'] = [run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', output: learnLog })];
+    render(<Runs />);
+    fireEvent.click(await screen.findByRole('button', { name: /Learning/ }));
+    const panel = await screen.findByRole('dialog', { name: 'Run' });
+    expect(within(panel).getByText('Read 1 new session · 3 new rules for your inbox')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('shows how long each run took and what went wrong, and opens with its agent and rules', async () => {
+    responses['/api/runs'] = [
+      run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', endedAt: '2026-11-23T10:02:30Z', agent: 'claude', playbookVersions: { voice: 'v2' }, output: learnLog }),
+      run({ id: 'r2', task: 'learn', startedAt: '2026-11-23T09:00:00Z', endedAt: '2026-11-23T09:00:40Z', status: 'failed', error: 'quota: usage limit reached' }),
+      // A run of a feature JustLikeMe no longer has keeps its task name.
+      run({ id: 'r3', task: 'release', startedAt: '2026-11-23T08:00:00Z' }),
+    ];
+    render(<Runs />);
+    expect(await screen.findByText('3 min')).toBeTruthy();
+    expect(screen.getByText('40 s')).toBeTruthy();
+    expect(screen.getByText('quota: usage limit reached')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /release/ })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /Learning/ })[0]);
+    const panel = await screen.findByRole('dialog', { name: 'Run' });
+    expect(within(panel).getByText('Writing & docs')).toBeTruthy();
+    expect(within(panel).getByText('Claude Code')).toBeTruthy();
+  });
+
+  it('says when learning runs next, and its schedule has Run now and a way to its settings', async () => {
+    responses['/api/runs'] = [];
+    responses['/api/activity'] = { runs: 0, failed: 0, quiet: 0, tokens: 0 };
+    responses['POST /api/jobs/learn/run'] = { id: 'r9' };
+    const status = {
+      jobs: [
+        { name: 'scan', cron: '*/10 * * * *', paused: false, running: false, next: '2026-11-28T22:10:00Z' },
+        { name: 'learn', cron: '15 * * * *', paused: false, running: false, next: '2026-11-28T22:15:00Z' },
+      ],
+    };
+    const onOpenSettings = vi.fn();
+    render(<Runs status={status as never} onOpenSettings={onOpenSettings} />);
+    expect((await screen.findByText(/^Next: Learning/)).textContent).not.toMatch(/then/);
+    expect(screen.queryByRole('group', { name: 'Learning' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule' }));
+    const learn = screen.getByRole('group', { name: 'Learning' });
+    expect(learn.textContent).toContain('Every hour');
+    // Run now says what the run found, from its log.
+    responses['POST /api/jobs/learn/run'] = { id: 'r1', task: 'learn', status: 'done', output: 'scan: 2 new sessions\ndistill: 3 candidates, 0 dropped\n' };
+    fireEvent.click(within(learn).getByRole('button', { name: 'Run now' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/jobs/learn/run')).toBe(true));
+    expect(await within(learn).findByText('Done: 3 suggestions found.')).toBeTruthy();
+    fireEvent.click(within(learn).getByRole('button', { name: 'Settings' }));
+    expect(onOpenSettings).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide schedule' }));
+    expect(screen.queryByRole('group', { name: 'Learning' })).toBeNull();
+  });
+
+  it('leaves out checks that found nothing and filters to failures', async () => {
+    responses['/api/runs'] = [run({ id: 'l1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', agentCalled: true, output: learnLog })];
+    responses['/api/activity'] = { runs: 26, failed: 1, quiet: 24, tokens: 182400 };
+    render(<Runs />);
+    expect(await screen.findByText('Read 1 new session · 3 new rules for your inbox')).toBeTruthy();
+    expect(screen.getByText(/2 runs · 182k tokens/)).toBeTruthy();
+    expect(calls.some((c) => c.url === '/api/runs?limit=50&quiet=0')).toBe(true);
+    expect(screen.queryByRole('group', { name: 'Type' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '1 failure' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/runs?limit=50&failed=1&quiet=0')).toBe(true));
+  });
+
+  it('searches runs as you type, marks the words found, and Clear filters empties the field', async () => {
+    responses['/api/runs'] = [run({ id: 'u1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', status: 'failed', error: 'keepic folder was refused' })];
+    responses['/api/activity'] = { runs: 1, failed: 1, quiet: 0, tokens: 0 };
+    render(<Runs />);
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Search runs' }), { target: { value: 'keepic' } });
+    await waitFor(() => expect(calls.some((c) => c.url.includes('q=keepic'))).toBe(true));
+    expect(await screen.findByText('1 run with “keepic”')).toBeTruthy();
+    expect(document.querySelector('.arow mark')?.textContent).toBe('keepic');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect((screen.getByRole('searchbox', { name: 'Search runs' }) as HTMLInputElement).value).toBe(''));
+  });
+});
+
+describe('Playbooks apply panel', () => {
+  it('puts Apply at the top and keeps each diff folded until opened', async () => {
+    responses['/api/playbooks'] = [];
+    responses['/api/applies'] = [];
+    responses['/api/apply/plan'] = [
+      { target: '/Users/dana/.claude/CLAUDE.md', kind: 'block', before: 'mine\n', after: 'mine\n<!-- justlikeme:start -->\n- rule\n<!-- justlikeme:end -->\n' },
+      { target: '/Users/dana/.claude/skills/jlm-release', kind: 'skill-link', before: null, after: '/Users/dana/.justlikeme/skills/jlm-release' },
+    ];
+    responses['POST /api/apply'] = { applyId: 'a1', failed: [] };
+    render(<Playbooks />);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to agents' }));
+    const apply = await screen.findByRole('button', { name: 'Apply 2 changes' });
+    expect(screen.getByText('~/.claude/')).toBeTruthy();
+    expect(screen.getByLabelText('3 lines added, 0 removed')).toBeTruthy();
+    const details = document.querySelector('details.change') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+    fireEvent.click(apply);
+    expect(await screen.findByText(/Applied\. Your agents read these rules/)).toBeTruthy();
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/apply')).toBe(true);
+  });
+
+  it('counts the changes not applied yet on the button, and clears it once applied', async () => {
+    responses['/api/playbooks'] = [];
+    responses['/api/applies'] = [];
+    responses['/api/apply/plan'] = [
+      { target: '/Users/dana/.claude/CLAUDE.md', kind: 'block', before: 'a', after: 'b' },
+      { target: '/Users/dana/.claude/skills/jlm-x', kind: 'skill-link', before: null, after: '/s' },
+      { target: '/Users/dana/p/CLAUDE.md', kind: 'block', before: 'a', after: 'b', error: 'tracked by git' },
+    ];
+    responses['POST /api/apply'] = { applyId: 'a1', failed: [] };
+    render(<Playbooks />);
+    const button = screen.getByRole('button', { name: 'Apply to agents' });
+    await waitFor(() => expect(button.getAttribute('title')).toBe('2 changes not applied yet'));
+    expect(button.querySelector('.count')!.textContent).toBe('2');
+
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply 2 changes' }));
+    await screen.findByText(/Applied\./);
+    responses['/api/apply/plan'] = [];
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(button.querySelector('.count')).toBeNull());
+    expect(button.getAttribute('title')).toBeNull();
+  });
+});
+
+describe('Playbooks: All', () => {
+  it('opens on every rule, area by area, and Open goes to that area', async () => {
+    const rule = (id: string, domain: string, text: string) => ({ id, domain, type: 'rule', scope: 'global', text, evidenceIds: [], confidence: 0.8, updatedAt: 'x' });
+    responses['/api/playbooks'] = [
+      { domain: 'release', title: 'Release', markdown: '', rules: [rule('r1', 'release', 'Release notes are concise')] },
+      { domain: 'ai', title: 'AI features', markdown: '', rules: [] },
+      { domain: 'workstyle', title: 'Work style', markdown: '', rules: [rule('r2', 'workstyle', 'Ask before pushing'), rule('r3', 'workstyle', 'Plan first')] },
+    ];
+    render(<Playbooks />);
+    const nav = await screen.findByRole('navigation', { name: 'Playbooks' });
+    expect(within(nav).getByRole('button', { name: /All/ }).getAttribute('aria-current')).toBe('true');
+    expect(within(nav).getByRole('button', { name: /All/ }).textContent).toContain('3');
+    expect(screen.getByText('Release notes are concise')).toBeTruthy();
+    expect(screen.getByText('Plan first')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: /AI features/ })).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[1]);
+    expect(await screen.findByRole('button', { name: 'Edit all Rules' })).toBeTruthy();
+    expect(screen.queryByText('Release notes are concise')).toBeNull();
+  });
+});
+
+describe('Playbooks: editing one section', () => {
+  const r = (id: string, type: string, text: string, scope = 'global') => ({ id, domain: 'release', type, scope, text, evidenceIds: [], confidence: 0.9, updatedAt: 'x' });
+  const pb = {
+    domain: 'release', title: 'Release', covers: '', when: '', core: true, markdown: '',
+    rules: [r('r1', 'rule', 'Notes are concise'), r('r2', 'rule', 'Thank users'), r('p1', 'procedure', 'Bump the version'), r('p2', 'procedure', 'Build with the script')],
+  };
+  const open = async () => {
+    responses['/api/playbooks'] = [pb];
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Release/ }));
+  };
+  const saved = () => calls.find((c) => c.method === 'PUT')?.body as { rules: { id?: string; text: string; scope: string }[] } | undefined;
+
+  it('shows each rule as its own row with no ids or notes, and saves text and scope as data', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit all Rules' }));
+    const group = screen.getByRole('group', { name: 'Editing Rules' });
+    const first = within(group).getByLabelText('Rule 1') as HTMLTextAreaElement;
+    expect(first.value).toBe('Notes are concise');
+    expect(group.textContent).not.toMatch(/jlm:|<!--|r1/);
+    fireEvent.change(first, { target: { value: 'Notes are short' } });
+    fireEvent.click(within(group).getByRole('button', { name: 'Remove rule 2' }));
+    fireEvent.click(within(group).getByRole('button', { name: 'Add a rule' }));
+    fireEvent.change(within(group).getByLabelText('Rule 2'), { target: { value: 'Mention the main fix first' } });
+    fireEvent.click(within(group).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saved()).toBeTruthy());
+    expect(calls.find((c) => c.method === 'PUT')!.url).toMatch(/\/api\/playbooks\/release\/sections\/rule$/);
+    // The kept rule carries its id (out of sight) so its history stays; the new one has none.
+    expect(saved()!.rules).toEqual([{ id: 'r1', text: 'Notes are short', scope: 'global' }, { text: 'Mention the main fix first', scope: 'global' }]);
+  });
+
+  it("keeps a rule's path patterns when saving, and shows them on its chip", async () => {
+    responses['/api/playbooks'] = [{ ...pb, rules: [{ ...r('r1', 'rule', 'Notes are concise'), paths: ['docs/**'] }] }];
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Release/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit all Rules' }));
+    const group = screen.getByRole('group', { name: 'Editing Rules' });
+    expect(within(group).getByRole('button', { name: /Applies to/ }).textContent).toContain('docs/**');
+    fireEvent.click(within(group).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saved()).toBeTruthy());
+    expect(saved()!.rules).toEqual([{ id: 'r1', text: 'Notes are concise', scope: 'global', paths: ['docs/**'] }]);
+  });
+
+  it('procedures are numbered steps that can be reordered', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit all Procedures' }));
+    const group = screen.getByRole('group', { name: 'Editing Procedures' });
+    expect((within(group).getByLabelText('Step 1') as HTMLTextAreaElement).value).toBe('Bump the version');
+    expect((within(group).getByRole('button', { name: 'Move step 1 up' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(group).getByRole('button', { name: 'Move step 2 up' }));
+    expect((within(group).getByLabelText('Step 1') as HTMLTextAreaElement).value).toBe('Build with the script');
+    fireEvent.click(within(group).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saved()!.rules.map((x) => x.id)).toEqual(['p2', 'p1']));
+  });
+
+  it('an empty section is offered as Add and opens with one blank row; blank rows are not saved', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Red lines' }));
+    const group = screen.getByRole('group', { name: 'Editing Red lines' });
+    fireEvent.change(within(group).getByLabelText('Rule 1'), { target: { value: 'Never push without asking' } });
+    fireEvent.click(within(group).getByRole('button', { name: 'Add a rule' }));
+    fireEvent.click(within(group).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saved()!.rules).toEqual([{ text: 'Never push without asking', scope: 'global' }]));
+    expect(calls.find((c) => c.method === 'PUT')!.url).toMatch(/sections\/redline$/);
+  });
+
+  it('removing a row moves focus to the row now in its place; Escape in a scope panel closes only the panel', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit all Rules' }));
+    const group = screen.getByRole('group', { name: 'Editing Rules' });
+    fireEvent.click(within(group).getByRole('button', { name: 'Remove rule 1' }));
+    await waitFor(() => expect(document.activeElement).toBe(within(group).getByLabelText('Rule 1')));
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe('Thank users');
+    fireEvent.click(within(group).getByRole('button', { name: /Applies to/ }));
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Applies to' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByRole('group', { name: 'Editing Rules' })).toBeTruthy();
+  });
+
+  it('Escape in the editor cancels without saving', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit all Rules' }));
+    fireEvent.keyDown(screen.getByLabelText('Rule 1'), { key: 'Escape' });
+    expect(screen.queryByRole('group', { name: 'Editing Rules' })).toBeNull();
+    expect(saved()).toBeUndefined();
+  });
+});
+
+describe('Playbooks: one rule at a time', () => {
+  const rule = (id: string, text: string) => ({ id, domain: 'release', type: 'rule', scope: 'global', text, evidenceIds: ['e1'], confidence: 0.8, updatedAt: 'x' });
+  const setup = () => {
+    responses['/api/playbooks'] = [{ domain: 'release', title: 'Release', markdown: '', rules: [rule('r1', 'Release notes are concise'), rule('r2', 'Bump the build number')] }];
+    render(<Playbooks />);
+  };
+
+  it('edits a rule in place and saves only its text', async () => {
+    setup();
+    const row = (await screen.findByText('Release notes are concise')).closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    const box = within(row).getByLabelText('Rule text');
+    expect((within(row).getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(box, { target: { value: 'Release notes are concise and thank users' } });
+    fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/rules/r1')!.body).toEqual({ text: 'Release notes are concise and thank users' }));
+    // The list reloads after the save.
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/playbooks').length).toBeGreaterThan(1));
+  });
+
+  it('editing shows scope and playbook above Save; moving to another playbook saves with the rest', async () => {
+    setup();
+    const row = (await screen.findByText('Release notes are concise')).closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    const edit = row.querySelector('.edit') as HTMLElement;
+    // Scope and playbook sit inside the edit area, before its buttons; the read-only line is hidden meanwhile.
+    const fields = edit.querySelector('.edit-fields')!;
+    expect(fields.compareDocumentPosition(within(edit).getByRole('button', { name: 'Save' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row.querySelector('.rule-meta')).toBeNull();
+    const pick = within(edit).getByRole('combobox', { name: 'Playbook' });
+    expect(pick.textContent).toBe(playbookTitle('release'));
+    choose(pick, playbookTitle('voice'));
+    fireEvent.click(within(edit).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/rules/r1')!.body).toEqual({ domain: 'voice' }));
+  });
+
+  it('asks in place before deleting, and Cancel keeps the rule', async () => {
+    setup();
+    const row = (await screen.findByText('Bump the build number')).closest('li')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    const ask = within(row).getByRole('group', { name: 'Delete this rule?' });
+    expect(ask.textContent).toMatch(/won't be suggested again/);
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
+    expect(within(row).queryByRole('group', { name: 'Delete this rule?' })).toBeNull();
+    expect(calls.some((c) => c.url.endsWith('/delete'))).toBe(false);
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(within(row).getByRole('group', { name: 'Delete this rule?' })).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/rules/r2/delete')).toBe(true));
+  });
+});
+
+describe('tildify', () => {
+  it('shows the home folder as ~ and leaves other paths alone', () => {
+    expect(tildify('/Users/dana/code/app')).toBe('~/code/app');
+    expect(tildify('/home/dana')).toBe('~');
+    expect(tildify('/private/tmp/x')).toBe('/private/tmp/x');
+    expect(tildify('/Users')).toBe('/Users');
+  });
+});
+
+describe('Onboarding learn step', () => {
+  it('says it is combining rules once every message is read, instead of looking stuck at N of N', async () => {
+    const { Onboarding } = await import('../src/pages/Onboarding');
+    const learning = { done: 1378, total: 1378, running: true };
+    responses['POST /api/distill'] = { busy: true };
+    responses['/api/status'] = { ...status(), onboarded: false, learning };
+    render(<Onboarding agents={status().agents} learning={learning} onDone={() => {}} recheck={() => {}} />);
+    expect(await screen.findByText('Read all 1378 messages. Combining similar rules…')).toBeTruthy();
+    expect(screen.queryByText('Read 1378 of 1378 messages')).toBeNull();
+  });
+});
+
+describe('Onboarding last step: put your rules to use', () => {
+  it('shows what each agent gets, and writes only the checked agents on Finish', async () => {
+    const { Onboarding } = await import('../src/pages/Onboarding');
+    const learning = { done: 10, total: 10, running: false };
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
+    responses['/api/playbooks'] = [{ domain: 'release', rules: [{ id: 'r1' }, { id: 'r2' }] }, { domain: 'voice', rules: [{ id: 'r3' }] }];
+    responses['/api/apply/plan'] = [
+      { target: '/Users/me/.claude/CLAUDE.md', kind: 'block', before: null, after: 'x', agent: 'claude' },
+      { target: '/Users/me/.claude/skills/jlm-release', kind: 'skill-link', before: null, after: '/s', agent: 'claude' },
+      { target: '/Users/me/.codex/AGENTS.md', kind: 'block', before: 'old', after: 'new', agent: 'codex' },
+      { target: '/Users/me/.gemini/GEMINI.md', kind: 'block', before: null, after: 'x', agent: 'gemini' },
+      { target: '/w/app/.cursor/rules/justlikeme.mdc', kind: 'project-file', before: null, after: 'x', agent: 'cursor' },
+      { target: '/Users/me/.justlikeme/skills/jlm-release/SKILL.md', kind: 'file', before: null, after: 's', agent: 'shared' },
+    ];
+    const onDone = vi.fn();
+    render(<Onboarding agents={status().agents} learning={learning} onDone={onDone} recheck={() => {}} />);
+    // A finished run reopens at choosing playbooks, then review.
+    expect(await screen.findByText('Step 4 of 6: Your playbooks')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('Is this you?')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('The 3 rules you accepted will be used in:')).toBeTruthy();
+    expect(screen.getByText('Step 6 of 6: Use your rules')).toBeTruthy();
+    const claude = screen.getByRole('checkbox', { name: /Claude Code/ });
+    expect(claude.closest('li')!.textContent).toContain('Writes ~/.claude/CLAUDE.md, 1 skill');
+    const codex = screen.getByRole('checkbox', { name: /Codex/ });
+    expect(codex.closest('li')!.textContent).toContain('Writes ~/.codex/AGENTS.md');
+    expect(screen.getByRole('checkbox', { name: /Gemini CLI/ }).closest('li')!.textContent).toContain('Writes ~/.gemini/GEMINI.md');
+    expect(screen.getByRole('checkbox', { name: /Cursor/ }).closest('li')!.textContent).toContain('justlikeme.mdc');
+    // Nothing is written before Finish.
+    expect(calls.some((c) => c.url === '/api/apply' && c.method === 'POST')).toBe(false);
+
+    fireEvent.click(codex);
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    const order = calls.filter((c) => c.method !== 'GET').map((c) => c.url);
+    expect(order.slice(-2)).toEqual(['/api/apply', '/api/onboarded']);
+    expect(calls.find((c) => c.url === '/api/apply')!.body).toEqual({ agents: ['claude', 'gemini', 'cursor'] });
+    expect(calls.some((c) => c.url === '/api/config' && c.method === 'PUT')).toBe(false);
+  });
+
+  it('"Decide for me instead" skips reviewing: turns it on and finishes (core then decides and applies)', async () => {
+    const { Onboarding } = await import('../src/pages/Onboarding');
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
+    const onDone = vi.fn();
+    render(<Onboarding agents={status().agents} learning={{ done: 1, total: 1, running: false }} onDone={onDone} recheck={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Decide for me instead' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    const writes = calls.filter((c) => c.method !== 'GET').slice(-2);
+    expect(writes.map((c) => [c.method, c.url])).toEqual([['PUT', '/api/config'], ['POST', '/api/onboarded']]);
+    expect(writes[0]!.body).toEqual({ review: 'auto' });
+  });
+
+  it('with no rules accepted it writes nothing and just finishes', async () => {
+    const { Onboarding } = await import('../src/pages/Onboarding');
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    responses['/api/playbooks'] = [];
+    responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
+    responses['/api/apply/plan'] = [];
+    const onDone = vi.fn();
+    render(<Onboarding agents={status().agents} learning={{ done: 1, total: 1, running: false }} onDone={onDone} recheck={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('Is this you?')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText(/You haven't accepted any rules yet/)).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /Claude Code/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(calls.some((c) => c.url === '/api/apply')).toBe(false);
+  });
+});
+
+describe('QuoteList', () => {
+  it('a quote that is gone is left out, but any other failure is shown, not passed off as no quotes', async () => {
+    const { QuoteList } = await import('../src/components/EvidenceDrawer');
+    responses['/api/evidence/e1'] = { __status: 404, error: 'not found' };
+    const { unmount } = render(<QuoteList ids={['e1']} />);
+    expect(await screen.findByText(/No quotes left/)).toBeTruthy();
+    unmount();
+    responses['/api/evidence/e1'] = { __status: 500, error: 'database is locked' };
+    render(<QuoteList ids={['e1']} />);
+    expect(await screen.findByText('database is locked')).toBeTruthy();
+  });
+});
+
+describe('EvidenceDrawer pasted text', () => {
+  it('highlights only what the user typed and folds what they pasted', async () => {
+    const { EvidenceDrawer } = await import('../src/components/EvidenceDrawer');
+    responses['/api/evidence/e1'] = {
+      id: 'e1', kind: 'prompt', project: '/p/keepic', ts: '2026-11-20T00:00:00Z', ref: '',
+      text: 'keep this short\n\n<pasted_content id="474a">\nDONE this session:\n- 70 vision tokens\n</pasted_content id="474a">',
+    };
+    render(<EvidenceDrawer ids={['e1']} rule="Keep it short" onClose={() => {}} />);
+    const mark = await screen.findByText('keep this short');
+    expect(mark.tagName).toBe('MARK');
+    expect(screen.getByText('Pasted text, 2 lines')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('<pasted_content');
+  });
+});
+
+describe('Sessions: a timeline with search and filters', () => {
+  const row = (over: object) => ({ agent: 'claude-code', project: '/w/app', startedAt: '2026-11-20T10:00:00Z', endedAt: '2026-11-20T11:00:00Z', prompts: 2, firstPrompt: null, title: null, leftOut: null, hit: null, ...over });
+  const page = (sessions: object[], over: object = {}) => ({
+    sessions,
+    total: sessions.length,
+    projects: [{ project: '/w/app', sessions: 2, leftOut: false, lastAt: '' }, { project: '/w/site', sessions: 1, leftOut: false, lastAt: '' }],
+    agents: ['claude', 'codex'],
+    exclusions: [],
+    ...over,
+  });
+
+  it("names each session by Claude Code's title or its first words, and opens one to show everything said", async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([
+      row({ id: 's1', firstPrompt: '<pasted_content id="a">\nlog\n</pasted_content id="a">\nfix the release build\nmore' }),
+      row({ id: 's2', agent: 'codex', startedAt: '2026-11-19T10:00:00Z', endedAt: '', prompts: 0 }),
+      row({ id: 's3', project: '/w/site', title: 'Landing page copy', startedAt: '2026-11-18T10:00:00Z', endedAt: '' }),
+    ]);
+    responses['/api/sessions/s1'] = {
+      id: 's1', agent: 'claude-code', project: '/w/app', startedAt: '2026-11-20T10:00:00Z', endedAt: '2026-11-20T11:00:00Z', title: 'Release build fix',
+      prompts: [{ id: 'e1', ts: '2026-11-20T10:00:00Z', text: 'fix the release build' }, { id: 'e2', ts: '2026-11-20T10:05:00Z', text: 'then ship it', context: '…Build passed. Want me to ship?' }],
+    };
+    render(<Sessions />);
+    expect(await screen.findByText('Untitled session')).toBeTruthy();
+    expect(screen.getByText('Landing page copy')).toBeTruthy();
+    expect(screen.getByText('3 sessions')).toBeTruthy();
+    fireEvent.click(screen.getByText('fix the release build'));
+    const drawer = await screen.findByRole('dialog', { name: 'Session' });
+    expect(await within(drawer).findByRole('heading', { name: 'Release build fix' })).toBeTruthy();
+    expect(within(drawer).getByText('then ship it')).toBeTruthy();
+    expect(within(drawer).getByText('cd "/w/app" && claude --resume s1')).toBeTruthy();
+    const agentSaid = within(drawer).getByRole('button', { expanded: false });
+    expect(agentSaid.textContent).toContain('Build passed. Want me to ship?');
+    fireEvent.click(agentSaid);
+    expect(agentSaid.getAttribute('aria-expanded')).toBe('true');
+    expect(within(drawer).getByText(/2 things you said/)).toBeTruthy();
+  });
+
+  it('filters by several agents from one dropdown, and All agents clears it', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([row({ id: 's1' }), row({ id: 's2', agent: 'copilot' })], { agents: ['claude-code', 'codex', 'copilot', 'opencode'] });
+    render(<Sessions />);
+    const button = await screen.findByRole('button', { name: /Agents: All agents/ });
+    expect(screen.queryByRole('radiogroup', { name: 'Agent' })).toBeNull();
+    fireEvent.click(button);
+    const menu = screen.getByRole('group', { name: 'Agents' });
+    expect(within(menu).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['All agents', 'Claude Code', 'Codex', 'GitHub Copilot', 'OpenCode']);
+    fireEvent.click(within(menu).getByLabelText('Claude Code'));
+    fireEvent.click(within(menu).getByLabelText('GitHub Copilot'));
+    await waitFor(() => expect(calls.at(-1)!.url).toContain(`agent=${encodeURIComponent('claude-code,copilot')}`));
+    expect(screen.getByRole('button', { name: /Agents: Claude Code, GitHub Copilot/ })).toBeTruthy();
+    fireEvent.click(within(menu).getByLabelText('All agents'));
+    await waitFor(() => expect(calls.at(-1)!.url).not.toContain('agent='));
+    expect((within(menu).getByLabelText('All agents') as HTMLInputElement).checked).toBe(true);
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('group', { name: 'Agents' })).toBeNull();
+  });
+
+  it('filters by several projects from the same kind of dropdown', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([row({ id: 's1' }), row({ id: 's2', project: '/w/site' })]);
+    render(<Sessions />);
+    fireEvent.click(await screen.findByRole('button', { name: /Projects: All projects \(3\)/ }));
+    const menu = screen.getByRole('group', { name: 'Projects' });
+    expect(within(menu).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['All projects (3)', 'app (2)', 'site (1)']);
+    fireEvent.click(within(menu).getByLabelText('app (2)'));
+    await waitFor(() => expect(calls.at(-1)!.url).toContain(`project=${encodeURIComponent('/w/app')}`));
+    // One project chosen: its bar (where it is, leave it out) shows.
+    expect(await screen.findByRole('button', { name: 'Leave this project out' })).toBeTruthy();
+    // Choosing every project is the same as all of them.
+    fireEvent.click(within(menu).getByLabelText('site (1)'));
+    const lastList = () => [...calls].reverse().find((c) => c.url.startsWith('/api/sessions?'))!.url;
+    await waitFor(() => expect(new URL(lastList(), 'http://x').searchParams.getAll('project')).toEqual([]));
+    expect((within(menu).getByLabelText('All projects (3)') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('a repository is one entry: choosing it, or leaving it out, covers every folder its sessions ran in', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    const paths = ['/w/keepic', '/w/keepic/docs', '/old/keepic'];
+    responses['/api/sessions'] = page([row({ id: 's1', project: '/w/keepic/docs' })], {
+      projects: [{ project: '/w/keepic', paths, sessions: 4, leftOut: false, lastAt: '' }, { project: '/w/site', paths: ['/w/site'], sessions: 1, leftOut: false, lastAt: '' }],
+    });
+    render(<Sessions />);
+    fireEvent.click(await screen.findByRole('button', { name: /Projects: All projects/ }));
+    const menu = screen.getByRole('group', { name: 'Projects' });
+    expect(within(menu).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['All projects (5)', 'keepic (4)', 'site (1)']);
+    fireEvent.click(within(menu).getByLabelText('keepic (4)'));
+    const lastList = () => [...calls].reverse().find((c) => c.url.startsWith('/api/sessions?'))!.url;
+    await waitFor(() => expect(new URL(lastList(), 'http://x').searchParams.getAll('project')).toEqual(paths));
+    // Leaving out says first what it does, counting the rules only for this project (they stop reaching it).
+    responses['/api/playbooks'] = [{ rules: [{ scope: 'project:/w/keepic' }, { scope: 'project:/w/site|/old/keepic' }, { scope: 'global' }] }];
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave this project out' }));
+    expect(await screen.findByText(/2 rules only for this project stay in your playbooks, but stop reaching it/)).toBeTruthy();
+    expect(calls.some((c) => c.url === '/api/exclusions')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Leave it out' }));
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/exclusions').map((c) => (c.body as { value: string }).value)).toEqual(paths));
+  });
+
+  it('a Cursor session has no terminal resume command', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([row({ id: 'c1', agent: 'cursor', firstPrompt: 'never force-push' })]);
+    responses['/api/sessions/c1'] = { id: 'c1', agent: 'cursor', project: '/w/app', startedAt: '2026-11-20T10:00:00Z', endedAt: '', title: null, prompts: [{ id: 'e1', ts: '2026-11-20T10:00:00Z', text: 'never force-push' }] };
+    render(<Sessions />);
+    fireEvent.click(await screen.findByText('never force-push'));
+    const drawer = await screen.findByRole('dialog', { name: 'Session' });
+    expect(await within(drawer).findByText(/Cursor, /)).toBeTruthy();
+    expect(within(drawer).queryByRole('button', { name: 'Copy resume command' })).toBeNull();
+  });
+
+  it('searches as you type and marks the words in what matched', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([row({ id: 's1', firstPrompt: 'debug it' })]);
+    responses['/api/sessions?q=auto+log&offset=0&limit=50'] = page([row({ id: 's1', firstPrompt: 'debug it', hit: 'right now the auto log still does not work' })]);
+    render(<Sessions />);
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Search sessions' }), { target: { value: 'auto log' } });
+    await waitFor(() => expect(screen.getByText(/1 session with/)).toBeTruthy());
+    const marks = [...document.querySelectorAll('.srow-hit mark')].map((m) => m.textContent);
+    expect(marks).toEqual(['auto', 'log']);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(screen.queryByText(/with “/)).toBeNull());
+  });
+
+  it('leaves a session out with an undo in place, and filters to a project with its own leave-out control', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([row({ id: 's1', firstPrompt: 'ship it' }), row({ id: 's3', project: '/w/site', firstPrompt: 'copy' })]);
+    responses['/api/sessions?project=%2Fw%2Fsite&offset=0&limit=50'] = page([row({ id: 's3', project: '/w/site', firstPrompt: 'copy' })]);
+    responses['/api/sessions/s1'] = { id: 's1', agent: 'claude', project: '/w/app', startedAt: '', endedAt: '', title: null, prompts: [{ id: 'e1', ts: '', text: 'ship it' }] };
+    render(<Sessions />);
+    await screen.findByText('ship it');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Leave out' })[0]);
+    const undo = await screen.findByRole('button', { name: 'Add back' });
+    expect(calls.some((c) => c.url === '/api/exclusions' && JSON.stringify(c.body) === JSON.stringify({ kind: 'session', value: 's1', on: true }))).toBe(true);
+    fireEvent.click(undo);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Add back' })).toBeNull());
+    expect(calls.some((c) => c.url === '/api/sessions/s1')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'site' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave this project out' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave it out' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/exclusions' && (c.body as { kind: string }).kind === 'project')).toBe(true));
+  });
+
+  it('a session in a left-out project offers adding the project back', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([row({ id: 's9', project: '/w/site', leftOut: 'project', prompts: 0 })], {
+      projects: [{ project: '/w/site', sessions: 1, leftOut: true, lastAt: '' }],
+    });
+    render(<Sessions />);
+    expect(await screen.findByText('Project left out')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Add project back' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/exclusions' && JSON.stringify(c.body) === JSON.stringify({ kind: 'project', value: '/w/site', on: false }))).toBe(true));
+  });
+
+  it('leaving out a folder that holds other projects warns, naming them', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([row({ id: 's1', project: '/w/client' })], {
+      projects: [
+        { project: '/w/client', sessions: 2, leftOut: false, lastAt: '' },
+        { project: '/w/client/api', sessions: 3, leftOut: false, lastAt: '' },
+        { project: '/w/client/web', paths: ['/w/client/web', '/w/client/web/docs'], sessions: 1, leftOut: false, lastAt: '' },
+        { project: '/w/clientele', sessions: 1, leftOut: false, lastAt: '' },
+      ],
+    });
+    render(<Sessions />);
+    fireEvent.click(await screen.findByRole('button', { name: /Projects: All projects/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Projects' })).getByLabelText(/^client \(2\)/));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave this project out' }));
+    // A folder beside it whose name only starts the same (clientele) is not inside it.
+    expect((await screen.findByRole('alert')).textContent).toMatch(/2 projects inside this folder are left out with it: api, web\./);
+  });
+
+  it('a project left out with the folder it is in says so, and adding it back names that folder', async () => {
+    const { Sessions } = await import('../src/pages/Sessions');
+    responses['/api/sessions'] = page([row({ id: 's9', project: '/w/client/site', leftOut: 'project', prompts: 0 })], {
+      projects: [{ project: '/w/client/site', sessions: 1, leftOut: true, leftOutWith: '/w/client', lastAt: '' }, { project: '/w/app', sessions: 2, leftOut: false, lastAt: '' }],
+    });
+    render(<Sessions />);
+    fireEvent.click(await screen.findByRole('button', { name: /Projects: All projects/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Projects' })).getByLabelText(/site \(left out\)/));
+    expect(await screen.findByText('Left out with /w/client, the folder it is in: nothing in it is learned or written into.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Add /w/client back' }));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/exclusions' && (c.body as { on: boolean }).on === false)).toBe(true));
+  });
+});
+
+describe('Sidebar', () => {
+  it('has Inbox and Playbooks, then Activity and Sessions, with no group titles; no Updates, Done for you or task pages', async () => {
+    const { App } = await import('../src/App');
+    responses['/api/status'] = status();
+    responses['/api/config'] = { agent: 'claude', learnEveryHours: 4, catchUp: true };
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    render(<App />);
+    const rail = await screen.findByRole('navigation', { name: 'Main' });
+    const names = within(rail).getAllByRole('button').map((b) => b.getAttribute('title'));
+    expect(names).toEqual(['Inbox', 'Playbooks', 'Agents', 'Activity', 'Sessions', 'Settings']);
+  });
+
+  it('Learning settings live in Settings; Playbooks links there, and the sidebar opens Settings at General', async () => {
+    const { App } = await import('../src/App');
+    responses['/api/status'] = status();
+    responses['/api/config'] = { agent: 'claude', scan: { since: '30d' }, github: { enabled: true, limit: 500 }, learnEveryHours: 4, catchUp: true, writeTrackedFiles: false, minConfidence: 0.5 };
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    responses['/api/playbooks'] = [];
+    responses['/api/apply/plan'] = [];
+    render(<App />);
+    const rail = await screen.findByRole('navigation', { name: 'Main' });
+    fireEvent.click(within(rail).getByRole('button', { name: /Playbooks/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Learning settings' }));
+    expect((await screen.findByRole('button', { name: 'Learning' })).getAttribute('aria-current')).toBe('page');
+    expect(await screen.findByRole('radiogroup', { name: 'Review suggestions' })).toBeTruthy();
+    fireEvent.click(within(rail).getByRole('button', { name: /Settings/ }));
+    expect((await screen.findByRole('button', { name: 'General' })).getAttribute('aria-current')).toBe('page');
+  });
+  it('the Inbox badge counts decisions: suggestions plus rules not followed (stale ones sit folded, like covered)', async () => {
+    const { App } = await import('../src/App');
+    responses['/api/status'] = { ...status(), counts: { evidence: 0, pending: 2, rules: 5, notFollowed: 3, stale: 4 } };
+    responses['/api/config'] = { agent: 'claude', learnEveryHours: 4, catchUp: true };
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    render(<App />);
+    const inbox = await within(await screen.findByRole('navigation', { name: 'Main' })).findByRole('button', { name: /Inbox/ });
+    expect(inbox.querySelector('.count')?.textContent).toBe('5');
+  });
+});
+
+describe('Drawer focus', () => {
+  it('keeps Tab inside the drawer and gives focus back to what opened it', async () => {
+    const { Drawer } = await import('../src/components/ui');
+    const opener = document.createElement('button');
+    opener.textContent = 'open';
+    document.body.appendChild(opener);
+    opener.focus();
+    const { unmount } = render(<Drawer label="D" head={<h2>D</h2>} onClose={() => {}}><button>inside</button></Drawer>);
+    const close = screen.getByRole('button', { name: 'Close' });
+    const inside = screen.getByRole('button', { name: 'inside' });
+    expect(document.activeElement).toBe(close);
+    inside.focus();
+    fireEvent.keyDown(inside, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(inside);
+    unmount();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+});
+
+describe('CandidateCard quotes from the Inbox list', () => {
+  it('shows the count it was sent and asks for the quote ids only for the card shown', async () => {
+    responses['/api/candidates/c1/evidence-ids'] = { ids: ['e1', 'e2'] };
+    responses['/api/evidence/e1'] = { id: 'e1', kind: 'prompt', text: 'first thing said', project: '/p', ts: '2026-11-01', ref: 'x' };
+    responses['/api/evidence/e2'] = { id: 'e2', kind: 'prompt', text: 'second thing said', project: '/p', ts: '2026-11-02', ref: 'x' };
+    const { evidenceIds: _, ...c } = cand({ evidenceCount: 2 });
+    render(<CandidateCard c={c as never} onChanged={() => {}} />);
+    const chip = screen.getByRole('button', { name: /2 quotes/ });
+    if (chip.getAttribute('aria-expanded') !== 'true') fireEvent.click(chip);
+    expect(await screen.findByText(/second thing said/)).toBeTruthy();
+    expect(calls.filter((x) => x.url === '/api/candidates/c1/evidence-ids')).toHaveLength(1);
+  });
+});
+
+describe('Onboarding before learning', () => {
+  it('says what is sent to the learner account and where to see and limit what it costs', async () => {
+    const { LearnNotice } = await import('../src/pages/Onboarding');
+    render(<LearnNotice agent="Codex" />);
+    expect(screen.getByRole('note').textContent).toMatch(/to your Codex account, with secrets redacted.*Activity.*Settings → Learning/);
+  });
+
+  it('leaves out the GitHub CLI row until the service has looked for it', () => {
+    render(<AgentCheck agents={{ claude: { installed: true, loggedIn: true }, codex: { installed: false } }} />);
+    expect(screen.queryByText(/GitHub CLI/)).toBeNull();
+  });
+});

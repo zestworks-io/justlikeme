@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.superpowers/
+target/
+*.log
+coverage/
+dist-sidecar/
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/target/
+docs/
+apps/desktop/src-tauri/gen/
+.DS_Store
+packages/cli/README.md
+packages/cli/LICENSE

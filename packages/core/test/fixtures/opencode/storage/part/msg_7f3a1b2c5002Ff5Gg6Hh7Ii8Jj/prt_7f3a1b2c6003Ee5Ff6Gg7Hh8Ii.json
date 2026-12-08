@@ -1,0 +1,25 @@
+{
+  "id": "prt_7f3a1b2c6003Ee5Ff6Gg7Hh8Ii",
+  "sessionID": "ses_7f3a1b2c4ffeQm8Xk2Lp9Rt4Vw",
+  "messageID": "msg_7f3a1b2c5002Ff5Gg6Hh7Ii8Jj",
+  "type": "tool",
+  "callID": "call_0001",
+  "tool": "edit",
+  "state": {
+    "status": "completed",
+    "input": {
+      "filePath": "/tmp/jlm-fixture-proj/src/app.ts",
+      "oldString": "// entry point\n",
+      "newString": "// entry point\nexport function greet(name: string): string {\n  return `Hello, ${name}!`;\n}\n"
+    },
+    "output": "Edit applied successfully.",
+    "title": "src/app.ts",
+    "metadata": {
+      "diff": "@@ -1 +1,4 @@\n // entry point\n+export function greet(name: string): string {\n+  return `Hello, ${name}!`;\n+}\n"
+    },
+    "time": {
+      "start": 1795863603000,
+      "end": 1795863603500
+    }
+  }
+}

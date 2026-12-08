@@ -1,0 +1,2 @@
+[{"number":12,"title":"Add retry","url":"https://github.com/a/b/pull/12","author":{"login":"alice","is_bot":false},"isDraft":false,"updatedAt":"2026-11-20T10:00:00Z","repository":{"name":"b","nameWithOwner":"a/b"}},
+ {"number":7,"title":"WIP cache","url":"https://github.com/c/d/pull/7","author":{"login":"bob","is_bot":false},"isDraft":true,"updatedAt":"2026-11-21T10:00:00Z","repository":{"name":"d","nameWithOwner":"c/d"}}]

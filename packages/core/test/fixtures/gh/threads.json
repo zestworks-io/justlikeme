@@ -1,0 +1,10 @@
+{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[
+{"id":"T1","isResolved":false,"isOutdated":false,"path":"src/a.ts","line":5,"comments":{"nodes":[
+ {"id":"C1","databaseId":101,"author":{"login":"me"},"body":"rename this","url":"https://github.com/a/b/pull/12#discussion_r101","createdAt":"2026-11-19T10:00:00Z"},
+ {"id":"C2","databaseId":102,"author":{"login":"alice"},"body":"done?","url":"https://github.com/a/b/pull/12#discussion_r102","createdAt":"2026-11-20T10:00:00Z"}]}},
+{"id":"T2","isResolved":true,"isOutdated":false,"path":"src/a.ts","line":9,"comments":{"nodes":[
+ {"id":"C3","databaseId":103,"author":{"login":"alice"},"body":"fixed","url":"u3","createdAt":"2026-11-19T10:00:00Z"}]}},
+{"id":"T3","isResolved":false,"isOutdated":true,"path":"src/b.ts","line":null,"comments":{"nodes":[
+ {"id":"C4","databaseId":104,"author":{"login":"alice"},"body":"hmm","url":"u4","createdAt":"2026-11-19T10:00:00Z"},
+ {"id":"C5","databaseId":105,"author":{"login":"me"},"body":"replied","url":"u5","createdAt":"2026-11-20T10:00:00Z"}]}}
+]}}}}}

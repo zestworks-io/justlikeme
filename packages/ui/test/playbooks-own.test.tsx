@@ -1,0 +1,284 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { Playbooks } from '../src/pages/Playbooks';
+import { PlaybookSuggestion } from '../src/components/PlaybookSuggestion';
+import { playbookList, playbookTitle, setPlaybooks } from '../src/types';
+import { calls, choose, responses, useHarness } from './harness';
+
+useHarness();
+afterEach(() => setPlaybooks([]));
+
+const pb = (domain: string, title: string, o: Partial<{ core: boolean; rules: unknown[]; when: string; covers: string }> = {}) => ({
+  domain, id: domain, title, covers: o.covers ?? '', when: o.when ?? '', core: !!o.core, builtin: false, ownTitle: true, markdown: '', rules: o.rules ?? [],
+});
+const rule = (id: string, domain: string, text: string) => ({ id, domain, type: 'rule', scope: 'global', text, evidenceIds: [], confidence: 0.9, updatedAt: 'x' });
+
+describe('playbook names', () => {
+  it('a built-in shows its translation unless renamed; the user\'s own shows its name', () => {
+    expect(playbookTitle('design')).toBe('Design & UX');
+    setPlaybooks([
+      { id: 'design', title: 'UX', ownTitle: true },
+      { id: 'review', title: 'Review & audit', ownTitle: false },
+      { id: 'desktop-apps', title: 'Desktop apps', ownTitle: true },
+    ]);
+    expect(playbookTitle('design')).toBe('UX');
+    expect(playbookTitle('review')).toBe('Review & audit');
+    expect(playbookTitle('desktop-apps')).toBe('Desktop apps');
+    expect(playbookTitle('gone')).toBe('gone');
+    expect(playbookList().map((p) => p.id)).toEqual(['design', 'review', 'desktop-apps']);
+  });
+});
+
+describe('Playbooks page: your own playbooks', () => {
+  it('adds a playbook and opens it', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true })];
+    responses['POST /api/playbooks'] = { id: 'desktop-apps', title: 'Desktop apps' };
+    const refresh = vi.fn();
+    render(<Playbooks refreshStatus={refresh} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'New playbook' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Desktop apps' } });
+    fireEvent.change(screen.getByLabelText('What belongs here'), { target: { value: 'packaging desktop apps' } });
+    fireEvent.change(screen.getByLabelText('Agents use it when'), { target: { value: 'building desktop apps' } });
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true }), pb('desktop-apps', 'Desktop apps', { when: 'building desktop apps' })];
+    setPlaybooks([{ id: 'workstyle', title: 'Work style', ownTitle: false }, { id: 'desktop-apps', title: 'Desktop apps', ownTitle: true }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Add playbook' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/api/playbooks'))?.body).toEqual({ title: 'Desktop apps', covers: 'packaging desktop apps', when: 'building desktop apps' }));
+    expect(await screen.findByText('building desktop apps')).toBeTruthy();
+    expect(refresh).toHaveBeenCalled();
+  });
+
+  it('a core playbook can be renamed but not deleted', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Plan before building')] })];
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Work style/ }));
+    // No delete in the header; the Always kept tag says why.
+    expect(screen.queryByRole('button', { name: 'Delete…' })).toBeNull();
+    expect(screen.getByText('Always kept').getAttribute('title')).toMatch(/Rules from deleted playbooks move here/);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit playbook' }));
+    expect(screen.getByText(/can be renamed but not deleted/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'How I work' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/api/playbooks/workstyle'))?.body).toMatchObject({ title: 'How I work' }));
+  });
+
+  it('deleting asks where its rules go', async () => {
+    setPlaybooks([{ id: 'design', title: 'Design & UX', ownTitle: false }, { id: 'review', title: 'Review & audit', ownTitle: false }, { id: 'workstyle', title: 'Work style', ownTitle: false }]);
+    responses['GET /api/playbooks'] = [pb('design', 'Design & UX', { rules: [rule('d1', 'design', 'Keep screens consistent')] }), pb('review', 'Review & audit'), pb('workstyle', 'Work style', { core: true })];
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Design & UX/ }));
+    expect(screen.getByText('Keep screens consistent')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+    // Asked above the rules, which stay in view.
+    expect(screen.getByText('Delete Design & UX?')).toBeTruthy();
+    expect(screen.getByText('Keep screens consistent')).toBeTruthy();
+    const to = screen.getByLabelText('Move its rules and suggestions to');
+    expect(to.textContent).toBe(playbookTitle('workstyle'));
+    choose(to, playbookTitle('review'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete playbook' }));
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/api/playbooks/design/delete'))?.body).toEqual({ moveTo: 'review' }));
+  });
+
+  it('shows what the playbook holds and when agents use it, editable from Edit playbook', async () => {
+    responses['GET /api/playbooks'] = [pb('design', 'Design & UX', { covers: 'design standards across products', when: 'making design decisions' })];
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Design & UX/ }));
+    expect(screen.getByText('design standards across products')).toBeTruthy();
+    expect(screen.getByText('making design decisions')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit playbook' }));
+    expect((screen.getByLabelText('What belongs here') as HTMLTextAreaElement).value).toBe('design standards across products');
+    // Only the description changed: the name is not sent, so a built-in keeps following the app's language.
+    fireEvent.change(screen.getByLabelText('Agents use it when'), { target: { value: 'making UX decisions' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/api/playbooks/design'))?.body).toEqual({ covers: 'design standards across products', when: 'making UX decisions' }));
+  });
+
+  it('a playbook that is gone after a reload falls back to All instead of a blank page', async () => {
+    responses['GET /api/playbooks'] = [pb('design', 'Design & UX', { rules: [rule('d1', 'design', 'Keep screens consistent')] }), pb('workstyle', 'Work style', { core: true, rules: [rule('w1', 'workstyle', 'Plan first')] })];
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Design & UX/ }));
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('w1', 'workstyle', 'Plan first')] })];
+    // Any save reloads the list; here the rule's own delete.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Delete this rule?' })).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('Plan first')).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'Playbooks' })).getByRole('button', { name: /^All/ }).getAttribute('aria-current')).toBe('true');
+  });
+
+  it("a rule's quotes open in the drawer under its wording", async () => {
+    responses['GET /api/playbooks'] = [pb('design', 'Design & UX', { rules: [{ ...rule('d1', 'design', 'Keep screens consistent'), evidenceIds: ['e1'] }] })];
+    responses['/api/evidence/e1'] = { id: 'e1', kind: 'prompt', text: 'make them match', project: '/p/app', ts: '2026-11-20', ref: '' };
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: '1 quote' }));
+    const drawer = screen.getByRole('dialog', { name: 'Where this came from' });
+    expect(within(drawer).getByText('Keep screens consistent')).toBeTruthy();
+    expect(await within(drawer).findByText('make them match')).toBeTruthy();
+  });
+
+  it('the Apply button says how many changes wait, for screen readers too', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style')];
+    responses['/api/apply/plan'] = [{ target: '/a' }, { target: '/b' }, { target: '/c', error: 'x' }];
+    render(<Playbooks />);
+    expect(await screen.findByRole('button', { name: /^Apply to agents.*2 changes not applied yet$/ })).toBeTruthy();
+  });
+
+  it('deleting a playbook with only pending suggestions still asks where they go', async () => {
+    setPlaybooks([{ id: 'design', title: 'Design & UX', ownTitle: false }, { id: 'workstyle', title: 'Work style', ownTitle: false }]);
+    responses['GET /api/playbooks'] = [pb('design', 'Design & UX'), pb('workstyle', 'Work style', { core: true })];
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Design & UX/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
+    expect(screen.getByLabelText('Move its rules and suggestions to')).toBeTruthy();
+  });
+});
+
+describe('PlaybookSuggestion', () => {
+  const s = {
+    id: 's1', title: 'Desktop apps', covers: 'Building and running desktop apps', when: 'building or packaging desktop apps',
+    items: [
+      { kind: 'candidate' as const, id: 'c1', text: 'Sign desktop builds', domain: 'workstyle' },
+      { kind: 'rule' as const, id: 'r1', text: 'Kill the sidecar on quit', domain: 'review' },
+    ],
+  };
+
+  it('shows the theme and its rules, and creates it under a new name', async () => {
+    const changed = vi.fn(async () => {});
+    render(<PlaybookSuggestion s={s} onChanged={changed} />);
+    expect(screen.getByText(/2 rules from Work style, Review & audit share this theme/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show the rules' }));
+    expect(screen.getByText('Sign desktop builds')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Mac apps' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create playbook' }));
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/api/playbook-suggestions/s1'))?.body).toEqual({ kind: 'accept', title: 'Mac apps' }));
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it('No thanks turns it down', async () => {
+    render(<PlaybookSuggestion s={s} onChanged={async () => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'No thanks' }));
+    await waitFor(() => expect(calls.find((c) => c.url.endsWith('/api/playbook-suggestions/s1'))?.body).toEqual({ kind: 'reject' }));
+  });
+});
+
+describe('Onboarding: Your playbooks', () => {
+  it('ticks what fits, saves the choices, then goes to review', async () => {
+    const { StartingPlaybooks } = await import('../src/components/StartingPlaybooks');
+    responses['/api/playbooks/starting'] = {
+      suggestions: [{ id: 's1', title: 'Desktop apps', covers: 'x', when: 'building desktop apps', items: [{ kind: 'candidate', id: 'c1', text: 'Sign desktop builds', domain: 'workstyle' }] }],
+      playbooks: [
+        { id: 'voice', title: 'Writing & docs', core: false, builtin: true, count: 4, projects: null },
+        { id: 'workstyle', title: 'Work style', core: true, builtin: true, count: 2, projects: null },
+        { id: 'design', title: 'Design & UX', core: false, builtin: true, count: 0, projects: 0 },
+        { id: 'ai', title: 'AI features', core: false, builtin: true, count: 3, projects: 1 },
+      ],
+    };
+    const done = vi.fn();
+    render(<StartingPlaybooks onDone={done} />);
+    expect(await screen.findByDisplayValue('Desktop apps')).toBeTruthy();
+    expect(screen.getByText('3 rules and suggestions found')).toBeTruthy();
+    expect(screen.getByText(/Always kept: Work style, where rules go when no other playbook fits/)).toBeTruthy();
+    // Writing & docs is a built-in like any other now: kept because something was filed in it.
+    expect((screen.getByRole('checkbox', { name: /Writing & docs/ }) as HTMLInputElement).checked).toBe(true);
+    // Nothing filed and no project points to it: starts unticked. What has rules starts ticked.
+    expect((screen.getByRole('checkbox', { name: /Design & UX/ }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole('checkbox', { name: /AI features/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: /AI features/ }));
+    expect(screen.getByText(/they move to Work style/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Mac apps' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    const posts = calls.filter((c) => c.method === 'POST').map((c) => [c.url.replace(/^.*\/api/, '/api'), c.body]);
+    expect(posts).toEqual([
+      ['/api/playbook-suggestions/s1', { kind: 'accept', title: 'Mac apps' }],
+      ['/api/playbooks/design/delete', { moveTo: 'workstyle' }],
+      ['/api/playbooks/ai/delete', { moveTo: 'workstyle' }],
+      ['/api/playbooks/starting', {}],
+    ]);
+  });
+  it('after a failure part-way, Continue again sends only what was not saved', async () => {
+    const { StartingPlaybooks } = await import('../src/components/StartingPlaybooks');
+    responses['/api/playbooks/starting'] = {
+      suggestions: [{ id: 's1', title: 'Desktop apps', covers: 'x', when: '', items: [{ kind: 'candidate', id: 'c1', text: 'Sign builds', domain: 'workstyle' }] }],
+      playbooks: [{ id: 'design', title: 'Design & UX', core: false, builtin: true, count: 0, projects: null }],
+    };
+    responses['POST /api/playbooks/design/delete'] = { __status: 500, error: 'disk full' };
+    const done = vi.fn(async () => {});
+    render(<StartingPlaybooks onDone={done} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect((await screen.findByRole('status')).textContent).toBe('disk full');
+    // What was saved can't be changed any more.
+    expect((screen.getByRole('checkbox', { name: 'Keep Desktop apps' }) as HTMLInputElement).disabled).toBe(true);
+    delete responses['POST /api/playbooks/design/delete'];
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    const posts = calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(/^.*\/api/, '/api'));
+    expect(posts).toEqual(['/api/playbook-suggestions/s1', '/api/playbooks/design/delete', '/api/playbooks/design/delete', '/api/playbooks/starting']);
+  });
+
+  it('resumed after the choices were saved, it keeps every playbook still there (an empty one the user kept is not deleted)', async () => {
+    const { StartingPlaybooks } = await import('../src/components/StartingPlaybooks');
+    responses['/api/playbooks/starting'] = { chosen: true, suggestions: [], playbooks: [{ id: 'design', title: 'Design & UX', core: false, builtin: true, count: 0, projects: null }] };
+    const done = vi.fn(async () => {});
+    render(<StartingPlaybooks onDone={done} />);
+    expect((await screen.findByRole('checkbox', { name: /Design & UX/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(calls.some((c) => c.url.endsWith('/delete'))).toBe(false);
+  });
+
+  it('a failure after saving shows here and Continue works again', async () => {
+    const { StartingPlaybooks } = await import('../src/components/StartingPlaybooks');
+    responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
+    const done = vi.fn().mockRejectedValueOnce(new Error('could not load the review')).mockResolvedValueOnce(undefined);
+    render(<StartingPlaybooks onDone={done} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    expect((await screen.findByRole('status')).textContent).toBe('could not load the review');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(done).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('Playbooks page: rule health', () => {
+  it('a rule the agents do not follow, or gone stale, carries a pill saying why', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Commit before starting'), rule('r2', 'workstyle', 'Old habit'), rule('r3', 'workstyle', 'Fine rule')] })];
+    responses['/api/rule-health'] = { notFollowed: [{ ruleId: 'r1', sessions: 2, appliedAt: 'x', since: 'x', lastSaidAt: 'x', evidenceIds: [] }], stale: [{ ruleId: 'r2', reason: 'gone' }] };
+    render(<Playbooks />);
+    const row = async (text: string) => (await screen.findByText(text)).closest('li')!;
+    expect(within(await row('Commit before starting')).getByText('Not followed').getAttribute('title')).toMatch(/again in 2 sessions/);
+    expect(within(await row('Old habit')).getByText('Stale').getAttribute('title')).toMatch(/Remove or keep it in the Inbox/);
+    expect(within(await row('Fine rule')).queryByText(/Not followed|Stale/)).toBeNull();
+  });
+});
+
+describe('Playbooks page: undoing an apply', () => {
+  it('asks first, then undoes; an undone apply says so and offers nothing', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Plan before building')] })];
+    responses['GET /api/apply/plan'] = [];
+    responses['GET /api/applies'] = [
+      { applyId: 'a2', at: '2026-12-08T10:00:00Z', entries: 3, failed: 0 },
+      { applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 23, failed: 0, undoneAt: '2026-12-07T11:00:00Z' },
+    ];
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Apply to agents/ }));
+    expect(await screen.findByText('Undone')).toBeTruthy();
+    const undos = screen.getAllByRole('button', { name: 'Undo' });
+    expect(undos).toHaveLength(1);
+    fireEvent.click(undos[0]);
+    expect(screen.getByRole('group', { name: 'Undo this apply?' }).textContent).toMatch(/Put 3 files back as they were before it\?/);
+    expect(calls.some((c) => c.url.endsWith('/undo'))).toBe(false);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Undo this apply?' })).getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/apply/a2/undo')).toBe(true));
+  });
+
+  it('says which files an undo left, and why', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Plan before building')] })];
+    responses['GET /api/apply/plan'] = [];
+    responses['GET /api/applies'] = [{ applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 2, failed: 0 }];
+    responses['POST /api/apply/a1/undo'] = { ok: true, skipped: ['/Users/me/.claude/CLAUDE.md'] };
+    render(<Playbooks />);
+    fireEvent.click(await screen.findByRole('button', { name: /Apply to agents/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Undo this apply?' })).getByRole('button', { name: 'Undo' }));
+    expect((await screen.findByText(/Undone, except/)).textContent).toMatch(/~\/\.claude\/CLAUDE\.md: a later apply wrote them again/);
+  });
+});

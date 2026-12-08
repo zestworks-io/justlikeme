@@ -1,0 +1,201 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import { openDb, PlaybookStore } from '@justlikeme/core';
+
+const CLI = join(__dirname, '..', 'dist', 'jlm.mjs');
+let root: string;
+let env: Record<string, string>;
+
+function jlm(...args: string[]) {
+  const r = spawnSync(process.execPath, [CLI, ...args], { env, encoding: 'utf8' });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'jlm-cli-'));
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const fakeClaude = join(bin, 'claude');
+  writeFileSync(fakeClaude, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.1.330 (Claude Code)"; exit 0; fi\nif [ "$1" = "auth" ]; then echo \'{"loggedIn":true}\'; exit 0; fi\nexit 1\n');
+  chmodSync(fakeClaude, 0o755);
+  mkdirSync(join(root, 'claude'));
+  env = {
+    PATH: bin,
+    HOME: root,
+    JLM_HOME: join(root, 'jlm'),
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+    CODEX_HOME: join(root, 'codex'),
+  };
+});
+
+describe('jlm', () => {
+  // The fake agent is a POSIX shell script.
+  it.skipIf(process.platform === 'win32')('doctor --json lists every agent and gh, with hints', () => {
+    const r = jlm('doctor', '--json');
+    expect(r.code).toBe(0);
+    const d = JSON.parse(r.out);
+    expect(Object.keys(d).sort()).toEqual(['antigravity', 'claude', 'codex', 'copilot', 'cursor', 'gemini', 'gh', 'opencode']);
+    expect(d.claude).toMatchObject({ installed: true, loggedIn: true, version: '2.1.330' });
+    expect(d.codex.installed).toBe(false);
+    expect(d.gh.hint).toBeTruthy();
+  });
+
+  it.skipIf(process.platform === 'win32')('doctor warns when ANTHROPIC_API_KEY is set, without printing it', () => {
+    env.ANTHROPIC_API_KEY = 'sk-ant-do-not-print';
+    const text = jlm('doctor');
+    expect(text.code).toBe(0);
+    expect(text.out).toMatch(/! .*ANTHROPIC_API_KEY/);
+    expect(text.out).not.toContain('sk-ant-do-not-print');
+    const r = jlm('doctor', '--json');
+    const d = JSON.parse(r.out);
+    expect(d.claude.warnings).toEqual([expect.objectContaining({ code: 'anthropic-api-key' })]);
+    expect(r.out).not.toContain('sk-ant-do-not-print');
+  });
+
+  it('apply --dry-run prints the diff and writes nothing', () => {
+    const prev = process.env.JLM_HOME;
+    process.env.JLM_HOME = env.JLM_HOME;
+    const db = openDb(join(env.JLM_HOME, 'jlm.db'));
+    new PlaybookStore(db, join(env.JLM_HOME, 'playbooks')).upsert({
+      id: 'r1', domain: 'release', type: 'rule', scope: 'global', text: 'Release notes thank users', evidenceIds: [], confidence: 0.9, updatedAt: 'x',
+    });
+    db.close();
+    process.env.JLM_HOME = prev;
+    const r = jlm('apply', '--dry-run');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(join(root, 'claude', 'CLAUDE.md'));
+    expect(r.out).toContain('+- Release notes thank users');
+    expect(existsSync(join(root, 'claude', 'CLAUDE.md'))).toBe(false);
+  });
+
+  it('uninstall takes out what apply wrote and deletes the data folder; --keep-data keeps it', { timeout: 30_000 }, () => {
+    const prev = process.env.JLM_HOME;
+    process.env.JLM_HOME = env.JLM_HOME;
+    const db = openDb(join(env.JLM_HOME, 'jlm.db'));
+    new PlaybookStore(db, join(env.JLM_HOME, 'playbooks')).upsert({
+      id: 'r1', domain: 'release', type: 'rule', scope: 'global', text: 'Release notes thank users', evidenceIds: [], confidence: 0.9, updatedAt: 'x',
+    });
+    db.close();
+    process.env.JLM_HOME = prev;
+    const user = '# Mine\n';
+    writeFileSync(join(root, 'claude', 'CLAUDE.md'), user);
+    expect(jlm('apply').code).toBe(0);
+    expect(readFileSync(join(root, 'claude', 'CLAUDE.md'), 'utf8')).toContain('Release notes thank users');
+
+    const kept = jlm('uninstall', '--keep-data', '--json');
+    expect(kept.code).toBe(0);
+    expect(readFileSync(join(root, 'claude', 'CLAUDE.md'), 'utf8')).toBe(user);
+    expect(existsSync(join(root, 'claude', 'skills', 'jlm-release'))).toBe(false);
+    expect(existsSync(env.JLM_HOME)).toBe(true);
+
+    const r = jlm('uninstall');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Left behind');
+    expect(existsSync(env.JLM_HOME)).toBe(false);
+  });
+
+  it('ships the web UI inside the package', () => {
+    expect(readFileSync(join(__dirname, '..', 'dist', 'ui', 'index.html'), 'utf8')).toContain('<title>JustLikeMe</title>');
+  });
+
+  it('exits 2 with usage for an unknown command', () => {
+    const r = jlm('explode');
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('Usage: jlm');
+  });
+
+  it('help lists exactly the commands it has; others are unknown', { timeout: 30_000 }, () => {
+    const help = jlm('--help').out;
+    const cmds = [...help.matchAll(/^  ([a-z]+)\b/gm)].map((m) => m[1]);
+    expect(cmds).toEqual(['ui', 'daemon', 'status', 'doctor', 'learn', 'apply', 'undo', 'uninstall']);
+    expect(jlm('nope').code).toBe(2);
+  });
+
+  it.skipIf(process.platform === 'win32')('learn before onboarding reads sessions but never calls the agent', () => {
+    const r = jlm('learn', '--json');
+    expect(r.code).toBe(0);
+    const run = JSON.parse(r.out);
+    expect(run).toMatchObject({ task: 'learn', status: 'done' });
+    expect(run.output).toMatch(/waiting for onboarding/);
+    expect(run.agentCalled).toBeFalsy();
+  });
+
+  it('status --json works without a daemon', () => {
+    const r = jlm('status', '--json');
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).counts).toEqual({ evidence: 0, pending: 0, covered: 0, waiting: 0, playbooks: 0, rules: 0, notFollowed: 0 });
+  });
+
+  it('uninstall leaves a JLM_HOME that is not JustLikeMe\'s, and creates nothing in it', { timeout: 30_000 }, () => {
+    const precious = join(root, 'precious');
+    mkdirSync(precious);
+    writeFileSync(join(precious, 'thesis.txt'), 'years of work');
+    env.JLM_HOME = precious;
+    const r = jlm('uninstall', '--json');
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).data).toEqual({ path: precious, deleted: false });
+    expect(readFileSync(join(precious, 'thesis.txt'), 'utf8')).toBe('years of work');
+    expect(readdirSync(precious)).toEqual(['thesis.txt']);
+  });
+
+  it('uninstall never deletes an agent\'s home, even one that looks like a data folder', { timeout: 30_000 }, () => {
+    const claude = join(root, 'claude');
+    for (const f of ['jlm.db', 'config.json', '.justlikeme', 'settings.json']) writeFileSync(join(claude, f), '');
+    env.JLM_HOME = claude;
+    const r = jlm('uninstall', '--json');
+    expect(r.code).toBe(0);
+    expect(JSON.parse(r.out).data.deleted).toBe(false);
+    expect(existsSync(join(claude, 'settings.json'))).toBe(true);
+  });
+
+  it('uninstall refuses while the service\'s process is alive, even when it does not answer', () => {
+    mkdirSync(env.JLM_HOME, { recursive: true });
+    writeFileSync(join(env.JLM_HOME, 'jlm.db'), '');
+    writeFileSync(join(env.JLM_HOME, 'daemon.json'), JSON.stringify({ pid: process.pid, port: 1, token: 'x' }));
+    const r = jlm('uninstall');
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/JustLikeMe is running \(pid \d+/);
+    expect(existsSync(join(env.JLM_HOME, 'jlm.db'))).toBe(true);
+  });
+
+  it('apply with only changes that cannot be written makes no apply and warns', () => {
+    const elsewhere = join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    const prev = process.env.JLM_HOME;
+    process.env.JLM_HOME = env.JLM_HOME;
+    const db = openDb(join(env.JLM_HOME, 'jlm.db'));
+    new PlaybookStore(db, join(env.JLM_HOME, 'playbooks')).upsert({
+      id: 'r1', domain: 'release', type: 'rule', scope: `project:${elsewhere}`, text: 'Somewhere else', evidenceIds: [], confidence: 0.9, updatedAt: 'x',
+    });
+    db.close();
+    process.env.JLM_HOME = prev;
+    const r = jlm('apply');
+    expect(r.out).toContain('Nothing to apply.');
+    expect(r.err).toMatch(/warning: Skipped:\n.*elsewhere.*unknown-project/);
+    expect(r.code).toBe(0);
+    const applies = join(env.JLM_HOME, 'apply');
+    expect(existsSync(applies) ? readdirSync(applies).filter((n) => n !== 'apply.lock') : []).toEqual([]);
+  });
+
+  it('apply through the running service says that this shell\'s folder settings are not used', { timeout: 30_000 }, async () => {
+    const d = spawn(process.execPath, [CLI, 'daemon'], { env, stdio: 'ignore' });
+    try {
+      const info = join(env.JLM_HOME, 'daemon.json');
+      for (let i = 0; i < 100 && !existsSync(info); i++) await new Promise((r) => setTimeout(r, 100));
+      expect(existsSync(info)).toBe(true);
+      const r = await new Promise<{ code: number | null; err: string }>((resolve) => {
+        const c = spawn(process.execPath, [CLI, 'apply', '--dry-run'], { env });
+        let err = '';
+        c.stderr.on('data', (b) => (err += b));
+        c.on('close', (code) => resolve({ code, err }));
+      });
+      expect(r.code).toBe(0);
+      expect(r.err).toMatch(/running JustLikeMe service.*JLM_HOME, CLAUDE_CONFIG_DIR, CODEX_HOME/);
+    } finally {
+      d.kill();
+    }
+  });
+});

@@ -1,0 +1,37 @@
+{
+  "name": "justlikeme",
+  "version": "0.1.0",
+  "description": "Your agents, working just like you. Distills your own standards from your coding-agent sessions.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "jlm": "dist/jlm.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "pnpm --filter @justlikeme/ui build && node build.mjs",
+    "test": "pnpm --filter @justlikeme/ui build && node build.mjs && vitest run"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@justlikeme/core": "workspace:*",
+    "esbuild": "^0.28.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zestworks-io/justlikeme"
+  },
+  "keywords": [
+    "claude-code",
+    "codex",
+    "agents",
+    "skills",
+    "claude-md",
+    "agents-md"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "msg_7f3a1b2c5004Pp3Qq4Rr5Ss6Tt",
+  "sessionID": "ses_7f3a1b2c4ffeQm8Xk2Lp9Rt4Vw",
+  "role": "assistant",
+  "time": {
+    "created": 1795863631000,
+    "completed": 1795863634000
+  },
+  "parentID": "msg_7f3a1b2c5003Kk9Ll0Mm1Nn2Oo",
+  "modelID": "fixture-model",
+  "providerID": "fixture-provider",
+  "mode": "build",
+  "agent": "build",
+  "path": {
+    "cwd": "/tmp/jlm-fixture-proj",
+    "root": "/tmp/jlm-fixture-proj"
+  },
+  "cost": 0,
+  "tokens": {
+    "input": 120,
+    "output": 40,
+    "reasoning": 0,
+    "cache": {
+      "read": 0,
+      "write": 0
+    }
+  },
+  "finish": "stop"
+}

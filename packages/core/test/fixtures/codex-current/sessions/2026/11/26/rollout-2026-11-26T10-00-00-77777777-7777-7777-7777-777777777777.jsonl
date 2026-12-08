@@ -1,0 +1,2 @@
+{"timestamp":"2026-11-26T10:00:00.000Z","type":"session_meta","payload":{"id":"77777777-7777-7777-7777-777777777777","cwd":"/work/app","timestamp":"2026-11-26T10:00:00.000Z","source":{"internal":"memory_consolidation"},"thread_source":"memory_consolidation"}}
+{"timestamp":"2026-11-26T10:00:01.000Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"consolidate memories"}]}}}

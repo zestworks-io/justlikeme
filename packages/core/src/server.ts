@@ -1,0 +1,504 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { extname, join, normalize } from 'node:path';
+import { ZodError } from 'zod';
+import type { AgentChoice } from './apply/apply.js';
+import type { ProblemId } from './agents/problems.js';
+import { AGENT_KEYS } from './config.js';
+import type { Core } from './core.js';
+import { CoreError } from './errors.js';
+import type { Resolve, ReviewAction } from './distill/review.js';
+import { RULE_TYPES, type DomainId, type RuleType, type Scope } from './types.js';
+import { MAX_PATHS, validPaths, validScope } from './playbooks/scope.js';
+import type { SessionStatus } from './sessions.js';
+
+
+type Handler = (req: IncomingMessage, params: string[], body: unknown, url: URL) => Promise<unknown> | unknown;
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+
+function parseAction(b: unknown): ReviewAction {
+  const a = b as { kind?: string; text?: string; scope?: string; domain?: string; ruleId?: string; resolve?: unknown; paths?: unknown };
+  if (a?.kind === 'attach' && typeof a.ruleId === 'string' && a.ruleId) {
+    if (a.text === undefined) return { kind: 'attach', ruleId: a.ruleId };
+    if (typeof a.text === 'string' && a.text.trim()) return { kind: 'attach', ruleId: a.ruleId, text: a.text.trim() };
+    throw new CoreError(400, 'invalid review action');
+  }
+  if (a?.kind === 'not-similar' && typeof a.ruleId === 'string' && a.ruleId) return { kind: a.kind, ruleId: a.ruleId };
+  const resolve: { resolve?: Resolve } = a?.resolve === 'replace' || a?.resolve === 'keep-both' ? { resolve: a.resolve } : {};
+  if (a?.resolve !== undefined && !resolve.resolve) throw new CoreError(400, 'invalid review action');
+  if (a?.kind === 'accept') return { kind: a.kind, ...resolve };
+  if (a?.kind === 'reject') return { kind: a.kind };
+  if (a?.kind === 'edit' && typeof a.text === 'string' && a.text.trim()) return { kind: 'edit', text: a.text, ...resolve };
+  if (a?.kind === 'scope' && typeof a.scope === 'string' && validScope(a.scope)) {
+    if (a.paths === undefined) return { kind: 'scope', scope: a.scope as Scope };
+    return { kind: 'scope', scope: a.scope as Scope, paths: pathsParam(a.paths) };
+  }
+  if (a?.kind === 'domain' && typeof a.domain === 'string' && a.domain) return { kind: 'domain', domain: a.domain };
+  throw new CoreError(400, 'invalid review action');
+}
+
+function agentParam(key: string): AgentChoice {
+  if (!(AGENT_KEYS as readonly string[]).includes(key)) throw new CoreError(404, `unknown agent ${key}`);
+  return key as AgentChoice;
+}
+
+function domainParam(core: Core, d: string): DomainId {
+  if (!core.hasPlaybook(d)) throw new CoreError(404, `unknown playbook ${d}`);
+  return d;
+}
+
+/** A rule type from the URL (an unknown section is 404) or a body (400). */
+function ruleTypeParam(t: string, status = 404): RuleType {
+  if (!(RULE_TYPES as readonly string[]).includes(t)) throw new CoreError(status, `unknown section ${t}`);
+  return t as RuleType;
+}
+
+/** A section's rules from the section editor: `{ rules: [{ id?, text, scope }] }`, empty texts dropped. */
+/** Path limits from a request: a valid list, or null / [] to clear them (400 otherwise). */
+function pathsParam(v: unknown): string[] | null {
+  if (v === null || (Array.isArray(v) && !v.length)) return null;
+  if (!validPaths(v)) throw new CoreError(400, `invalid paths: up to ${MAX_PATHS} project-relative patterns, no spaces, commas or ..`);
+  return v;
+}
+
+function sectionItems(b: unknown): { id?: string; text: string; scope: Scope; paths?: string[] }[] {
+  const rules = (b as { rules?: unknown })?.rules;
+  if (!Array.isArray(rules) || rules.length > 300) throw new CoreError(400, 'rules must be a list of at most 300');
+  const out: { id?: string; text: string; scope: Scope; paths?: string[] }[] = [];
+  for (const r of rules as Record<string, unknown>[]) {
+    if (typeof r?.text !== 'string' || typeof r.scope !== 'string') throw new CoreError(400, 'each rule needs text and scope');
+    const text = r.text.replace(/\r\n?/g, '\n').trim();
+    if (!text) continue;
+    if (text.length > 4000) throw new CoreError(400, 'a rule is at most 4000 characters');
+    if (!validScope(r.scope)) throw new CoreError(400, `invalid scope ${r.scope}`);
+    const paths = r.paths === undefined ? null : pathsParam(r.paths);
+    out.push({ ...(typeof r.id === 'string' && r.id ? { id: r.id } : {}), text, scope: r.scope as Scope, ...(paths ? { paths } : {}) });
+  }
+  return out;
+}
+
+/** A playbook's name and descriptions from a request body; only the fields sent. */
+function playbookBody(b: unknown): { title?: string; covers?: string; when?: string } {
+  const o = (b ?? {}) as Record<string, unknown>;
+  const out: { title?: string; covers?: string; when?: string } = {};
+  for (const k of ['title', 'covers', 'when'] as const) {
+    if (o[k] === undefined) continue;
+    if (typeof o[k] !== 'string') throw new CoreError(400, `${k} must be text`);
+    out[k] = o[k] as string;
+  }
+  return out;
+}
+
+function optStr(b: unknown, key: string): string | undefined {
+  const v = (b as Record<string, unknown> | undefined)?.[key];
+  if (v === undefined || v === null || v === '') return undefined;
+  if (typeof v !== 'string') throw new CoreError(400, `${key} must be a string`);
+  return v;
+}
+
+/** Which agents an apply writes for: absent means all; otherwise a list of AGENT_KEYS. */
+function applyAgents(b: unknown): AgentChoice[] | undefined {
+  const v = (b as Record<string, unknown> | undefined | null)?.agents;
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.some((a) => !(AGENT_KEYS as readonly unknown[]).includes(a))) throw new CoreError(400, `agents must be a list of ${AGENT_KEYS.join(', ')}`);
+  return v as AgentChoice[];
+}
+
+/** Route params are decoded once, here; a malformed escape is the client's error (400), not a 500. */
+function decodeParam(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    throw new CoreError(400, 'invalid URL encoding');
+  }
+}
+
+const LIMIT_MAX = 500;
+/** `?limit=`: a positive integer up to LIMIT_MAX (default `def`). */
+function limitParam(url: URL, def: number | undefined, max = LIMIT_MAX): number | undefined {
+  const l = url.searchParams.get('limit');
+  if (l === null || l === '') return def;
+  if (!/^\d+$/.test(l) || Number(l) < 1) throw new CoreError(400, 'invalid limit');
+  return Math.min(Number(l), max);
+}
+
+function routes(core: Core): [string, RegExp, Handler][] {
+  return [
+    ['GET', /^\/api\/status$/, () => core.status()],
+    ['GET', /^\/api\/estimate$/, (_r, _p, _b, url) => core.estimate(url.searchParams.get('since') ?? undefined)],
+    ['POST', /^\/api\/scan$/, () => core.scan()],
+    ['POST', /^\/api\/distill$/, () => core.distill()],
+    ['GET', /^\/api\/learn\/rebuild$/, () => core.rebuildEstimate()],
+    ['POST', /^\/api\/learn\/rebuild$/, () => core.rebuildLearning()],
+    [
+      'GET',
+      /^\/api\/candidates$/,
+      () => {
+        // The list carries how many quotes each has; a card asks for their ids when it shows them (below).
+        const { pending, waiting, conflicts } = core.candidates({ quotes: true });
+        const slim = <C extends { evidenceIds: string[] }>({ evidenceIds, ...c }: C) => ({ ...c, evidenceCount: evidenceIds.length });
+        return { pending: pending.map(slim), waiting: waiting.map(slim), conflicts };
+      },
+    ],
+    ['GET', /^\/api\/candidates\/([^/]+)\/evidence-ids$/, (_r, [id]) => ({ ids: core.candidateEvidenceIds(id) })],
+    ['POST', /^\/api\/candidates\/([^/]+)$/, (_r, [id], b) => ({ rule: core.review(id, parseAction(b)) })],
+    ['GET', /^\/api\/playbooks$/, () => core.playbooks()],
+    [
+      'POST',
+      /^\/api\/playbooks$/,
+      (_r, _p, b) => {
+        const input = playbookBody(b);
+        return core.addPlaybook({ ...input, title: input.title ?? '' });
+      },
+    ],
+    // Before /api/playbooks/:id, which would take `starting` as a playbook id (registry.ts keeps that id free).
+    ['GET', /^\/api\/playbooks\/starting$/, () => core.startingPlaybooks()],
+    ['POST', /^\/api\/playbooks\/starting$/, () => (core.markPlaybooksChosen(), { ok: true })],
+    ['POST', /^\/api\/playbooks\/([^/]+)$/, (_r, [d], b) => core.updatePlaybook(domainParam(core, d), playbookBody(b))],
+    [
+      'POST',
+      /^\/api\/playbooks\/([^/]+)\/delete$/,
+      (_r, [d], b) => {
+        const to = (b as { moveTo?: unknown })?.moveTo;
+        return core.deletePlaybook(domainParam(core, d), typeof to === 'string' ? domainParam(core, to) : undefined);
+      },
+    ],
+    ['GET', /^\/api\/playbook-suggestions$/, () => core.playbookSuggestions()],
+    [
+      'POST',
+      /^\/api\/playbook-suggestions\/([^/]+)$/,
+      (_r, [id], b) => {
+        const kind = (b as { kind?: unknown })?.kind;
+        if (kind !== 'accept' && kind !== 'reject') throw new CoreError(400, 'kind must be accept or reject');
+        return core.decidePlaybookSuggestion(id, { kind, ...playbookBody(b) });
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/playbooks\/([^/]+)\/sections\/([a-z]+)$/,
+      (_r, [d, type], b) => core.putSection(domainParam(core, d), ruleTypeParam(type), sectionItems(b)),
+    ],
+    [
+      'PUT',
+      /^\/api\/playbooks\/([^/]+)$/,
+      (_r, [d], b) => {
+        const md = (b as { markdown?: unknown })?.markdown;
+        const domain = domainParam(core, d);
+        if (typeof md !== 'string') throw new CoreError(400, 'markdown required');
+        return core.putPlaybook(domain, md);
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/evidence\/([^/]+)$/,
+      (_r, [id]) => {
+        const e = core.evidence(id);
+        if (!e) throw new CoreError(404, 'not found');
+        return e;
+      },
+    ],
+    [
+      'PUT',
+      /^\/api\/rules\/([^/]+)$/,
+      (_r, [id], b) => {
+        const text = optStr(b, 'text');
+        const scope = optStr(b, 'scope');
+        const domain = optStr(b, 'domain');
+        const type = optStr(b, 'type');
+        const rawPaths = (b as { paths?: unknown } | null)?.paths;
+        if (text === undefined && scope === undefined && domain === undefined && type === undefined && rawPaths === undefined) throw new CoreError(400, 'nothing to change');
+        if (scope !== undefined && !validScope(scope)) throw new CoreError(400, 'invalid scope');
+        const paths = rawPaths === undefined ? undefined : pathsParam(rawPaths);
+        return core.editRule(id, { text, type: type === undefined ? undefined : ruleTypeParam(type, 400), scope: scope as Scope | undefined, domain: domain === undefined ? undefined : domainParam(core, domain), paths });
+      },
+    ],
+    ['POST', /^\/api\/rules\/([^/]+)\/delete$/, (_r, [id]) => (core.deleteRule(id), { ok: true })],
+    // Rule health (health.ts): rules not followed, rules gone stale, and the user's answers.
+    // With the flagged rules themselves, so the Inbox shows them without reading every playbook.
+    [
+      'GET',
+      /^\/api\/rule-health$/,
+      () => {
+        const h = core.ruleHealth();
+        const flagged = new Set([...h.notFollowed, ...h.stale].map((x) => x.ruleId));
+        return { ...h, rules: core.store.list().filter((r) => flagged.has(r.id)) };
+      },
+    ],
+    // The Inbox's "Decide for me" button: decide what is ready once, and apply (Core.autoResolve).
+    [
+      'POST',
+      /^\/api\/inbox\/decide$/,
+      async () => {
+        const r = await core.autoResolve({ now: true });
+        if (!r) throw new CoreError(409, 'finish onboarding first');
+        return r;
+      },
+    ],
+    ['POST', /^\/api\/rules\/([^/]+)\/keep-watching$/, (_r, [id]) => (core.keepWatching(id), { ok: true })],
+    ['POST', /^\/api\/rules\/([^/]+)\/keep$/, (_r, [id]) => (core.keepRule(id), { ok: true })],
+    ['GET', /^\/api\/apply\/plan$/, () => core.applyPlan()],
+    ['POST', /^\/api\/apply$/, (_r, _p, b) => core.apply(applyAgents(b))],
+    ['GET', /^\/api\/applies$/, () => core.applies()],
+    ['POST', /^\/api\/apply\/([^/]+)\/undo$/, async (_r, [id]) => ({ ok: true, ...(await core.undoApply(id)) })],
+    [
+      'GET',
+      /^\/api\/runs$/,
+      (_r, _p, _b, url) => {
+        // ?task=<name> exact, or ?task=<prefix>*; without it, the newest runs of every task.
+        // ?before=<ISO time> pages back; ?failed=1 keeps failures only; ?quiet=0 leaves out learning checks that did
+        // not need the model; ?q=<words> keeps runs whose name, project, note, error or output has them.
+        const q = url.searchParams;
+        const task = q.get('task') || undefined;
+        if (task !== undefined && !/^[\w-]+\*?$/.test(task)) throw new CoreError(400, 'invalid task');
+        const before = q.get('before') || undefined;
+        if (before !== undefined && Number.isNaN(Date.parse(before))) throw new CoreError(400, 'invalid before');
+        return core.runs(limitParam(url, 50), task, { before, failed: q.get('failed') === '1', hideQuiet: q.get('quiet') === '0', q: q.get('q')?.slice(0, 200) || undefined });
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/activity$/,
+      (_r, _p, _b, url) => {
+        const d = url.searchParams.get('days');
+        if (d && !/^\d{1,3}$/.test(d)) throw new CoreError(400, 'invalid days');
+        return core.runSummary(d ? Math.max(1, Number(d)) : 7);
+      },
+    ],
+    ['GET', /^\/api\/config$/, () => core.config],
+    ['PUT', /^\/api\/config$/, (_r, _p, b) => core.putConfig(b)],
+    [
+      'GET',
+      /^\/api\/sessions$/,
+      (_r, _p, _b, url) => {
+        const q = url.searchParams;
+        const num = (k: string) => (q.get(k) ? Number(q.get(k)) || 0 : undefined);
+        const status = q.get('status');
+        if (status && status !== 'all' && status !== 'learning' && status !== 'left-out') throw new CoreError(400, 'status must be all, learning or left-out');
+        return core.sessions({ q: q.get('q') ?? undefined, project: q.getAll('project').slice(0, 200), agent: q.get('agent') ?? undefined, status: (status ?? 'all') as SessionStatus, offset: num('offset'), limit: num('limit') });
+      },
+    ],
+    ['GET', /^\/api\/sessions\/([^/]+)$/, (_r, [id]) => core.session(id)],
+    ['GET', /^\/api\/repos$/, () => ({ repos: core.repos() })],
+    // The Agents page: each agent, what was read from it, where its rules go, and the user's switches.
+    ['GET', /^\/api\/agents$/, (_r, _p, _b, url) => core.agents(undefined, url.searchParams.get('fresh') === '1')],
+    // The "Only when working on" field: files matched where the scope reaches, and patterns from the quotes' edited files.
+    [
+      'GET',
+      /^\/api\/paths$/,
+      (_r, _p, _b, url) => {
+        const q = url.searchParams;
+        const scope = q.get('scope') ?? 'global';
+        if (!validScope(scope)) throw new CoreError(400, 'invalid scope');
+        const paths = (q.get('paths') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+        if (paths.length && !validPaths(paths)) throw new CoreError(400, 'invalid paths');
+        const evidence = (q.get('evidence') ?? '').split(',').filter(Boolean).slice(0, 200);
+        return core.pathMatches(scope as Scope, paths, evidence);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/agents\/([a-z]+)\/fix$/,
+      (_r, [key], b) => {
+        const { problem, fix } = (b ?? {}) as { problem?: unknown; fix?: unknown };
+        if (typeof problem !== 'string' || typeof fix !== 'string') throw new CoreError(400, 'problem and fix required');
+        return core.fixAgent(agentParam(key), problem as ProblemId, fix);
+      },
+    ],
+    // Every file the next apply changes for the agent, from one plan (the review before applying).
+    ['GET', /^\/api\/agents\/([a-z]+)\/previews$/, (_r, [key]) => core.agentPreviews(agentParam(key))],
+    [
+      'GET',
+      /^\/api\/agents\/([a-z]+)\/preview$/,
+      (_r, [key], _b, url) => {
+        const path = url.searchParams.get('path');
+        if (!path) throw new CoreError(400, 'path required');
+        return core.agentPreview(agentParam(key), path);
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/exclusions$/,
+      async (_r, _p, b) => {
+        const x = b as { kind?: string; value?: string; on?: boolean };
+        if ((x?.kind !== 'project' && x?.kind !== 'session') || typeof x.value !== 'string') throw new CoreError(400, 'kind and value required');
+        const on = x.on !== false;
+        core.exclude(x.kind, x.value, on);
+        // Added back: read its files again now, so what was said there shows (and is learned from) without waiting.
+        if (!on) await core.scan();
+        return { ok: true };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/jobs\/([^/]+)\/(pause|resume)$/,
+      (_r, [name, act]) => {
+        if (act === 'pause') core.scheduler.pause(name, 'paused by user');
+        else core.scheduler.resume(name);
+        return core.scheduler.status();
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/jobs\/([^/]+)\/run$/,
+      async (_r, [name]) => {
+        const r = await core.scheduler.runNow(name);
+        if (!r.ok) throw new CoreError(r.reason === 'unknown' ? 404 : 409, r.reason);
+        return r.run;
+      },
+    ],
+    ['POST', /^\/api\/onboarded$/, () => (core.markOnboarded(), { ok: true })],
+    [
+      'GET',
+      /^\/api\/runs\/([^/]+)$/,
+      (_r, [id]) => {
+        const r = core.getRun(id);
+        if (!r) throw new CoreError(404, 'Run not found');
+        return r;
+      },
+    ],
+  ];
+}
+
+function readBody(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > 5 * 1024 * 1024) {
+        reject(new CoreError(413, 'body too large'));
+        req.destroy();
+      } else chunks.push(c);
+    });
+    req.on('end', () => {
+      const s = Buffer.concat(chunks).toString('utf8');
+      if (!s) return resolve(undefined);
+      try {
+        resolve(JSON.parse(s));
+      } catch {
+        reject(new CoreError(400, 'invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body ?? null));
+}
+
+function tokenOk(given: string | null | undefined, token: string): boolean {
+  if (!given) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function serveStatic(uiDir: string, pathname: string, res: ServerResponse): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return false; // a malformed escape: 404, never an unhandled rejection
+  }
+  const rel = normalize(decoded).replace(/^([/\\])+/, '');
+  if (rel.startsWith('..')) return false;
+  let f = join(uiDir, rel || 'index.html');
+  if (!existsSync(f) || statSync(f).isDirectory()) f = join(uiDir, 'index.html'); // SPA fallback
+  if (!existsSync(f)) return false;
+  res.writeHead(200, { 'content-type': MIME[extname(f)] ?? 'application/octet-stream' });
+  createReadStream(f).pipe(res);
+  return true;
+}
+
+/** How long closing the server lets requests in flight finish before their sockets are closed. */
+const CLOSE_GRACE_MS = 500;
+
+export async function startServer(
+  core: Core,
+  opts: { port?: number; token?: string; uiDir?: string } = {},
+): Promise<{ port: number; token: string; address: string; close(): Promise<void> }> {
+  const token = opts.token ?? randomBytes(24).toString('hex');
+  const table = routes(core);
+  // Agent detection starts now, so the app's first status does not wait for every agent's CLI.
+  core.warmUp();
+  const clients = new Set<ServerResponse>();
+  core.on('event', (ev) => {
+    const line = `data: ${JSON.stringify(ev)}\n\n`;
+    for (const c of clients) c.write(line);
+  });
+
+  const server = createServer(async (req, res) => {
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('access-control-allow-headers', 'x-jlm-token, content-type');
+    res.setHeader('access-control-allow-methods', 'GET, POST, PUT, OPTIONS');
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204).end();
+      return;
+    }
+    if (!url.pathname.startsWith('/api/')) {
+      if (opts.uiDir && req.method === 'GET' && serveStatic(opts.uiDir, url.pathname, res)) return;
+      send(res, 404, { error: 'not found' });
+      return;
+    }
+    // Only the event stream takes the token as a query parameter (EventSource cannot send headers).
+    const queryToken = url.pathname === '/api/events';
+    const given = (req.headers['x-jlm-token'] as string | undefined) ?? (queryToken ? url.searchParams.get('token') : null);
+    if (!tokenOk(given, token)) {
+      send(res, 401, { error: 'unauthorized' });
+      return;
+    }
+    if (url.pathname === '/api/events' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      res.write(': connected\n\n');
+      clients.add(res);
+      req.on('close', () => clients.delete(res));
+      return;
+    }
+    for (const [method, re, h] of table) {
+      if (method !== req.method) continue;
+      const m = url.pathname.match(re);
+      if (!m) continue;
+      try {
+        const body = method === 'GET' ? undefined : await readBody(req);
+        const out = await h(req, m.slice(1).map(decodeParam), body, url);
+        send(res, 200, out);
+      } catch (e) {
+        if (e instanceof CoreError) send(res, e.status, { error: e.message });
+        else if (e instanceof ZodError) send(res, 400, { error: 'invalid input', issues: e.issues });
+        else send(res, 500, { error: (e as Error).message });
+      }
+      return;
+    }
+    send(res, 404, { error: 'not found' });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port ?? 0, '127.0.0.1', () => resolve());
+  });
+  const addr = server.address() as { port: number; address: string };
+  return {
+    port: addr.port,
+    token,
+    address: addr.address,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const c of clients) c.end();
+        server.close(() => resolve());
+        // Idle keep-alive sockets go now; a request still in flight (a slow /api/status from the UI) gets a short grace,
+        // then its socket is closed too, so quitting never waits on it.
+        server.closeIdleConnections();
+        setTimeout(() => server.closeAllConnections(), CLOSE_GRACE_MS).unref();
+      }),
+  };
+}

@@ -1,0 +1,170 @@
+import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { AGENT_KEY_LIST } from './agents/index.js';
+import { ensureJlmHome, jlmHome } from './paths.js';
+import { LEARNERS } from './runner/run.js';
+
+/** The agents JustLikeMe learns from and writes rules for (agents/descriptors.ts). */
+export const AGENT_KEYS = AGENT_KEY_LIST;
+const agentPrefs = z
+  .object({
+    learn: z.boolean().default(true),
+    rules: z.boolean().default(true),
+    /**
+     * OpenCode only: without its own AGENTS.md it reads ~/.claude/CLAUDE.md. `keep` (default): leave it so, writing
+     * nothing for OpenCode; `own`: give it its own file carrying a copy of what the user wrote in CLAUDE.md.
+     */
+    claudeFallback: z.enum(['keep', 'own']).optional(),
+  })
+  .default({ learn: true, rules: true });
+
+/** Longest relative scan window ("3650d" = ten years); larger counts overflow Date. */
+const MAX_SINCE_DAYS = 3650;
+
+const THEMES = ['system', 'light', 'dark'] as const;
+const LANGUAGES = ['system', 'en', 'zh', 'zh-TW', 'ja', 'ko', 'es'] as const;
+
+/** The schedules learning can keep, in hours: each divides the day evenly; 24 is once a day. */
+export const LEARN_EVERY: readonly number[] = [1, 2, 4, 6, 12, 24];
+
+/** Learning's schedule for config learnEveryHours: a quarter past the hour, every N hours; once a day at 9:15. */
+export function learnCron(hours: number): string {
+  return hours >= 24 ? '15 9 * * *' : hours <= 1 ? '15 * * * *' : `15 */${hours} * * *`;
+}
+
+/**
+ * An older config had a limit of learning runs per day instead of a schedule: it becomes the most frequent schedule
+ * that stays within that limit (20 a day: every 2 hours; the old default of 6: every 4).
+ */
+function migrate(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  let r = raw as Record<string, unknown>;
+  // A theme or language this version does not know (written by a newer one) reads as "system" rather than failing the
+  // whole file, which would set every setting back to its default. (Saving through the app still refuses them.)
+  const ui = r.ui as Record<string, unknown> | undefined;
+  if (ui && typeof ui === 'object') {
+    const fixed = { ...ui };
+    if (fixed.theme !== undefined && !(THEMES as readonly unknown[]).includes(fixed.theme)) fixed.theme = 'system';
+    if (fixed.language !== undefined && !(LANGUAGES as readonly unknown[]).includes(fixed.language)) fixed.language = 'system';
+    r = { ...r, ui: fixed };
+  }
+  if (r.learnEveryHours !== undefined || typeof r.dailyRunCap !== 'number') return r;
+  const cap = r.dailyRunCap;
+  return { ...r, learnEveryHours: LEARN_EVERY.find((h) => Math.ceil(24 / h) <= cap) ?? 24 };
+}
+const DEFAULT_SINCE_DAYS = 90;
+
+const ConfigSchema = z.object({
+  /** The agent learning runs through (runner/run.ts LEARNERS). */
+  agent: z.enum(LEARNERS).default('claude'),
+  /** The model for every step; empty: the agent's default (see readModel in core.ts for reading history). */
+  model: z.string().optional(),
+  /**
+   * The model that reads history into suggestions, the step most calls go to. Empty: `model` when one is set, else a
+   * cheaper default for the learner (runner/run.ts READ_MODEL); combining and reviewing keep `model`.
+   */
+  extractModel: z.string().optional(),
+  /**
+   * Most learning may use in a calendar month, in US dollars as the agent estimates it (API prices; on a subscription
+   * it is a share of the plan's usage, not a bill). Empty: no limit. Agents that report no cost (Codex) are not held to it.
+   */
+  monthlyBudgetUsd: z.number().min(0).max(100_000).optional(),
+  /** Suggestions left undecided this many days, with nothing said about them since, leave the Inbox. 0: never. */
+  inboxExpiryDays: z.number().int().min(0).max(365).default(30),
+  /** Activity (runs, their logs and outputs) older than this many days is deleted; this month's always stays. 0: kept. */
+  activityRetentionDays: z.number().int().min(0).max(3650).default(90),
+  /** ISO date, or relative like "90d". */
+  scan: z
+    .object({
+      since: z
+        .string()
+        .refine(
+          (s) => (/^\d+d$/.test(s) ? Number(s.slice(0, -1)) <= MAX_SINCE_DAYS : !Number.isNaN(Date.parse(s))),
+          `use a number of days up to ${MAX_SINCE_DAYS} like "90d", or a date`,
+        )
+        .default('90d'),
+    })
+    .default({ since: '90d' }),
+  github: z.object({ enabled: z.boolean().default(true), limit: z.number().int().min(0).max(5000).default(500) }).default({ enabled: true, limit: 500 }),
+  /** `auto` ("decide for me"): after each learning run JustLikeMe decides the Inbox itself and applies (core autoResolve). */
+  review: z.enum(['manual', 'auto']).default('manual'),
+  /**
+   * Hours between learning runs (a run with nothing new calls no model). Replaced a daily run limit (dailyRunCap):
+   * an old config is moved over by migrate() below.
+   */
+  learnEveryHours: z.number().int().refine((h) => LEARN_EVERY.includes(h), { message: `one of ${LEARN_EVERY.join(', ')}` }).default(4),
+  catchUp: z.boolean().default(true),
+  writeTrackedFiles: z.boolean().default(false),
+  minConfidence: z.number().min(0).max(1).default(0.5),
+  /** Per agent: learn from its sessions, and give it the rules on apply (only agents installed are touched). */
+  agents: z
+    .object(Object.fromEntries(AGENT_KEYS.map((k) => [k, agentPrefs])) as Record<(typeof AGENT_KEYS)[number], typeof agentPrefs>)
+    .default(Object.fromEntries(AGENT_KEYS.map((k) => [k, { learn: true, rules: true }])) as Record<(typeof AGENT_KEYS)[number], { learn: boolean; rules: boolean; claudeFallback?: 'keep' | 'own' }>),
+  /** How the app itself looks. Saved here (not only in the browser) so the desktop app and `jlm ui` agree. */
+  ui: z
+    .object({
+      theme: z.enum(THEMES).default('system'),
+      language: z.enum(LANGUAGES).default('system'),
+    })
+    .default({ theme: 'system', language: 'system' }),
+});
+export type Config = z.infer<typeof ConfigSchema>;
+
+export function defaultConfig(): Config {
+  return ConfigSchema.parse({});
+}
+
+function configFile(): string {
+  return join(jlmHome(), 'config.json');
+}
+
+export function loadConfig(): Config {
+  const f = configFile();
+  if (!existsSync(f)) return defaultConfig();
+  try {
+    return ConfigSchema.parse(migrate(JSON.parse(readFileSync(f, 'utf8'))));
+  } catch (e) {
+    // Keep the unreadable file: the next save would otherwise overwrite every setting with the defaults.
+    const bad = `${f}.bad-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      copyFileSync(f, bad);
+    } catch {
+      /* best effort */
+    }
+    console.warn(`config: ${f} could not be loaded (${(e as Error).message}); using defaults, the old file is kept at ${bad}`);
+    return defaultConfig();
+  }
+}
+
+/** Written to a temp file and renamed over the old one, so a crash mid-write never leaves a truncated config. */
+export function saveConfig(c: Config): void {
+  const f = configFile();
+  ensureJlmHome();
+  const tmp = `${f}.tmp-${process.pid}`;
+  writeFileSync(tmp, JSON.stringify(c, null, 2));
+  renameSync(tmp, f);
+}
+
+/** Merges a partial update and validates; throws ZodError on invalid input. */
+export function mergeConfig(cur: Config, patch: unknown): Config {
+  const p = (patch ?? {}) as Record<string, unknown>;
+  const merged = { ...cur, ...p } as Record<string, unknown>;
+  for (const k of ['scan', 'github', 'ui'] as const)
+    if (p[k] && typeof p[k] === 'object') merged[k] = { ...(cur[k] as object), ...(p[k] as object) };
+  // agents.<agent> is one level deeper: turning one switch keeps the other.
+  const pa = p.agents as Record<string, object> | undefined;
+  if (pa && typeof pa === 'object')
+    merged.agents = { ...cur.agents, ...Object.fromEntries(Object.entries(pa).map(([k, v]) => [k, { ...(cur.agents as Record<string, object>)[k], ...v }])) };
+  // null clears an optional setting (JSON has no undefined): an emptied model goes back to the agent's default.
+  for (const k of ['model', 'extractModel', 'monthlyBudgetUsd'] as const) if (p[k] === null) delete merged[k];
+  return ConfigSchema.parse(merged);
+}
+
+export function resolveSince(since: string, now = new Date()): string {
+  const m = since.match(/^(\d+)d$/);
+  const days = m ? Math.min(Number(m[1]), MAX_SINCE_DAYS) : null;
+  const d = days !== null ? new Date(now.getTime() - days * 86_400_000) : new Date(since);
+  // An unparseable value (one that skipped validation) falls back to the default window instead of throwing.
+  return (Number.isNaN(d.getTime()) ? new Date(now.getTime() - DEFAULT_SINCE_DAYS * 86_400_000) : d).toISOString();
+}

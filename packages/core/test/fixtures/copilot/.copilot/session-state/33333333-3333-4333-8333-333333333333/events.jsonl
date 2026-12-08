@@ -1,0 +1,7 @@
+{"id": "e1", "parentId": null, "timestamp": "2026-11-25T09:00:00.000Z", "type": "session.start", "data": {"sessionId": "33333333-3333-4333-8333-333333333333", "startTime": "2026-11-25T09:00:00.000Z", "copilotVersion": "1.0.0", "producer": "copilot-agent", "context": {"cwd": "/tmp/jlm-fixture-proj", "gitRoot": "/tmp/jlm-fixture-proj"}}}
+{"id": "e2", "parentId": "e1", "timestamp": "2026-11-25T09:00:05.000Z", "type": "user.message", "data": {"content": "add input validation to the signup form"}}
+{"id": "e3", "parentId": "e2", "timestamp": "2026-11-25T09:00:08.000Z", "type": "assistant.message", "data": {"content": "Adding validation.", "toolRequests": [{"toolCallId": "t1", "name": "edit"}]}}
+{"id": "e4", "parentId": "e3", "timestamp": "2026-11-25T09:00:09.000Z", "type": "tool.execution_start", "data": {"toolCallId": "t1", "toolName": "edit", "arguments": {"path": "/tmp/jlm-fixture-proj/src/signup.ts", "old_str": "a", "new_str": "b"}}}
+{"id": "e5", "parentId": "e4", "timestamp": "2026-11-25T09:00:10.000Z", "type": "tool.execution_complete", "data": {"toolCallId": "t1", "success": true, "fileEdits": [{"kind": "edit", "path": "/tmp/jlm-fixture-proj/src/signup.ts"}, {"kind": "create", "path": "/tmp/jlm-fixture-proj/src/validate.ts"}]}}
+{"id": "e6", "parentId": "e5", "timestamp": "2026-11-25T09:01:00.000Z", "type": "user.message", "data": {"content": "always validate on the server too, never trust the client"}}
+{"id": "e7", "parentId": "e6", "timestamp": "2026-11-25T09:01:03.000Z", "type": "assistant.message", "data": {"content": "Understood."}}

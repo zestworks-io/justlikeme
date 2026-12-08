@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Pinned (>= the packages' engines field); the desktop sidecar is built from the same version.
+          node-version-file: .node-version
+          cache: pnpm
+      - run: git config --global user.email ci@example.com && git config --global user.name CI
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - run: pnpm -r test
+
+  desktop:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # cargo check needs the files tauri.conf.json points at, not their real contents (no UI or sidecar build).
+      - name: Stand-ins for the UI and the sidecar
+        run: |
+          mkdir -p packages/ui/dist apps/desktop/src-tauri/binaries
+          echo '<!doctype html>' > packages/ui/dist/index.html
+          touch "apps/desktop/src-tauri/binaries/jlm-core-$(rustc -vV | sed -n 's/^host: //p')"
+      - name: cargo check
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --locked
+      - name: cargo check (release cfg, updater code)
+        working-directory: apps/desktop/src-tauri
+        env:
+          CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: 'false'
+        run: cargo check --locked --target-dir target/nodebug
