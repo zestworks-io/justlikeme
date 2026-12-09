@@ -12,20 +12,24 @@ lists everything it reads, everything that leaves your machine, and where it kee
   `~/.gemini/antigravity/brain`). Each agent can be switched off on the Agents page, and any project (its whole repo,
   with its GitHub review comments) or single session can be left out on the Sessions page: what was said there is
   forgotten, and no rules are written into a left-out project.
-  From each session it keeps your own messages, the last part of the agent reply before a short or reacting message
-  (to understand what you were correcting), and the **paths** of files the agent edited around each message, never
-  their contents.
+  From each session it keeps your own messages, the last 600 characters of the agent reply before each of them
+  (redacted; sent to the model only with short or reacting messages, to understand what you were correcting), and
+  the **paths** of files the agent edited around each message, never their contents.
 - **Your GitHub review comments**, when learning from them is on: the pull request review comments you wrote, through
   your own `gh` login.
 - **Your projects**, only to know what they are: `.git` (to identify the repository), file names, and build manifests
   such as `package.json`. Never your source code or commit history.
 - **Your agents' rule files**, to show and update the section JustLikeMe manages in them.
+- **Your agents' settings**, only to check they can run: whether Claude Code is set up for an API key helper, Bedrock
+  or Vertex (`~/.claude/settings.json`), and whether Gemini CLI has a sign-in method (its `settings.json`).
 
 ## What is sent to the learning model
 
 Learning runs through **your own** `claude`, `codex` or `gemini` command line, signed in with your account, so it
-goes to that provider under your existing terms, exactly like your normal sessions. Each call runs with every tool
-disabled: text in, text out.
+goes to that provider under your existing terms, exactly like your normal sessions. Calls through Claude Code and
+Gemini CLI run with every tool disabled: text in, text out. Codex cannot turn its tools off, so its calls run in a
+read-only sandbox: it can read files, but cannot write them or use the network. Every call starts in an empty folder
+of JustLikeMe's (`~/.justlikeme/run`), so no project's instructions load into it.
 
 What a learning call contains (`packages/core/src/distill/prompt.ts`, `batch.ts`):
 

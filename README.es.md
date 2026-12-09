@@ -57,7 +57,7 @@ Revisa las sugerencias en la bandeja de entrada y luego pulsa Aplicar (o usa `jl
 - **Qué envía y adónde:** fragmentos breves y depurados de tus propios mensajes, enviados a través de **tu propia** línea de comandos `claude`, `codex` o `gemini`, igual que funcionan tus sesiones normales. Las claves de API, los tokens, las claves privadas, los correos electrónicos y los números de teléfono se eliminan antes, y de nuevo de todo lo que devuelve el modelo.
 - **Dónde guarda las cosas:** todo se queda en `~/.justlikeme` (`%APPDATA%\JustLikeMe` en Windows), legible solo por ti. No hay ningún servidor de JustLikeMe ni telemetría.
 - **Otras conexiones de red:** `gh` llama a la API de GitHub (solo cuando está activado aprender de los comentarios de revisión), y la app de escritorio comprueba en GitHub Releases si hay una versión más reciente al iniciarse. Las actualizaciones se descargan y se verifican, pero solo se instalan cuando eliges *Reiniciar para instalar*. Consulta [PRIVACY.md](PRIVACY.md) para ver la lista completa.
-- **Lo que nunca hace:** publicar en ningún sitio, cambiar tu código, hacer commit, push o merge. Todas las llamadas al modelo que hace se ejecutan sin ninguna herramienta: entra texto, sale texto.
+- **Lo que nunca hace:** publicar en ningún sitio, cambiar tu código, hacer commit, push o merge. Aprender a través de Claude Code o Gemini CLI se ejecuta sin ninguna herramienta: entra texto, sale texto. Codex no permite desactivar sus herramientas, así que se ejecuta en un sandbox de solo lectura: puede leer archivos, pero no escribirlos ni usar la red.
 
 ## Instalación
 
@@ -67,7 +67,7 @@ Necesitas **Claude Code**, **Codex** o **Gemini CLI** instalado y con la sesión
 |---|---|---|
 | macOS (Apple Silicon / Intel) | `.dmg` desde [Releases](https://github.com/zestworks-io/justlikeme/releases) | Firmada y notarizada |
 | Windows 10+ | `.msi` o `.exe` desde Releases | Las primeras versiones no están firmadas: en el aviso de SmartScreen elige **Más información → Ejecutar de todas formas** |
-| Linux | `.AppImage` o `.deb` desde Releases | |
+| Linux | `.AppImage`, `.deb` o `.rpm` desde Releases | |
 | Línea de comandos (cualquier SO) | `npm install -g justlikeme` | Requiere Node.js 22.13 o posterior |
 
 La app busca `claude`, `codex`, `gemini` y `gh` en el primer inicio y muestra el comando para instalar o iniciar sesión en lo que falte.
@@ -127,5 +127,7 @@ Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para el flujo de trabajo y [ARCHITEC
 ## Licencia
 
 MIT © Zestworks. La app está disponible en English, 简体中文, 繁體中文, 日本語, 한국어 y Español (Ajustes → General → Idioma); las reglas se quedan en el idioma en que las escribiste.
+
+JustLikeMe es un proyecto independiente, sin relación con Anthropic, OpenAI, Google, GitHub, Anysphere (Cursor) ni el proyecto OpenCode, ni respaldado por ellos. Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor, OpenCode y Antigravity son marcas de sus respectivos titulares; se nombran aquí solo para indicar con qué herramientas funciona JustLikeMe.
 
 Las compilaciones incluyen software de terceros bajo sus propias licencias. `scripts/notices.mjs` escribe sus avisos en cada compilación, como `THIRD_PARTY_NOTICES.txt`: la app y `jlm ui` lo muestran en Ajustes → General → Licencias de código abierto.

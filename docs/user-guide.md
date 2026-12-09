@@ -114,8 +114,9 @@ opens a preview of every file it will write, with the exact diff:
 
 - Global rules go into a marked section of `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`.
   Your own text around that section is never changed.
-- Project rules go into the project's `CLAUDE.local.md` (and each agent's equivalent), which is kept out of git
-  through `.git/info/exclude`.
+- Project rules go into the project's `CLAUDE.local.md`, which is kept out of git through `.git/info/exclude`.
+  Codex, Gemini CLI and GitHub Copilot, which have no such file, get them as a project section of their own rules
+  file; Cursor gets a rule file in the project's `.cursor/rules`.
 - Each playbook becomes a **skill** your agents load when it's relevant.
 
 The app lists every apply under **Earlier applies**. **Undo** asks first, then puts every file back as it was before
@@ -157,8 +158,8 @@ with **Run now**.
 ![Sessions: one session open, showing only what you typed, with a command to resume it](images/session.png)
 
 Sessions lists everything JustLikeMe has read from your agents, by day. Search finds anything you said, and the
-filters narrow it by project, agent, or whether it is learned from. Open a session to see your own messages (agent
-replies aren't kept) and to copy a command that resumes it in its agent.
+filters narrow it by project, agent, or whether it is learned from. Open a session to see your own messages (of the agent's
+replies, only the end of the one before each message is kept, as context) and to copy a command that resumes it in its agent.
 
 **Leaving things out.** Choose a project in the filter, then **Leave this project out**:
 
@@ -185,7 +186,7 @@ wrote them in), and the open-source licenses.
 | Learn from new sessions on its own | Runs learning on a schedule. Off: sessions are still read, but no model is called. | On |
 | Learn every | 1, 2, 4, 6 or 12 hours, or once a day. *Run now* is never held back. | 4 hours |
 | Read history from the last | Older sessions and review comments are not read. | 90 days |
-| Catch up when the computer wakes up | A missed run happens once, not once per missed hour. | On |
+| Catch up on learning when the computer wakes up | A missed run happens once, not once per missed hour. | On |
 | Learn from my GitHub review comments | Reads the review comments you wrote, through your own `gh` login. | On |
 | Review suggestions | *I review them*, or *Decide for me*. | I review them |
 | Clear undecided suggestions after | Ones nothing new was said about. | 30 days |
@@ -212,8 +213,8 @@ The `jlm` command comes with `npm install -g justlikeme`. It uses the same data 
 | `jlm uninstall [--keep-data]` | Remove everything JustLikeMe wrote; see [Uninstall](#uninstall) |
 
 Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`. Exit codes: `0`
-on success, `1` when something failed or was skipped (an apply with files it couldn't write, an undo that left files),
-`2` for a usage error.
+on success, `1` when something failed or was skipped (an apply with files it couldn't write, an undo that left files,
+a learning run that failed, or `doctor` finding no agent ready to learn with), `2` for a usage error.
 
 ```sh
 $ jlm status

@@ -171,6 +171,18 @@ describe('ignore lines go to info/exclude', GIT_SUITE, () => {
     expect(found.missing).toEqual(['CLAUDE.local.md']);
   });
 
+  it('undo leaves a skill folder the user has since made their own, and says so', async () => {
+    const { applyId } = applyChanges(await plan(store, opts()));
+    const skill = join(claude, 'skills', 'jlm-release');
+    expect(existsSync(join(skill, 'SKILL.md'))).toBe(true); // a link, or on Windows maybe a marked copy
+    rmSync(skill, { recursive: true, force: true });
+    mkdirSync(skill);
+    writeFileSync(join(skill, 'SKILL.md'), 'my own skill\n');
+    const { skipped } = undo(applyId);
+    expect(skipped).toContain(skill);
+    expect(read(join(skill, 'SKILL.md'))).toBe('my own skill\n');
+  });
+
   it('undo of an apply from before still takes its lines out of .gitignore', async () => {
     const gi = join(project, '.gitignore');
     writeFileSync(gi, 'node_modules\nCLAUDE.local.md\n');

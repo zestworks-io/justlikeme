@@ -237,14 +237,14 @@ export function legacySkillsDirOf(a: AgentDescriptor): string | null {
  */
 async function notIgnored(project: string, files: readonly string[]): Promise<{ exclude: string; missing: string[] } | null> {
   try {
-    const rp = await exec('git', ['-C', project, 'rev-parse', '--is-inside-work-tree', '--show-prefix', '--git-path', 'info/exclude']);
+    const rp = await exec('git', ['-c', 'core.fsmonitor=false', '-C', project, 'rev-parse', '--is-inside-work-tree', '--show-prefix', '--git-path', 'info/exclude']);
     const [inside, prefix, path] = rp.stdout.split('\n').map((l) => l.replace(/\r$/, ''));
     if (rp.code !== 0) return excludeWithoutGit(project, files);
     if (inside?.trim() !== 'true' || !path?.trim()) return null;
     const exclude = resolve(project, path.trim());
     if (!files.length) return { exclude, missing: [] };
     // Relative to the project: check-ignore reads paths from the folder it runs in (-C).
-    const ci = await exec('git', ['-C', project, 'check-ignore', '--no-index', '--stdin', '-z'], { input: files.join('\0') + '\0' });
+    const ci = await exec('git', ['-c', 'core.fsmonitor=false', '-C', project, 'check-ignore', '--no-index', '--stdin', '-z'], { input: files.join('\0') + '\0' });
     if (ci.code !== 0 && ci.code !== 1) return { exclude, missing: files.map((f) => excludeLine(prefix ?? '', f)) };
     const ignored = new Set(ci.stdout.split('\0').filter(Boolean));
     return { exclude, missing: files.filter((f) => !ignored.has(f)).map((f) => excludeLine(prefix ?? '', f)) };
@@ -858,7 +858,13 @@ function undoUnlocked(applyId: string): { skipped: string[] } {
       continue;
     }
     if (e.kind === 'skill-link' || e.kind === 'skill-copy' || e.kind === 'skill-unlink') {
-      if (e.kind !== 'skill-unlink' && (existsSync(e.target) || isSymlink(e.target))) removePath(e.target);
+      if (e.kind !== 'skill-unlink' && (existsSync(e.target) || isSymlink(e.target))) {
+        if (!ourSkill(e.target)) {
+          skipped.push(e.target);
+          continue;
+        }
+        removePath(e.target);
+      }
       if (!existsSync(e.target) && !isSymlink(e.target)) restoreSkill(e.target, e.before);
       continue;
     }

@@ -24,7 +24,8 @@ into the files each agent reads. There is no JustLikeMe server.
   from the official Node build named in `.node-version`): the daemon, run by the Tauri app with `--exit-with-stdin`,
   so it stops when the app does. The window opens at once on a "Starting" page; once the daemon answers, main.rs
   loads the UI with port and token in the URL fragment, which an initialization script turns into `window.__JLM__`.
-- **Agent CLIs**: learning runs `claude`, `codex` or `gemini` as a child process with every tool disabled, prompt on
+- **Agent CLIs**: learning runs `claude`, `codex` or `gemini` as a child process with its tools disabled (Codex, which cannot turn them
+  off: a read-only sandbox), in an empty folder of its own, prompt on
   stdin, JSON out (`core/src/runner/run.ts`). Each run is in its own process group, killed as a tree on cancel,
   timeout or quit (`core/src/exec.ts`); a crash's leftovers are reaped on the next start.
 

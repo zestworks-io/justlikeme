@@ -26,9 +26,10 @@ JustLikeMe runs locally, under your user account. What matters most:
   writing outside the marked section or the intended files, following a symlink somewhere unintended, losing what
   you wrote, or an undo that does not restore.
 - **Untrusted text reaching your agents.** Rules come from your own messages and review comments, distilled by a model
-  run with every tool disabled. In scope: a way for text you did not write (an agent reply, pasted content, a
-  pull request from someone else) to become a rule without your approval, or for a learning run to execute tools or
-  commands.
+  run with its tools disabled (Codex cannot turn them off: it runs in a read-only sandbox, with no writes and no
+  network). In scope: a way for text you did not write (an agent reply, pasted content, a pull request from someone
+  else) to become a rule without your approval, or for a learning run to write files, reach the network, or (other
+  than Codex reading files) run tools or commands.
 - **Secrets.** Messages are redacted before they are stored or sent. A secret pattern that slips through is worth
   reporting, though redaction is best effort by nature.
 - **The desktop app.** The webview has a strict Content Security Policy and only talks to the local daemon. Updates are

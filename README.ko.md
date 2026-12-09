@@ -57,7 +57,7 @@ jlm ui                      # 앱 열기: 온보딩 후 첫 학습 실행
 - **보내는 내용과 대상:** 내가 보낸 메시지의 짧은 발췌문을 비밀 정보를 가린 채 **본인의** `claude`, `codex` 또는 `gemini` 명령줄을 통해 보냅니다. 평소 세션과 같은 방식입니다. API 키, 토큰, 개인 키, 이메일, 전화번호는 먼저 제거되며, 모델이 반환하는 내용에서도 다시 제거됩니다.
 - **저장 위치:** 모든 것은 `~/.justlikeme`(Windows에서는 `%APPDATA%\JustLikeMe`)에 저장되며 본인만 읽을 수 있습니다. JustLikeMe 서버도 원격 측정도 없습니다.
 - **기타 네트워크 호출:** `gh`는 GitHub API를 호출하며(리뷰 댓글 학습이 켜져 있을 때만), 데스크톱 앱은 실행 시 GitHub Releases에서 새 버전을 확인합니다. 업데이트는 다운로드되고 검증되지만 *다시 시작하여 설치*를 선택할 때만 설치됩니다. 전체 목록은 [PRIVACY.md](PRIVACY.md)를 참고하십시오.
-- **절대 하지 않는 일:** 어디에도 게시하지 않고, 코드를 변경하지 않으며, 커밋, push, 병합을 하지 않습니다. 모든 모델 호출은 도구 없이 실행됩니다. 텍스트를 넣고 텍스트를 받을 뿐입니다.
+- **절대 하지 않는 일:** 어디에도 게시하지 않고, 코드를 변경하지 않으며, 커밋, push, 병합을 하지 않습니다. Claude Code나 Gemini CLI를 통한 학습은 도구 없이 실행됩니다. 텍스트를 넣고 텍스트를 받을 뿐입니다. Codex는 도구를 끌 수 없어 읽기 전용 샌드박스에서 실행됩니다. 파일을 읽을 수는 있지만 쓰거나 네트워크를 사용할 수는 없습니다.
 
 ## 설치
 
@@ -67,7 +67,7 @@ jlm ui                      # 앱 열기: 온보딩 후 첫 학습 실행
 |---|---|---|
 | macOS (Apple Silicon / Intel) | [Releases](https://github.com/zestworks-io/justlikeme/releases)의 `.dmg` | 서명 및 공증됨 |
 | Windows 10+ | Releases의 `.msi` 또는 `.exe` | 초기 빌드는 서명되지 않았습니다. SmartScreen 창에서 **추가 정보 → 실행**을 선택하십시오 |
-| Linux | Releases의 `.AppImage` 또는 `.deb` | |
+| Linux | Releases의 `.AppImage`, `.deb` 또는 `.rpm` | |
 | 명령줄(모든 OS) | `npm install -g justlikeme` | Node.js 22.13 이상 필요 |
 
 앱은 처음 실행할 때 `claude`, `codex`, `gemini`, `gh`를 확인하고, 없는 항목을 설치하거나 로그인하는 명령을 보여 줍니다.
@@ -127,5 +127,7 @@ node apps/desktop/scripts/smoke.mjs            # 데스크톱 스모크 테스�
 ## 라이선스
 
 MIT © Zestworks. 앱은 English, 简体中文, 繁體中文, 日本語, 한국어, Español을 지원합니다(설정 → 일반 → 언어). 규칙은 작성한 언어 그대로 유지됩니다.
+
+JustLikeMe는 독립 프로젝트로, Anthropic, OpenAI, Google, GitHub, Anysphere(Cursor), OpenCode 프로젝트와 제휴하거나 그들의 보증을 받지 않았습니다. Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor, OpenCode, Antigravity는 각 소유자의 상표이며, JustLikeMe가 함께 동작하는 도구를 알리기 위해서만 언급합니다.
 
 빌드에는 각자의 라이선스를 따르는 서드파티 소프트웨어가 포함되어 있습니다. `scripts/notices.mjs`가 각 빌드에 그 고지 사항을 `THIRD_PARTY_NOTICES.txt`로 기록하며, 앱과 `jlm ui`의 설정 → 일반 → 오픈 소스 라이선스에서 볼 수 있습니다.

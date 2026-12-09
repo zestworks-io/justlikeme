@@ -16,7 +16,7 @@ const listed = new Map<string, { at: number; files: Promise<string[]> }>();
 function tracked(root: string): Promise<string[]> {
   const hit = listed.get(root);
   if (hit && Date.now() - hit.at < TTL) return hit.files;
-  const files = exec('git', ['-C', root, 'ls-files', '-z'])
+  const files = exec('git', ['-c', 'core.fsmonitor=false', '-C', root, 'ls-files', '-z'])
     .then((r) => (r.code === 0 ? r.stdout.split('\0').filter(Boolean) : []))
     .catch(() => []);
   listed.set(root, { at: Date.now(), files });

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/zestworks-io/justlikeme/security/advisories/new
+    about: Please report vulnerabilities privately, not in a public issue.
+  - name: How do I…?
+    url: https://github.com/zestworks-io/justlikeme/blob/main/docs/user-guide.md
+    about: The user guide covers each page of the app and every jlm command.

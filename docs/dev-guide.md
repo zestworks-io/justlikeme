@@ -194,8 +194,8 @@ Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
    published to npm under the `next` tag.
 3. **The workflow:**
    - **preflight** checks the updater public key is set and every README's version badge matches;
-   - **desktop** builds, signs and notarizes for macOS (Apple Silicon and Intel), Windows and Linux, and uploads to a
-     **draft** GitHub release with the updater's `latest.json`;
+   - **desktop** builds for macOS (Apple Silicon and Intel, signed and notarized), Windows and Linux (not signed yet),
+     and uploads to a **draft** GitHub release with the updater's `latest.json`;
    - **npm** publishes `justlikeme` with provenance.
 4. **Publish the draft** release on GitHub once you've checked it. Installed apps see the update on their next launch.
 

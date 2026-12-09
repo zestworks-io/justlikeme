@@ -57,7 +57,7 @@ Review the suggestions in the Inbox, then Apply (or `jlm apply --dry-run` to see
 - **What it sends, and where:** short, redacted excerpts of your own messages, sent through **your own** `claude`, `codex` or `gemini` command line — the same way your normal sessions work. API keys, tokens, private keys, emails and phone numbers are removed first, and again from anything the model returns.
 - **Where it stores things:** everything stays in `~/.justlikeme` (`%APPDATA%\JustLikeMe` on Windows), readable only by you. There is no JustLikeMe server and no telemetry.
 - **Other network calls:** `gh` calls GitHub's API (only when learning from review comments is on), and the desktop app checks GitHub Releases for a newer version on launch. An update is downloaded and verified, but installed only when you choose *Restart to install*. See [PRIVACY.md](PRIVACY.md) for the full list.
-- **What it never does:** post anywhere, change your code, commit, push or merge. Every model call it makes runs with no tools at all: text in, text out.
+- **What it never does:** post anywhere, change your code, commit, push or merge. Learning through Claude Code or Gemini CLI runs with no tools at all: text in, text out. Codex cannot turn its tools off, so it runs in a read-only sandbox: it can read files, but not write them or use the network.
 
 ## Install
 
@@ -67,7 +67,7 @@ You need **Claude Code**, **Codex** or **Gemini CLI** installed and signed in: l
 |---|---|---|
 | macOS (Apple Silicon / Intel) | `.dmg` from [Releases](https://github.com/zestworks-io/justlikeme/releases) | Signed and notarized |
 | Windows 10+ | `.msi` or `.exe` from Releases | Early builds are unsigned: in the SmartScreen prompt choose **More info → Run anyway** |
-| Linux | `.AppImage` or `.deb` from Releases | |
+| Linux | `.AppImage`, `.deb` or `.rpm` from Releases | |
 | Command line (any OS) | `npm install -g justlikeme` | Needs Node.js 22.13 or later |
 
 The app checks for `claude`, `codex`, `gemini` and `gh` on first launch and shows the command to install or sign in to anything that is missing.
@@ -127,5 +127,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and [ARCHITECTURE.md](AR
 ## License
 
 MIT © Zestworks. The app speaks English, 简体中文, 繁體中文, 日本語, 한국어 and Español (Settings → General → Language); rules stay in the language you wrote them in.
+
+JustLikeMe is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, Google, GitHub, Anysphere (Cursor) or the OpenCode project. Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor, OpenCode and Antigravity are trademarks of their owners, named here only to say which tools JustLikeMe works with.
 
 The builds include third-party software under its own licenses. `scripts/notices.mjs` writes their notices into each build, as `THIRD_PARTY_NOTICES.txt`: the app and `jlm ui` show it under Settings → General → Open-source licenses.

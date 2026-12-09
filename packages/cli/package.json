@@ -26,6 +26,8 @@
     "type": "git",
     "url": "https://github.com/zestworks-io/justlikeme"
   },
+  "homepage": "https://github.com/zestworks-io/justlikeme#readme",
+  "bugs": "https://github.com/zestworks-io/justlikeme/issues",
   "keywords": [
     "claude-code",
     "codex",

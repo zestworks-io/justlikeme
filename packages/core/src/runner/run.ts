@@ -136,6 +136,7 @@ function codexArgs(req: RunRequest): string[] {
 async function runClaude(req: RunRequest): Promise<RunResult> {
   const r = await exec('claude', claudeArgs(req), {
     input: req.prompt,
+    cwd: runDir(),
     timeoutMs: req.timeoutMs ?? DEFAULT_TIMEOUT,
     signal: req.signal,
     // Every agent run in its own process group, tracked in exec's live set: a timeout, cancel or quit (and the exit
@@ -200,7 +201,7 @@ async function runCodex(req: RunRequest): Promise<RunResult> {
   }
   args.push('-');
   try {
-    const r = await exec('codex', args, { input: req.prompt, timeoutMs: req.timeoutMs ?? DEFAULT_TIMEOUT, signal: req.signal, killTree: true });
+    const r = await exec('codex', args, { input: req.prompt, cwd: runDir(), timeoutMs: req.timeoutMs ?? DEFAULT_TIMEOUT, signal: req.signal, killTree: true });
     let text: string | undefined;
     const usage: Usage = {};
     const errors: string[] = [];
@@ -240,6 +241,13 @@ async function runCodex(req: RunRequest): Promise<RunResult> {
 export const GEMINI_RUN_PREFIX = 'jlmrun-';
 /** The folder Gemini CLI runs in (its "project"), so its saved chats never land in one of the user's projects. */
 export const geminiRunDir = () => join(jlmHome(), 'gemini', 'runs');
+
+/** The empty folder Claude and Codex runs start in: no project's instructions or settings load from it. */
+function runDir(): string {
+  const d = join(jlmHome(), 'run');
+  mkdirSync(d, { recursive: true });
+  return d;
+}
 /** An Admin-tier policy (above the user's own) that hides every tool, MCP tools included, from the model. */
 const NO_TOOLS_POLICY = '# Written by JustLikeMe: its learning runs are text in, text out.\n[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n';
 /** No MCP server has this name, so none starts. */

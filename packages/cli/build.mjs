@@ -20,9 +20,13 @@ else console.warn('warning: packages/ui/dist not built; `jlm ui` will have no in
 
 // npm shows the package's README and ships its LICENSE only from the package folder; both live at the repository root.
 // The notices cover the npm packages bundled into jlm.mjs and the web UI, and sit with the UI so Settings can show them.
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 const repo = new URL('../../', import.meta.url);
-for (const f of ['README.md', 'LICENSE']) copyFileSync(new URL(f, repo), new URL(f, import.meta.url));
+copyFileSync(new URL('LICENSE', repo), new URL('LICENSE', import.meta.url));
+// Images by full URL on npm: it rewrites a relative <img src>, but not a <picture> <source srcset>.
+const RAW = 'https://raw.githubusercontent.com/zestworks-io/justlikeme/main/';
+const readme = readFileSync(new URL('README.md', repo), 'utf8').replace(/(src|srcset)="(?!https?:)([^"]+\.(?:png|jpe?g|gif|svg|webp))"/g, `$1="${RAW}$2"`);
+writeFileSync(new URL('README.md', import.meta.url), readme);
 execFileSync(process.execPath, [fileURLToPath(new URL('scripts/notices.mjs', repo)), fileURLToPath(new URL('dist/ui/THIRD_PARTY_NOTICES.txt', import.meta.url))], { stdio: 'inherit' });

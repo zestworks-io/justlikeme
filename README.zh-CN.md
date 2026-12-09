@@ -57,7 +57,7 @@ jlm ui                      # 打开应用：先引导设置，然后进行第�
 - **它发送什么、发到哪里：** 你自己消息的简短片段，经过脱敏后，通过**你自己的** `claude`、`codex` 或 `gemini` 命令行发送——和你平时的会话一样。API 密钥、令牌、私钥、邮箱和电话号码会先被移除，模型返回的内容也会再过滤一遍。
 - **它把数据存在哪里：** 一切都保存在 `~/.justlikeme`（Windows 上为 `%APPDATA%\JustLikeMe`），只有你自己能读取。没有 JustLikeMe 服务器，也没有遥测。
 - **其他网络请求：** `gh` 会调用 GitHub 的 API（仅在开启了从审查评论学习时），桌面应用启动时会检查 GitHub Releases 上是否有新版本。更新会被下载并校验，但只有在你选择*重启以安装*时才会安装。完整列表见 [PRIVACY.md](PRIVACY.md)。
-- **它从不做的事：** 在任何地方发帖、修改你的代码、提交、推送或合并。它发起的每次模型调用都不带任何工具：只输入文本，只输出文本。
+- **它从不做的事：** 在任何地方发帖、修改你的代码、提交、推送或合并。通过 Claude Code 或 Gemini CLI 学习时不带任何工具：只输入文本，只输出文本。Codex 无法关闭工具，因此在只读沙箱中运行：它能读取文件，但不能写入文件或访问网络。
 
 ## 安装
 
@@ -67,7 +67,7 @@ jlm ui                      # 打开应用：先引导设置，然后进行第�
 |---|---|---|
 | macOS（Apple Silicon / Intel） | 从 [Releases](https://github.com/zestworks-io/justlikeme/releases) 下载 `.dmg` | 已签名并经过公证 |
 | Windows 10+ | 从 Releases 下载 `.msi` 或 `.exe` | 早期版本未签名：在 SmartScreen 提示中选择 **更多信息 → 仍要运行** |
-| Linux | 从 Releases 下载 `.AppImage` 或 `.deb` | |
+| Linux | 从 Releases 下载 `.AppImage`、`.deb` 或 `.rpm` | |
 | 命令行（任意系统） | `npm install -g justlikeme` | 需要 Node.js 22.13 或更高版本 |
 
 应用首次启动时会检查 `claude`、`codex`、`gemini` 和 `gh`，并为缺少的工具显示安装或登录命令。
@@ -127,5 +127,7 @@ node apps/desktop/scripts/smoke.mjs            # 桌面冒烟测试
 ## 许可
 
 MIT © Zestworks。应用支持 English、简体中文、繁體中文、日本語、한국어 和 Español（设置 → 通用 → 语言）；规则保留你书写时使用的语言。
+
+JustLikeMe 是独立项目，与 Anthropic、OpenAI、Google、GitHub、Anysphere（Cursor）及 OpenCode 项目均无关联，也未获其认可。Claude Code、Codex、Gemini CLI、GitHub Copilot、Cursor、OpenCode 和 Antigravity 是其各自所有者的商标，此处提及仅为说明 JustLikeMe 支持哪些工具。
 
 构建包含第三方软件，按其各自的许可使用。`scripts/notices.mjs` 会把它们的声明以 `THIRD_PARTY_NOTICES.txt` 写入每个构建：应用和 `jlm ui` 在 设置 → 通用 → 开源许可 中显示它。
