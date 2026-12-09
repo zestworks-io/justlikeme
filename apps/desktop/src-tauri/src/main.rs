@@ -359,6 +359,7 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
             // The sidecar exits by itself when another JustLikeMe service already serves this data dir.
+            eprintln!("jlm: starting the core service");
             let (mut rx, child) = handle.shell().sidecar("jlm-core")?.args(["--exit-with-stdin"]).spawn()?;
             *handle.state::<Shell>().child.lock().unwrap() = Some(child);
             // Track the sidecar's exit, and pass its output on to the app's stderr (drained, so it never blocks on a
