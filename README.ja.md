@@ -34,13 +34,12 @@ JustLikeMe は、あなたがこのコンピュータで Claude Code、Codex、G
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-dark.png">
-  <img alt="JustLikeMe の受信トレイ：プレイブックごとにまとめられた提案されたルール。たとえば「main に直接プッシュしない」はレッドラインとして表示され、選択中の提案には開発者の発言と、承認・編集・却下のボタンがあります。" src="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-light.png" width="800">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.png">
+  <img alt="JustLikeMe の受信トレイ：プレイブックごとにまとめられた提案されたルール。たとえば「main に直接プッシュしない」はレッドラインとして表示され、選択中の提案には開発者の発言と、承認・編集・却下のボタンがあります。" src=".github/assets/inbox-light.png" width="800">
 </picture>
 <br><sub>架空のサンプルデータです：<code>pnpm --filter @justlikeme/ui build && npx tsx packages/core/scripts/demo.ts</code> でこのデータを使ってアプリが起動します。</sub>
 </p>
 
-<!-- Full image URLs: npm shows this README too, and keeps relative image paths only in src, not in srcset. -->
 
 ## クイックスタート
 

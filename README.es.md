@@ -34,13 +34,12 @@ Cada regla muestra las palabras exactas de las que salió. Nada se convierte en 
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-dark.png">
-  <img alt="La bandeja de entrada de JustLikeMe: reglas sugeridas agrupadas por manual, como 'Never push to main directly' marcada como línea roja, con la cita del desarrollador de la sugerencia seleccionada y los botones Aceptar, Editar y Rechazar." src="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-light.png" width="800">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.png">
+  <img alt="La bandeja de entrada de JustLikeMe: reglas sugeridas agrupadas por manual, como 'Never push to main directly' marcada como línea roja, con la cita del desarrollador de la sugerencia seleccionada y los botones Aceptar, Editar y Rechazar." src=".github/assets/inbox-light.png" width="800">
 </picture>
 <br><sub>Datos de ejemplo inventados: <code>pnpm --filter @justlikeme/ui build && npx tsx packages/core/scripts/demo.ts</code> inicia la app con ellos.</sub>
 </p>
 
-<!-- Full image URLs: npm shows this README too, and keeps relative image paths only in src, not in srcset. -->
 
 ## Inicio rápido
 

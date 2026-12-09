@@ -34,13 +34,12 @@ Every rule shows the exact words it came from. Nothing becomes a rule until you 
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-dark.png">
-  <img alt="The JustLikeMe Inbox: suggested rules grouped by playbook, such as 'Never push to main directly' marked as a red line, with the selected suggestion's quote from the developer and Accept, Edit and Reject buttons." src="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-light.png" width="800">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.png">
+  <img alt="The JustLikeMe Inbox: suggested rules grouped by playbook, such as 'Never push to main directly' marked as a red line, with the selected suggestion's quote from the developer and Accept, Edit and Reject buttons." src=".github/assets/inbox-light.png" width="800">
 </picture>
 <br><sub>Made-up example data: <code>pnpm --filter @justlikeme/ui build && npx tsx packages/core/scripts/demo.ts</code> starts the app on it.</sub>
 </p>
 
-<!-- Full image URLs: npm shows this README too, and keeps relative image paths only in src, not in srcset. -->
 
 ## Quickstart
 

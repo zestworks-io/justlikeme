@@ -34,13 +34,12 @@ JustLikeMe는 컴퓨터에서 Claude Code, Codex, Gemini CLI, Cursor, GitHub Cop
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-dark.png">
-  <img alt="JustLikeMe 수신함: 플레이북별로 묶인 제안된 규칙들. 'main에 직접 push하지 않기'가 레드라인으로 표시되어 있고, 선택한 제안에 대한 개발자의 인용과 수락, 편집, 거절 버튼이 보입니다." src="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-light.png" width="800">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.png">
+  <img alt="JustLikeMe 수신함: 플레이북별로 묶인 제안된 규칙들. 'main에 직접 push하지 않기'가 레드라인으로 표시되어 있고, 선택한 제안에 대한 개발자의 인용과 수락, 편집, 거절 버튼이 보입니다." src=".github/assets/inbox-light.png" width="800">
 </picture>
 <br><sub>예시용으로 만든 데이터입니다. <code>pnpm --filter @justlikeme/ui build && npx tsx packages/core/scripts/demo.ts</code>를 실행하면 이 데이터로 앱이 시작됩니다.</sub>
 </p>
 
-<!-- Full image URLs: npm shows this README too, and keeps relative image paths only in src, not in srcset. -->
 
 ## 빠른 시작
 

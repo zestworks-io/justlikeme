@@ -34,13 +34,12 @@ JustLikeMe 会读取你在这台电脑上对 Claude Code、Codex、Gemini CLI、
 
 <p align="center">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-dark.png">
-  <img alt="JustLikeMe 的收件箱：按规则手册分组的建议规则，例如标为红线的“Never push to main directly”；右侧是选中建议所引用的开发者原话，以及“接受”“编辑”“拒绝”按钮。" src="https://raw.githubusercontent.com/zestworks-io/justlikeme/main/.github/assets/inbox-light.png" width="800">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/inbox-dark.png">
+  <img alt="JustLikeMe 的收件箱：按规则手册分组的建议规则，例如标为红线的“Never push to main directly”；右侧是选中建议所引用的开发者原话，以及“接受”“编辑”“拒绝”按钮。" src=".github/assets/inbox-light.png" width="800">
 </picture>
 <br><sub>示例数据为虚构：<code>pnpm --filter @justlikeme/ui build && npx tsx packages/core/scripts/demo.ts</code> 会用它启动应用。</sub>
 </p>
 
-<!-- Full image URLs: npm shows this README too, and keeps relative image paths only in src, not in srcset. -->
 
 ## 快速开始
 
