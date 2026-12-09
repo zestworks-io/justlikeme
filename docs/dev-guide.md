@@ -86,8 +86,11 @@ If no service was running when Vite started, start one and restart Vite.
 
 ```sh
 pnpm --filter @justlikeme/desktop tauri dev
-node apps/desktop/scripts/smoke.mjs   # smoke test of a built app
+pnpm --filter @justlikeme/desktop smoke   # builds a debug app and checks that it starts and quits cleanly
 ```
+
+The app allows one instance at a time, so quit JustLikeMe before `tauri dev` or the smoke test: a second copy hands
+over to the one already open and exits. `smoke --no-build` reuses the last debug build.
 
 ## Test
 
@@ -211,7 +214,10 @@ in `plugins.updater.pubkey` in `tauri.conf.json`; until then, preflight stops th
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 
 - **test:** `pnpm typecheck` and `pnpm test` on macOS, Windows and Linux;
-- **desktop:** `cargo check` of the Tauri app.
+- **desktop:** `cargo check` of the Tauri app;
+- **desktop-smoke:** builds the app and launches it on macOS, Windows and Linux (under a virtual display): Quit stops
+  the background service cleanly, a killed app's service stops by itself, and an app that finds another service
+  running leaves it alone.
 
 Dependabot (`.github/dependabot.yml`) opens weekly updates for npm, Cargo and GitHub Actions. It skips major
 `@types/node` updates: the types stay on the oldest Node the app supports, so code can't use newer APIs. GitHub

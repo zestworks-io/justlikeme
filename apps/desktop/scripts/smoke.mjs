@@ -51,6 +51,9 @@ const start = (env) => {
 async function waitInfo(env) {
   for (let i = 0; i < 100; i++) {
     await sleep(200);
+    // The app is single-instance: with JustLikeMe already open, this one hands over to it and exits.
+    if (proc.exitCode !== null || proc.signalCode !== null)
+      fail(`the app exited at once (${proc.exitCode ?? proc.signalCode}). Is JustLikeMe already running? Quit it first: the app allows one instance.`);
     const f = join(env.JLM_HOME, 'daemon.json');
     if (existsSync(f)) {
       try {
