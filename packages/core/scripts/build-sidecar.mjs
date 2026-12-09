@@ -85,7 +85,9 @@ await build({
   banner: { js: "{ const ew = process.emitWarning; process.emitWarning = function (w, ...a) { if (String(w?.message ?? w).includes('SQLite')) return; return ew.call(process, w, ...a); }; }" },
 });
 
-writeFileSync(join(work, 'sea-config.json'), JSON.stringify({ main: join(work, 'sidecar.cjs'), output: join(work, 'sea.blob'), disableExperimentalSEAWarning: true, useCodeCache: false }));
+// execArgvExtension "none": the signed executable ignores NODE_OPTIONS (and --node-options), so it cannot be made to run
+// other code (`NODE_OPTIONS=--require evil.js`), the way Electron's RunAsNode fuse is turned off.
+writeFileSync(join(work, 'sea-config.json'), JSON.stringify({ main: join(work, 'sidecar.cjs'), output: join(work, 'sea.blob'), disableExperimentalSEAWarning: true, useCodeCache: false, execArgvExtension: 'none' }));
 execFileSync(node, ['--experimental-sea-config', join(work, 'sea-config.json')], { stdio: 'inherit' });
 copyFileSync(node, target);
 chmodSync(target, 0o755);

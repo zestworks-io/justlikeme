@@ -74,12 +74,19 @@ async function apiOk(info) {
 const within = (p, ms) => Promise.race([p, sleep(ms).then(() => undefined)]);
 
 // 1. Quit (tray Quit / ExitRequested): the sidecar stops gracefully first (daemon.json removed), then the app exits.
+//    NODE_OPTIONS is set to code that leaves a mark: the signed sidecar must ignore it (sea-config execArgvExtension).
 {
-  const { env, quitFile } = launch();
+  const { home, env, quitFile } = launch();
+  const mark = join(home, 'injected');
+  const evil = join(home, 'evil.cjs');
+  writeFileSync(evil, `require('fs').writeFileSync(${JSON.stringify(mark)}, '')\n`);
+  env.NODE_OPTIONS = `--require ${JSON.stringify(evil)}`;
   const { exited } = start(env);
   const info = await waitInfo(env);
   await apiOk(info);
   console.log(`[quit] core API ok on port ${info.port} (sidecar pid ${info.pid})`);
+  if (existsSync(mark)) fail('[quit] the sidecar ran the code NODE_OPTIONS named');
+  console.log('[quit] NODE_OPTIONS ignored by the sidecar');
   const quitAt = Date.now();
   writeFileSync(quitFile, '');
   const appExit = await within(exited, 8000);

@@ -81,8 +81,9 @@ Keyboard: <kbd>J</kbd> / <kbd>K</kbd> move, <kbd>A</kbd> accepts, <kbd>R</kbd> r
 can accept or reject several together. On a suggested playbook, <kbd>A</kbd> creates it and <kbd>R</kbd> declines it.
 
 Rather not review this batch? **Decide for me** decides it once. To never review, set Settings → Learning → *Review
-suggestions* to *Decide for me*. Contradictions and stale rules still wait for you, and everything it decided is
-listed in Activity.
+suggestions* to *Decide for me*. Contradictions and stale rules still wait for you. So does any suggestion with a link,
+a command, a setting (an environment variable or a flag), a credential path, or wording that isn't from your own
+messages: it may have come from an agent reply or something you pasted. Everything it decided is listed in Activity.
 
 ## Playbooks: your accepted rules
 

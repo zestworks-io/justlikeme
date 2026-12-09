@@ -11,7 +11,8 @@ import { dedupe } from './distill/dedupe.js';
 import { expireCandidates, extract, isWaiting, knownProjects, listCandidates, pruneCandidates, rejectedTexts, settleFailures, type FailedBatch, type StoredCandidate } from './distill/extract.js';
 import type { KnownRule } from './distill/prompt.js';
 import { pool } from './distill/pool.js';
-import { needsReview } from './distill/validate.js';
+import { needsReview, notTheirWords } from './distill/validate.js';
+import { ownWords } from './pasted.js';
 import type { Runner } from './runner/ask.js';
 import { conflictPairs, contradicts, mergeCandidates, negated, similar } from './distill/merge.js';
 import { review, type ReviewAction } from './distill/review.js';
@@ -1195,6 +1196,8 @@ export class Core extends EventEmitter {
     try {
       const tried = new Set<string>();
       const held = new Set<string>();
+      /** What the developer typed in these quotes, pasted blocks left out. */
+      const said = (ids: string[]) => getEvidence(this.db, ids).map((e) => ownWords(e.text));
       const statusOf = this.db.prepare('SELECT status FROM candidates WHERE id = ?');
       do {
         this.resolveAgain = false;
@@ -1224,8 +1227,9 @@ export class Core extends EventEmitter {
             if (attempt(() => this.review(next.id, { kind: 'attach', ruleId: covering.id }))) done.merged++;
             continue;
           }
-          // A link, a command, a credential path or words aimed at the model: the developer reads it first.
-          if (needsReview(next.text, next.type)) {
+          // A link, a command, a setting, a credential path or words aimed at the model, or a rule its quotes do not
+          // carry (it came from the reply or paste around them): the developer reads it first.
+          if (needsReview(next.text, next.type) || notTheirWords(next.text, said(next.evidenceIds))) {
             held.add(next.id);
             continue;
           }
@@ -1248,7 +1252,7 @@ export class Core extends EventEmitter {
           const rule = rules.get(f.ruleId);
           if (!f.stronger || !rule) continue;
           // The firmer wording is model output too: the same checks as a new rule.
-          if (needsReview(f.stronger, rule.type)) {
+          if (needsReview(f.stronger, rule.type) || notTheirWords(f.stronger, said(rule.evidenceIds))) {
             held.add(f.ruleId);
             continue;
           }
@@ -1262,7 +1266,7 @@ export class Core extends EventEmitter {
       const output = [
         `${done.accepted} accepted, ${done.merged} merged into rules you have, ${done.playbooks} playbooks created, ${done.reworded} reworded`,
         contradictions ? `${contradictions} contradictions left for you` : '',
-        held.size ? `${held.size} left for you to read first (links, commands or credential paths)` : '',
+        held.size ? `${held.size} left for you to read first (links, commands, settings, credential paths, or wording not from your own messages)` : '',
         done.skipped ? `${done.skipped} skipped` : '',
         applied ? `applied to your agents (${applied})` : 'nothing new to apply',
       ].filter(Boolean).join('\n');
