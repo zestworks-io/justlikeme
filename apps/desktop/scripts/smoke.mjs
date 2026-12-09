@@ -26,8 +26,10 @@ const alive = (pid) => {
   }
 };
 let proc;
+let log = '';
 const fail = (msg) => {
   console.error(`SMOKE FAIL: ${msg}`);
+  if (log.trim()) console.error(`--- the app's output (last 60 lines) ---\n${log.trim().split('\n').slice(-60).join('\n')}`);
   try {
     proc?.kill('SIGKILL');
   } catch {}
@@ -44,7 +46,9 @@ function launch() {
   return { home, env, quitFile: env.JLM_SMOKE_QUIT_FILE };
 }
 const start = (env) => {
-  proc = spawn(exe, [], { env, stdio: 'ignore' });
+  log = '';
+  proc = spawn(exe, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  for (const s of [proc.stdout, proc.stderr]) s.on('data', (b) => (log += b));
   const exited = new Promise((r) => proc.on('exit', () => r(Date.now())));
   return { proc, exited };
 };

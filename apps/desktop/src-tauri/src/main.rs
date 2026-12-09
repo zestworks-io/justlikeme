@@ -361,12 +361,21 @@ fn main() {
             // The sidecar exits by itself when another JustLikeMe service already serves this data dir.
             let (mut rx, child) = handle.shell().sidecar("jlm-core")?.args(["--exit-with-stdin"]).spawn()?;
             *handle.state::<Shell>().child.lock().unwrap() = Some(child);
-            // Track the sidecar's exit (also drains its output, so it never blocks on a full pipe).
+            // Track the sidecar's exit, and pass its output on to the app's stderr (drained, so it never blocks on a
+            // full pipe): when the service fails to start, that is where it says why.
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = rx.recv().await {
-                    if let CommandEvent::Terminated(_) = event {
-                        break;
+                    match event {
+                        CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => {
+                            eprintln!("jlm-core: {}", String::from_utf8_lossy(&line).trim_end());
+                        }
+                        CommandEvent::Error(e) => eprintln!("jlm-core: {e}"),
+                        CommandEvent::Terminated(p) => {
+                            eprintln!("jlm: the core service exited (code {:?}, signal {:?})", p.code, p.signal);
+                            break;
+                        }
+                        _ => {}
                     }
                 }
                 let shell = h.state::<Shell>();
