@@ -10,20 +10,18 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <a href="https://github.com/zestworks-io/justlikeme/releases"><img alt="Version" src="https://img.shields.io/github/package-json/v/zestworks-io/justlikeme?filename=packages%2Fcli%2Fpackage.json&label=version&color=informational"></a>
+  <a href="https://github.com/zestworks-io/justlikeme/releases"><img alt="Version" src="https://img.shields.io/badge/version-0.1.0-informational"></a>
   <a href="https://github.com/zestworks-io/justlikeme/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zestworks-io/justlikeme/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey">
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-339933?logo=nodedotjs&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white">
   <img alt="Local first" src="https://img.shields.io/badge/data-local--first-success">
-  <a href="https://github.com/zestworks-io/justlikeme/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/zestworks-io/justlikeme?style=flat"></a>
-  <a href="https://github.com/zestworks-io/justlikeme/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/zestworks-io/justlikeme"></a>
   <a href="CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
 </p>
 
 <p align="center">
-| <a href="#クイックスタート"><b>クイックスタート</b></a> | <a href="#仕組み"><b>仕組み</b></a> | <a href="#インストール"><b>インストール</b></a> | <a href="#プライバシー"><b>プライバシー</b></a> | <a href="#コマンドライン"><b>コマンドライン</b></a> | <a href="ARCHITECTURE.md"><b>アーキテクチャ</b></a> | <a href="CONTRIBUTING.md"><b>コントリビュート</b></a> |
+| <a href="#クイックスタート"><b>クイックスタート</b></a> | <a href="#仕組み"><b>仕組み</b></a> | <a href="#インストール"><b>インストール</b></a> | <a href="#プライバシー"><b>プライバシー</b></a> | <a href="#コマンドライン"><b>コマンドライン</b></a> | <a href="docs/user-guide.md"><b>ユーザーガイド（英語）</b></a> | <a href="docs/dev-guide.md"><b>開発者ガイド（英語）</b></a> | <a href="ARCHITECTURE.md"><b>アーキテクチャ</b></a> | <a href="CONTRIBUTING.md"><b>コントリビュート</b></a> |
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>日本語</b> · <a href="README.ko.md">한국어</a> · <a href="README.es.md">Español</a></p>

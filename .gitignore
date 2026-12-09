@@ -7,7 +7,9 @@ coverage/
 dist-sidecar/
 apps/desktop/src-tauri/binaries/
 apps/desktop/src-tauri/target/
-docs/
+# Internal working notes; docs/*.md guides and docs/images are published.
+docs/HANDOFF.md
+docs/superpowers/
 apps/desktop/src-tauri/gen/
 .DS_Store
 packages/cli/README.md

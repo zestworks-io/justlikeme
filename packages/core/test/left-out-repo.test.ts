@@ -23,7 +23,7 @@ const quote = (id: string, project: string) =>
   db.prepare("INSERT INTO evidence (id, kind, text, project, ts, ref, created_at) VALUES (?, 'prompt', 'q', ?, '2026-11-20', 'r', 'x')").run(id, project);
 
 beforeEach(() => {
-  root = realpathSync(mkdtempSync(join(tmpdir(), 'jlm-leftout-')));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'jlm-leftout-'))); // long names on Windows, as agents record
   repo = join(root, 'repo');
   mkdirSync(join(repo, 'app'), { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: repo });

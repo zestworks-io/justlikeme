@@ -22,6 +22,16 @@ jobs:
             exit 1
           fi
 
+      # The READMEs show the version as a fixed badge: it must be the one being released.
+      - name: README version badges match the release
+        run: |
+          v=$(node -p "require('./packages/cli/package.json').version")
+          bad=$(grep -L "img.shields.io/badge/version-${v//-/--}-" README*.md || true)
+          if [ -n "$bad" ]; then
+            echo "::error::The version badge in $bad is not $v. Update it in every README."
+            exit 1
+          fi
+
   desktop:
     needs: preflight
     permissions:

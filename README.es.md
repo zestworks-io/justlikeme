@@ -10,20 +10,18 @@ Tus agentes, trabajando igual que tú.<br>Aprende los estándares que repites un
 
 <p align="center">
   <a href="LICENSE"><img alt="Licencia: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <a href="https://github.com/zestworks-io/justlikeme/releases"><img alt="Versión" src="https://img.shields.io/github/package-json/v/zestworks-io/justlikeme?filename=packages%2Fcli%2Fpackage.json&label=version&color=informational"></a>
+  <a href="https://github.com/zestworks-io/justlikeme/releases"><img alt="Versión" src="https://img.shields.io/badge/version-0.1.0-informational"></a>
   <a href="https://github.com/zestworks-io/justlikeme/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zestworks-io/justlikeme/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey">
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-339933?logo=nodedotjs&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white">
   <img alt="Local primero" src="https://img.shields.io/badge/data-local--first-success">
-  <a href="https://github.com/zestworks-io/justlikeme/stargazers"><img alt="Estrellas" src="https://img.shields.io/github/stars/zestworks-io/justlikeme?style=flat"></a>
-  <a href="https://github.com/zestworks-io/justlikeme/commits/main"><img alt="Último commit" src="https://img.shields.io/github/last-commit/zestworks-io/justlikeme"></a>
   <a href="CONTRIBUTING.md"><img alt="Se aceptan PR" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
 </p>
 
 <p align="center">
-| <a href="#inicio-rápido"><b>Inicio rápido</b></a> | <a href="#cómo-funciona"><b>Cómo funciona</b></a> | <a href="#instalación"><b>Instalación</b></a> | <a href="#privacidad"><b>Privacidad</b></a> | <a href="#línea-de-comandos"><b>Línea de comandos</b></a> | <a href="ARCHITECTURE.md"><b>Arquitectura</b></a> | <a href="CONTRIBUTING.md"><b>Contribuir</b></a> |
+| <a href="#inicio-rápido"><b>Inicio rápido</b></a> | <a href="#cómo-funciona"><b>Cómo funciona</b></a> | <a href="#instalación"><b>Instalación</b></a> | <a href="#privacidad"><b>Privacidad</b></a> | <a href="#línea-de-comandos"><b>Línea de comandos</b></a> | <a href="docs/user-guide.md"><b>Guía de uso (en inglés)</b></a> | <a href="docs/dev-guide.md"><b>Guía para desarrolladores (en inglés)</b></a> | <a href="ARCHITECTURE.md"><b>Arquitectura</b></a> | <a href="CONTRIBUTING.md"><b>Contribuir</b></a> |
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Español</b></p>

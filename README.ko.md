@@ -10,20 +10,18 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="라이선스: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <a href="https://github.com/zestworks-io/justlikeme/releases"><img alt="버전" src="https://img.shields.io/github/package-json/v/zestworks-io/justlikeme?filename=packages%2Fcli%2Fpackage.json&label=version&color=informational"></a>
+  <a href="https://github.com/zestworks-io/justlikeme/releases"><img alt="버전" src="https://img.shields.io/badge/version-0.1.0-informational"></a>
   <a href="https://github.com/zestworks-io/justlikeme/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zestworks-io/justlikeme/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey">
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-339933?logo=nodedotjs&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8D8?logo=tauri&logoColor=white">
   <img alt="로컬 우선" src="https://img.shields.io/badge/data-local--first-success">
-  <a href="https://github.com/zestworks-io/justlikeme/stargazers"><img alt="스타" src="https://img.shields.io/github/stars/zestworks-io/justlikeme?style=flat"></a>
-  <a href="https://github.com/zestworks-io/justlikeme/commits/main"><img alt="마지막 커밋" src="https://img.shields.io/github/last-commit/zestworks-io/justlikeme"></a>
   <a href="CONTRIBUTING.md"><img alt="PR 환영" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg"></a>
 </p>
 
 <p align="center">
-| <a href="#빠른-시작"><b>빠른 시작</b></a> | <a href="#작동-방식"><b>작동 방식</b></a> | <a href="#설치"><b>설치</b></a> | <a href="#개인정보-보호"><b>개인정보 보호</b></a> | <a href="#명령줄"><b>명령줄</b></a> | <a href="ARCHITECTURE.md"><b>아키텍처</b></a> | <a href="CONTRIBUTING.md"><b>기여하기</b></a> |
+| <a href="#빠른-시작"><b>빠른 시작</b></a> | <a href="#작동-방식"><b>작동 방식</b></a> | <a href="#설치"><b>설치</b></a> | <a href="#개인정보-보호"><b>개인정보 보호</b></a> | <a href="#명령줄"><b>명령줄</b></a> | <a href="docs/user-guide.md"><b>사용자 가이드(영어)</b></a> | <a href="docs/dev-guide.md"><b>개발자 가이드(영어)</b></a> | <a href="ARCHITECTURE.md"><b>아키텍처</b></a> | <a href="CONTRIBUTING.md"><b>기여하기</b></a> |
 </p>
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <b>한국어</b> · <a href="README.es.md">Español</a></p>

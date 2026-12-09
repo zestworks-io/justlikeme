@@ -42,17 +42,19 @@ export interface Proc {
   ppid: number;
   pgid: number;
   start: string;
+  /** Exited but not yet reaped (by whoever adopted it): still counts for kill(-pgid, 0), yet runs nothing. */
+  zombie?: boolean;
 }
 
-const PS_ALL_ARGS = ['-A', '-o', 'pid=,ppid=,pgid=,lstart='];
+const PS_ALL_ARGS = ['-A', '-o', 'pid=,ppid=,pgid=,stat=,lstart='];
 const PS_MAX_BUFFER = 16 * 1024 * 1024;
 const startArgs = (pid: number) => ['-o', 'lstart=', '-p', String(pid)];
 
 function parsePs(out: string): Proc[] {
   const procs: Proc[] = [];
   for (const line of out.split('\n')) {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
-    if (m) procs.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), start: m[4] });
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/.exec(line);
+    if (m) procs.push({ pid: Number(m[1]), ppid: Number(m[2]), pgid: Number(m[3]), start: m[5], ...(m[4].startsWith('Z') ? { zombie: true } : {}) });
   }
   return procs;
 }
@@ -165,14 +167,19 @@ async function snapshot(root: number): Promise<Proc[]> {
   return procs ? treeOf(root, procs) : [];
 }
 
-/** True when the group or any process of an earlier snapshot (same start time) still runs. */
+/**
+ * True when the group or any process of an earlier snapshot (same start time) still runs. Zombies do not count: a
+ * killed member that its new parent has not reaped yet (Linux: dash forks `sleep`) would otherwise keep the group
+ * "alive" until the SIGKILL timer.
+ */
 async function treeAlive(root: number, snap: Proc[]): Promise<boolean> {
   if (WIN) return false;
-  if (groupAlive(root)) return true;
-  if (!snap.length) return false;
+  if (!groupAlive(root) && !snap.length) return false;
   const procs = await psAllAsync();
-  if (!procs) return false;
-  const byPid = new Map(procs.map((p) => [p.pid, p]));
+  if (!procs) return groupAlive(root);
+  const running = procs.filter((p) => !p.zombie);
+  if (running.some((p) => p.pgid === root)) return true;
+  const byPid = new Map(running.map((p) => [p.pid, p]));
   return snap.some((s) => byPid.get(s.pid)?.start === s.start);
 }
 

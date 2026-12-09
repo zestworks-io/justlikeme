@@ -1,0 +1,253 @@
+# User guide
+
+JustLikeMe reads what you say to your coding agents, notices the standards you keep repeating, and, once you agree,
+writes them where every agent reads them. This guide walks through the app page by page and lists every `jlm`
+command. For how each step works underneath, see [How it works](../README.md#how-it-works) in the README; for what is
+read and sent, see [PRIVACY.md](../PRIVACY.md).
+
+The screenshots use made-up projects (`storefront`, `orders-api`, `field-app`).
+
+- [Install and first run](#install-and-first-run)
+- [Inbox: review what it learned](#inbox-review-what-it-learned)
+- [Playbooks: your accepted rules](#playbooks-your-accepted-rules)
+- [Apply: write the rules for your agents](#apply-write-the-rules-for-your-agents)
+- [Agents](#agents)
+- [Activity](#activity)
+- [Sessions: search, and leave things out](#sessions-search-and-leave-things-out)
+- [Settings](#settings)
+- [Command line](#command-line)
+- [Troubleshooting](#troubleshooting)
+- [Uninstall](#uninstall)
+
+## Install and first run
+
+You need at least one of **Claude Code**, **Codex** or **Gemini CLI** installed and signed in: learning runs through
+it. Cursor, GitHub Copilot, OpenCode and Antigravity are read and get your rules too, but can't run learning. The
+GitHub CLI (`gh`) is optional, for learning from the review comments you write.
+
+Get the desktop app from [Releases](https://github.com/zestworks-io/justlikeme/releases) (macOS, Windows, Linux), or
+the command line from npm (Node.js 22.13 or later):
+
+```sh
+npm install -g justlikeme
+jlm doctor   # which agents are found, and what to install or sign in to
+jlm ui       # starts the background service and opens the app in your browser
+```
+
+`jlm doctor` prints one line per agent: `✓` when it's ready, `✗` with the command that fixes it.
+
+```
+✓ claude 2.1.339
+✗ codex  →  npm install -g @openai/codex  (or: brew install codex)
+✗ gh 2.102.0  →  gh auth login
+```
+
+On first launch, onboarding checks your agents, reads your recent sessions and runs the first learning pass. It then
+shows **Your playbooks**: the areas your rules are filed under (design & UX, testing, release, work style…), with the
+ones that fit what you said already ticked. Keep, rename or untick them, then review the first suggestions.
+
+After that, JustLikeMe keeps running in the background. It reads new sessions every 10 minutes and learns from them
+every 4 hours (you can change this in [Settings](#settings)).
+
+## Inbox: review what it learned
+
+![The Inbox: a suggested playbook selected, with contradictions and new rules listed beside it](images/inbox.png)
+
+The Inbox holds everything that needs a decision, most important first:
+
+- **Suggested playbooks:** several rules share a theme no playbook covers. *Create playbook* moves them in;
+  *No thanks* means it is never suggested again.
+- **Contradictions:** a new rule disagrees with one you accepted, or two suggestions disagree. Keep the one that's
+  true now.
+- **Not followed:** you said an applied rule again in two or more sessions, so your agent isn't following it. Take
+  the firmer wording offered, make it a red line, or keep watching.
+- **New rules**, grouped by playbook. Each shows the quote it came from and how many times you said it.
+- Folded at the bottom: suggestions an accepted rule already covers, rules that may be stale, and things you said
+  only once (they wait for a second mention).
+
+With more than 10 decisions waiting, they come **10 at a time**. The sidebar badge counts what is left of this
+batch, and *Show all* lists everything.
+
+![A contradiction: both sides shown, each with Accept, Edit and Reject](images/inbox-contradiction.png)
+
+Select a row to see it in full on the right. From there you can:
+
+- **Accept** it as it is, **Edit** the wording first, or **Reject** it (a rejected rule is never suggested again).
+- Change its **scope**: all projects, a platform (iOS, Android…), or one project. You can also limit it to files,
+  such as `packages/ui/**`.
+- Move it to another **playbook**, or open its **quotes** to see exactly what you said.
+
+Keyboard: <kbd>J</kbd> / <kbd>K</kbd> move, <kbd>A</kbd> accepts, <kbd>R</kbd> rejects, <kbd>X</kbd> ticks a row so you
+can accept or reject several together. On a suggested playbook, <kbd>A</kbd> creates it and <kbd>R</kbd> declines it.
+
+Rather not review this batch? **Decide for me** decides it once. To never review, set Settings → Learning → *Review
+suggestions* to *Decide for me*. Contradictions and stale rules still wait for you, and everything it decided is
+listed in Activity.
+
+## Playbooks: your accepted rules
+
+![Playbooks: accepted rules by area, each with its scope, confidence and quotes](images/playbooks.png)
+
+Accepted rules live in playbooks, one per area. Each rule shows:
+
+- its **type**: rule, procedure, setup or red line (something never to do);
+- its **scope**: *All projects*, *Only orders-api*, a platform, or a set of files;
+- how **confident** the evidence is;
+- its **quotes**.
+
+What you can do here:
+
+- **Edit** or **Delete** a rule, or change its scope from the dropdown.
+- **Open** a playbook to edit it as a whole. *Edit all* edits a section as rows, and *Edit the whole file as text*
+  is there for notes of your own.
+- **New playbook** adds your own area. Say what belongs in it, and learning files matching suggestions there.
+
+Playbooks are plain Markdown files in `~/.justlikeme/playbooks/`. You can edit them by hand or keep them in git, and
+they keep working without JustLikeMe.
+
+## Apply: write the rules for your agents
+
+Accepted rules reach your agents only when you **apply**. **Apply to agents** shows how many changes are waiting, and
+opens a preview of every file it will write, with the exact diff:
+
+![Apply preview: CLAUDE.md gets a marked JustLikeMe section; project files and skills listed below](images/apply-preview.png)
+
+- Global rules go into a marked section of `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and `~/.gemini/GEMINI.md`.
+  Your own text around that section is never changed.
+- Project rules go into the project's `CLAUDE.local.md` (and each agent's equivalent), which is kept out of git
+  through `.git/info/exclude`.
+- Each playbook becomes a **skill** your agents load when it's relevant.
+
+The app lists every apply under **Earlier applies**. **Undo** asks first, then puts every file back as it was before
+that apply. A file a later apply wrote again (or that you edited since) is left alone, and the app tells you which
+ones: undo the later apply first.
+
+From the command line:
+
+```sh
+jlm apply --dry-run   # show the diff, write nothing
+jlm apply             # write it; prints an apply id
+jlm undo <applyId>    # put those files back
+```
+
+## Agents
+
+![Agents: Claude Code selected, with its switches and the files it reads your rules from](images/agents.png)
+
+The Agents page lists every supported agent, installed ones first. A dot marks the ones that need you. For the
+selected agent you see:
+
+- whether it's found and signed in;
+- rule changes waiting to reach it, with **Review changes** to apply them for that agent only;
+- two switches: **Learn from its sessions**, and **Give it my rules** (turning that off takes your rules out on the
+  next apply);
+- **What it gets**: the exact files it reads your rules from, each with a **Preview** of the text it sees.
+
+## Activity
+
+![Activity: learning runs by day, what each read and found, and the tokens it used](images/activity.png)
+
+Activity lists everything JustLikeMe did with your agent: each learning run, with what it read, how many rules it
+found, how long it took and the tokens it used. A run with nothing new to read calls no model and uses no tokens.
+Open a run to see its details, search runs, or show only failed ones. **Schedule** lists every scheduled job, each
+with **Run now**.
+
+## Sessions: search, and leave things out
+
+![Sessions: one session open, showing only what you typed, with a command to resume it](images/session.png)
+
+Sessions lists everything JustLikeMe has read from your agents, by day. Search finds anything you said, and the
+filters narrow it by project, agent, or whether it is learned from. Open a session to see your own messages (agent
+replies aren't kept) and to copy a command that resumes it in its agent.
+
+**Leaving things out.** Choose a project in the filter, then **Leave this project out**:
+
+![Leave storefront out? What you said in it is forgotten, and rules stop being written into it](images/leave-out.png)
+
+- What you said in it is forgotten, and nothing from it is learned again, in any of its folders.
+- JustLikeMe stops writing rules into it. The next apply takes out what it wrote there.
+- **Add project back** any time: it is read again, and its rules return with the next apply.
+
+Leaving out a folder that contains other projects leaves them all out, and the confirmation names them. You can also
+leave out a single session from its row.
+
+## Settings
+
+![Settings → Learning: schedule, history window, review mode and clean-up](images/settings-learning.png)
+
+**General:** theme, language (English, 简体中文, 繁體中文, 日本語, 한국어, Español; your rules stay in the language you
+wrote them in), and the open-source licenses.
+
+**Learning:**
+
+| Setting | What it does | Default |
+|---|---|---|
+| Learn from new sessions on its own | Runs learning on a schedule. Off: sessions are still read, but no model is called. | On |
+| Learn every | 1, 2, 4, 6 or 12 hours, or once a day. *Run now* is never held back. | 4 hours |
+| Read history from the last | Older sessions and review comments are not read. | 90 days |
+| Catch up when the computer wakes up | A missed run happens once, not once per missed hour. | On |
+| Learn from my GitHub review comments | Reads the review comments you wrote, through your own `gh` login. | On |
+| Review suggestions | *I review them*, or *Decide for me*. | I review them |
+| Clear undecided suggestions after | Ones nothing new was said about. | 30 days |
+| Clear Activity after | This month's runs always stay. | 90 days |
+
+Settings → Learning also holds the agent learning runs through, the model it uses, and a monthly budget. When the
+budget is used up, learning waits until next month and the Inbox says so.
+
+## Command line
+
+The `jlm` command comes with `npm install -g justlikeme`. It uses the same data as the app, and while the app (or
+`jlm daemon`) is running, `apply` and `undo` go through it.
+
+| Command | What it does |
+|---|---|
+| `jlm ui` | Start the background service if needed and open the app in your browser |
+| `jlm daemon` | Run the background service in the foreground |
+| `jlm status` | What was learned, and whether the background service is running |
+| `jlm doctor` | Check your agents and the GitHub CLI, and say what to install or sign in to |
+| `jlm learn` | Read new sessions and learn from them now (like *Run now*) |
+| `jlm apply --dry-run` | Show what would be written, as a diff |
+| `jlm apply` | Write it; prints an id for `jlm undo` |
+| `jlm undo <applyId>` | Put an apply's files back |
+| `jlm uninstall [--keep-data]` | Remove everything JustLikeMe wrote; see [Uninstall](#uninstall) |
+
+Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`. Exit codes: `0`
+on success, `1` when something failed or was skipped (an apply with files it couldn't write, an undo that left files),
+`2` for a usage error.
+
+```sh
+$ jlm status
+evidence 22 · pending 1 · rules 15
+service: port 65272
+
+$ jlm apply --dry-run
+=== /Users/you/.claude/CLAUDE.md (block)
+--- before
++++ after
+ <!-- justlikeme:start -->
+ ## How I work (managed by JustLikeMe — edit in the app; changes here are overwritten)
+…
+```
+
+## Troubleshooting
+
+| You see | Do this |
+|---|---|
+| *Claude Code is signed out, so learning cannot run* | Run `claude auth login` (or the command shown), then *Run now*. |
+| *…its command is not found* | Install the agent (`jlm doctor` prints the command), or choose another one in Settings → Learning. |
+| *The GitHub CLI is not signed in* | Run `gh auth login`, or turn off *Learn from my GitHub review comments*. |
+| *This month's learning budget is used up* | Raise the budget in Settings → Learning, or wait for next month. |
+| A rule keeps showing as *Not followed* | Take the firmer wording it offers, or make it a red line. |
+| Windows SmartScreen blocks the installer | Early builds are unsigned: choose **More info → Run anyway**. |
+| Something else | `jlm doctor`, then [open an issue](https://github.com/zestworks-io/justlikeme/issues/new/choose) with its output. |
+
+## Uninstall
+
+```sh
+jlm uninstall              # remove what it wrote, stop it opening at login, delete ~/.justlikeme
+jlm uninstall --keep-data  # the same, but keep your rules, playbooks and history
+```
+
+Quit the app first. Uninstall takes out every section, rule file, skill link and ignore line an apply wrote, but only
+where JustLikeMe's marker is still there: a file you have since made your own is listed as left behind, not touched.
+Then move the app itself to the Trash.
