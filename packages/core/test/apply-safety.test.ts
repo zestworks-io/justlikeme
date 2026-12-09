@@ -7,7 +7,8 @@ import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { openDb } from '../src/db.js';
 import { PlaybookStore } from '../src/playbooks/store.js';
-import { plan, applyChanges, undo, readManifests } from '../src/apply/apply.js';
+import { plan, applyChanges, undo, readManifests, excludeWithoutGit } from '../src/apply/apply.js';
+import { resetExec, setExec } from '../src/exec.js';
 import { START } from '../src/apply/blocks.js';
 import { renderPathFile } from '../src/apply/pathrules.js';
 import { withApplyLock } from '../src/apply/lock.js';
@@ -136,6 +137,38 @@ describe('ignore lines go to info/exclude', GIT_SUITE, () => {
     expect(existsSync(join(wt, '.gitignore'))).toBe(false);
     expect(read(exclude()).split('\n').filter((l) => l === 'CLAUDE.local.md')).toHaveLength(1);
     expect(read(join(project, 'CLAUDE.local.md'))).toMatch(/Use build-ipa\.sh[\s\S]*Worktree rule|Worktree rule[\s\S]*Use build-ipa\.sh/);
+  });
+
+  it('without git (not installed, or it will not answer), the repo is found by its .git and the line still added', async () => {
+    setExec(async () => { throw Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }); });
+    try {
+      applyChanges(await plan(store, opts()));
+      expect(read(join(project, 'CLAUDE.local.md'))).toContain('Use build-ipa.sh');
+      expect(read(exclude()).split('\n')).toContain('CLAUDE.local.md');
+      // Already there: not added twice.
+      expect((await plan(store, opts())).some((c) => c.kind === 'gitignore')).toBe(false);
+
+      // The macOS stub without developer tools answers, but not as git.
+      setExec(async () => ({ code: 1, stdout: '', stderr: 'xcrun: error: invalid active developer path' }));
+      writeFileSync(exclude(), '');
+      expect((await plan(store, opts())).find((c) => c.kind === 'gitignore')?.after).toBe('CLAUDE.local.md\n');
+    } finally {
+      resetExec();
+    }
+  });
+
+  it('finds info/exclude without git from a folder below the top, and from a worktree', () => {
+    const sub = join(project, 'apps', 'web');
+    mkdirSync(sub, { recursive: true });
+    expect(excludeWithoutGit(sub, ['CLAUDE.local.md'])).toEqual({ exclude: join(project, '.git', 'info', 'exclude'), missing: ['/apps/web/CLAUDE.local.md'] });
+    expect(excludeWithoutGit(root, ['CLAUDE.local.md'])).toBeNull();
+
+    execFileSync('git', ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: project });
+    const wt = join(root, 'wt');
+    execFileSync('git', ['worktree', 'add', '-q', wt], { cwd: project });
+    const found = excludeWithoutGit(wt, ['CLAUDE.local.md'])!;
+    expect(realpathSync.native(found.exclude)).toBe(realpathSync.native(exclude()));
+    expect(found.missing).toEqual(['CLAUDE.local.md']);
   });
 
   it('undo of an apply from before still takes its lines out of .gitignore', async () => {

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDir, isInside, isSymlink, realOr, writeFileAtomic } from '../fsutil.js';
 import { CoreError } from '../errors.js';
 import { exec } from '../exec.js';
@@ -232,21 +232,49 @@ export function legacySkillsDirOf(a: AgentDescriptor): string | null {
 /**
  * Where a repo keeps local ignore lines (`info/exclude`, the worktree's common one), and which of `files` it does not
  * ignore yet. Null outside git. One `git check-ignore` for all files; tracked files are judged by the patterns alone.
+ * When git does not answer (not installed, the macOS stub without its developer tools, a repo it refuses), the repo is
+ * found by its `.git` instead: a local file must not be written into a repo without being kept out of it.
  */
 async function notIgnored(project: string, files: readonly string[]): Promise<{ exclude: string; missing: string[] } | null> {
   try {
     const rp = await exec('git', ['-C', project, 'rev-parse', '--is-inside-work-tree', '--show-prefix', '--git-path', 'info/exclude']);
     const [inside, prefix, path] = rp.stdout.split('\n').map((l) => l.replace(/\r$/, ''));
-    if (rp.code !== 0 || inside?.trim() !== 'true' || !path?.trim()) return null;
+    if (rp.code !== 0) return excludeWithoutGit(project, files);
+    if (inside?.trim() !== 'true' || !path?.trim()) return null;
     const exclude = resolve(project, path.trim());
     if (!files.length) return { exclude, missing: [] };
     // Relative to the project: check-ignore reads paths from the folder it runs in (-C).
     const ci = await exec('git', ['-C', project, 'check-ignore', '--no-index', '--stdin', '-z'], { input: files.join('\0') + '\0' });
-    if (ci.code !== 0 && ci.code !== 1) return null;
+    if (ci.code !== 0 && ci.code !== 1) return { exclude, missing: files.map((f) => excludeLine(prefix ?? '', f)) };
     const ignored = new Set(ci.stdout.split('\0').filter(Boolean));
     return { exclude, missing: files.filter((f) => !ignored.has(f)).map((f) => excludeLine(prefix ?? '', f)) };
   } catch {
-    return null;
+    return excludeWithoutGit(project, files);
+  }
+}
+
+/**
+ * The repo around `project` found without git: the nearest `.git` folder, or a `.git` file (a worktree or submodule)
+ * pointing at one, whose common folder holds info/exclude. Every file counts as not ignored yet: lines already in
+ * the exclude file are not added twice. Null when no `.git` is found.
+ */
+export function excludeWithoutGit(project: string, files: readonly string[]): { exclude: string; missing: string[] } | null {
+  for (let top = resolve(project); ; top = dirname(top)) {
+    const dotGit = join(top, '.git');
+    let gitDir: string | null = null;
+    if (isDir(dotGit)) gitDir = dotGit;
+    else if (existsSync(dotGit)) {
+      const m = /^gitdir:\s*(.+?)\s*$/m.exec(readOrNull(dotGit) ?? '');
+      if (!m) return null;
+      gitDir = resolve(top, m[1]);
+    }
+    if (gitDir) {
+      const common = readOrNull(join(gitDir, 'commondir'))?.trim();
+      const exclude = join(common ? resolve(gitDir, common) : gitDir, 'info', 'exclude');
+      const rel = relative(top, resolve(project)).split(sep).join('/');
+      return { exclude, missing: files.map((f) => excludeLine(rel ? `${rel}/` : '', f)) };
+    }
+    if (dirname(top) === top) return null;
   }
 }
 
