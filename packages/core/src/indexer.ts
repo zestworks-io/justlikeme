@@ -254,7 +254,10 @@ export async function scan(
         for (const p of prs) setSetting(db, GH_PR + p.key, p.updatedAt);
       });
     } catch (e) {
-      result.githubError = e instanceof GhAuthError ? e.message : `GitHub fetch failed: ${(e as Error).message}`;
+      result.githubError =
+        e instanceof GhAuthError ? e.message
+        : (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'GitHub CLI not installed, so review comments were not read'
+        : `GitHub fetch failed: ${(e as Error).message}`;
     }
   }
   return result;

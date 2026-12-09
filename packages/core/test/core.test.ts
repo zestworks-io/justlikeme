@@ -45,7 +45,7 @@ describe('review fixes: consent and spending', () => {
   it('C1: the learn job scans but sends nothing to the model before onboarding', async () => {
     const r = await core.learn();
     expect(calls).toHaveLength(0);
-    expect(r.output).toMatch(/waiting for onboarding/);
+    expect(r.output).toMatch(/distill skipped until setup is finished/);
     expect(Number((db.prepare('SELECT COUNT(*) AS n FROM evidence').get() as { n: number }).n)).toBeGreaterThan(0);
     core.markOnboarded();
     await core.learn();

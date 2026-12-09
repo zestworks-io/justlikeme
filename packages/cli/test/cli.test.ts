@@ -119,7 +119,7 @@ describe('jlm', () => {
     expect(r.code).toBe(0);
     const run = JSON.parse(r.out);
     expect(run).toMatchObject({ task: 'learn', status: 'done' });
-    expect(run.output).toMatch(/waiting for onboarding/);
+    expect(run.output).toMatch(/distill skipped until setup is finished/);
     expect(run.agentCalled).toBeFalsy();
   });
 

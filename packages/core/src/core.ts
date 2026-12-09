@@ -437,7 +437,7 @@ export class Core extends EventEmitter {
     try {
       const s = await this.scan({ github: true });
       if (this.getSetting('onboarded') !== '1')
-        return finishRun(this.db, r.id, { status: 'done', output: `scan: ${s.newSessions} new sessions; distill skipped, waiting for onboarding\n` });
+        return finishRun(this.db, r.id, { status: 'done', output: `scan: ${s.newSessions} new sessions; distill skipped until setup is finished in the app (jlm ui)\n` });
       const d = await this.distill({ record: false });
       const learned = learnedRecord(d);
       return finishRun(this.db, r.id, {

@@ -42,6 +42,20 @@ function refusal(reason: string): string {
   return words[reason] ?? reason;
 }
 
+/** A failed learning run in words, with what to do: its error is "<code>: <message>". */
+function learnFailure(error: string): string {
+  const m = /^([a-z-]+): ([\s\S]*)$/.exec(error);
+  const [code, message] = m ? [m[1], m[2]] : ['', error];
+  const next: Record<string, string> = {
+    'not-installed': 'Install it (jlm doctor shows how), or choose another agent in Settings → Learning (jlm ui).',
+    'not-logged-in': 'Sign in to it (jlm doctor shows how), then run jlm learn again.',
+    quota: 'Your agent hit its usage limit. Try again once it resets.',
+    unavailable: 'Your agent could not be reached. Try again later.',
+    budget: "This month's learning budget is used up: raise it in Settings → Learning (jlm ui), or wait for next month.",
+  };
+  return `learning failed: ${message}${next[code] ? `\n${next[code]}` : ''}`;
+}
+
 /**
  * Calls the running service and waits for its answer however long it takes: a learning run can outlast fetch's
  * five-minute header timeout, which would report a failure while learning goes on.
@@ -222,7 +236,7 @@ async function main(argv: string[]): Promise<number> {
         if (!r.ok) throw new Error(refusal(r.reason));
         run = r.run;
       }
-      print(json ? run : run.error ? `learning failed: ${run.error}` : (run.output ?? '').trim(), json);
+      print(json ? run : run.error ? learnFailure(run.error) : (run.output ?? '').trim(), json);
       return run.status === 'failed' ? 1 : 0;
     }
     case 'apply': {

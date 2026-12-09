@@ -176,6 +176,11 @@ describe('scan', () => {
     const r3 = await scan(db, { sources, github: { since: '2026-01-01', limit: 50 } });
     expect(r3.githubError).toMatch(/gh auth login/);
     expect(r3.newSessions).toBe(4);
+
+    // No gh at all: said in words, not "spawn gh ENOENT".
+    setExec(async () => { throw Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }); });
+    const r4 = await scan(db, { sources: [], github: { since: '2026-01-01', limit: 50 } });
+    expect(r4.githubError).toBe('GitHub CLI not installed, so review comments were not read');
   });
 });
 
