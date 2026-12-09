@@ -23,7 +23,7 @@ function pendingProbe() {
 
 let home: string;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), 'jlm-home-')));
+  home = realpathSync.native(mkdtempSync(join(tmpdir(), 'jlm-home-'))); // long names on Windows, as the real home
   clearProjectCache();
   clearTraitCache();
 });
@@ -33,7 +33,8 @@ afterEach(() => {
 });
 
 describe('protectedFolderOf', () => {
-  it('finds the macOS privacy folders and volumes, only on macOS', () => {
+  // Literal macOS paths: on Windows the host path functions (what the app uses) would spell them with backslashes.
+  it.skipIf(process.platform === 'win32')('finds the macOS privacy folders and volumes, only on macOS', () => {
     setFolderEnv({ platform: 'darwin', home: '/Users/me' });
     expect(protectedFolderOf('/Users/me/Documents/app/src')).toBe('/Users/me/Documents');
     expect(protectedFolderOf('/Users/me/Desktop')).toBe('/Users/me/Desktop');

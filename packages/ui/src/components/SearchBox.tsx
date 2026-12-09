@@ -19,8 +19,14 @@ export function SearchBox({ q, onSearch, placeholder, label, className = '', pau
   const search = useRef(onSearch);
   search.current = onSearch;
 
-  // A search changed from outside (cleared) shows in the field.
-  useEffect(() => setTyped(q), [q]);
+  // A search changed from outside (cleared) shows in the field. Only on a change: run on mount it could land after
+  // the first keystroke and wipe it.
+  const outside = useRef(q);
+  useEffect(() => {
+    if (q === outside.current) return;
+    outside.current = q;
+    setTyped(q);
+  }, [q]);
 
   useEffect(() => {
     if (typed === q) return;

@@ -12,9 +12,7 @@
  */
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { posix } from 'node:path';
-
-const { isAbsolute, join, sep } = posix; // the folders checked are macOS ones
+import { isAbsolute, join, sep } from 'node:path';
 import { CoreError } from './errors.js';
 
 export type FolderState = 'asking' | 'allowed' | 'denied';

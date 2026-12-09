@@ -34,7 +34,7 @@ describe('sessions: projects grouped by repository', () => {
   it('a subfolder joins its repo, a moved (gone) folder joins the project of the same name, others stay apart', async () => {
     const { mkdtempSync, mkdirSync, realpathSync, rmSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
-    const { join } = await import('node:path');
+    const { basename, join } = await import('node:path');
     const { execFileSync } = await import('node:child_process');
     const { clearProjectCache } = await import('../src/projects.js');
     clearProjectCache();
@@ -55,7 +55,7 @@ describe('sessions: projects grouped by repository', () => {
     add(join(root, 'gone', 'littlecircle'), '2026-08-01');
     add(join(root, 'littlecircle'), '2026-08-02');
     const page = listSessions(db);
-    const byName = new Map(page.projects.map((p) => [p.project.split('/').pop(), p]));
+    const byName = new Map(page.projects.map((p) => [basename(p.project), p]));
     expect(page.projects).toHaveLength(3);
     expect(byName.get('keepic')).toMatchObject({ project: keepic, sessions: 4 });
     expect(byName.get('keepic')!.paths.sort()).toEqual([join(root, 'Keepic'), join(root, 'old', 'keepic', 'keepic'), keepic, join(keepic, 'docs')].sort());

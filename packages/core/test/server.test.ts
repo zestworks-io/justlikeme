@@ -8,6 +8,7 @@ import { Core } from '../src/core.js';
 import { startServer } from '../src/server.js';
 import { defaultConfig } from '../src/config.js';
 import { finishRun, startRun } from '../src/runs.js';
+import { resetExec, setExec } from '../src/exec.js';
 
 const saved = { ...process.env };
 let srv: Awaited<ReturnType<typeof startServer>>;
@@ -29,6 +30,9 @@ beforeEach(async () => {
     GEMINI_CLI_HOME: join(root, 'gemini'), COPILOT_HOME: join(root, 'copilot'), XDG_CONFIG_HOME: join(root, 'xdg'),
     XDG_DATA_HOME: join(root, 'data'), HOME: join(root, 'home'),
   });
+  // No real CLIs either (agent detection, gh): each test's detection kept running behind the next ones, and on a
+  // slow machine (Windows CI) they crowded out "Run now"'s own `gh` call.
+  setExec(async (cmd) => ({ code: 1, stdout: '', stderr: `${cmd}: not installed` }));
   const db = openDb(':memory:');
   core = new Core({ db, store: new PlaybookStore(db, join(root, 'jlm', 'playbooks')), config: defaultConfig(), run: async () => ({ ok: true, text: '{"candidates":[]}', usage: {} }) });
   srv = await startServer(core, { port: 0 });
@@ -43,6 +47,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await srv.close();
+  resetExec();
   process.env = { ...saved };
 });
 

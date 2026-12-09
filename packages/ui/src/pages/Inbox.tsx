@@ -199,7 +199,8 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
   // selected to start with.
   const current = order.find((i) => i.key === sel) ?? order[Math.min(lastAt.current, order.length - 1)] ?? null;
   useEffect(() => {
-    if (current && current.key !== sel) setSel(current.key);
+    // Only when nothing chose another row since this render: a click can land before this effect runs.
+    if (current && current.key !== sel) setSel((s) => (s === sel ? current.key : s));
     if (current) lastAt.current = order.indexOf(current);
   });
 
