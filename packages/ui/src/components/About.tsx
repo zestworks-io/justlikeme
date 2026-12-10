@@ -77,6 +77,7 @@ function VersionRow() {
     : check.state === 'ready' ? t('Version {version} is downloaded and ready to install.', { version: check.version })
     : check.state === 'available' ? `${t('Version {version} is available.', { version: check.version })} ${how}`
     : check.state === 'failed' ? t("Couldn't check for updates: {error}", { error: check.error })
+    : check.state === 'unavailable' ? t('Check for updates to see whether a newer version is out.')
     : desk ? t('New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.')
     : t('To update, run npm install -g justlikeme@latest.');
 

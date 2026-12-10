@@ -373,6 +373,7 @@ export const DICT: Record<string, string> = {
   "General": "General",
   "How the app looks and when it runs.": "El aspecto de la app y cuándo se ejecuta.",
   "Settings sections": "Secciones de ajustes",
+  "Check for updates to see whether a newer version is out.": "Pulsa Buscar actualizaciones para ver si hay una versión más reciente.",
   "Download the new version from GitHub Releases.": "Descarga la nueva versión desde GitHub Releases.",
   "Checking…": "Comprobando…",
   "You have the newest version.": "Tienes la versión más reciente.",

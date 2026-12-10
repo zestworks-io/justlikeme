@@ -73,6 +73,7 @@ export const zh: Record<string, string> = {
   'How the app looks and when it runs.': '应用的外观和运行时机。',
   Learning: '学习',
   'Settings sections': '设置分区',
+  "Check for updates to see whether a newer version is out.": "点击“检查更新”看看是否有新版本。",
   "Download the new version from GitHub Releases.": "请从 GitHub Releases 下载新版本。",
   "Checking…": "正在检查…",
   "You have the newest version.": "你使用的是最新版本。",

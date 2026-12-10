@@ -373,6 +373,7 @@ export const DICT: Record<string, string> = {
   "General": "일반",
   "How the app looks and when it runs.": "앱의 모양과 실행 시점입니다.",
   "Settings sections": "설정 섹션",
+  "Check for updates to see whether a newer version is out.": "'업데이트 확인'을 눌러 새 버전이 나왔는지 확인하십시오.",
   "Download the new version from GitHub Releases.": "GitHub Releases에서 새 버전을 다운로드하십시오.",
   "Checking…": "확인 중…",
   "You have the newest version.": "최신 버전입니다.",

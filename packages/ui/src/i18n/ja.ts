@@ -373,6 +373,7 @@ export const DICT: Record<string, string> = {
   "General": "一般",
   "How the app looks and when it runs.": "アプリの見た目と実行のタイミング。",
   "Settings sections": "設定のセクション",
+  "Check for updates to see whether a newer version is out.": "「アップデートを確認」で新しいバージョンが出ているか確認できます。",
   "Download the new version from GitHub Releases.": "GitHub Releases から新しいバージョンをダウンロードしてください。",
   "Checking…": "確認中…",
   "You have the newest version.": "最新バージョンです。",

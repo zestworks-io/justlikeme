@@ -373,6 +373,7 @@ export const DICT: Record<string, string> = {
   "General": "一般",
   "How the app looks and when it runs.": "應用程式的外觀和執行時機。",
   "Settings sections": "設定分類",
+  "Check for updates to see whether a newer version is out.": "點選「檢查更新」看看是否有新版本。",
   "Download the new version from GitHub Releases.": "請從 GitHub Releases 下載新版本。",
   "Checking…": "正在檢查…",
   "You have the newest version.": "你使用的是最新版本。",

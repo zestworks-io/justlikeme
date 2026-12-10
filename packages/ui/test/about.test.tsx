@@ -56,7 +56,7 @@ describe('About: is this the newest version?', () => {
     window.__JLM__ = { port: 1, token: 'x', desktop: true, update: { status: async () => ({ state: 'unavailable' }), check: async () => ({ state: 'unavailable' }), install: async () => {} } };
     responses['/api/latest-version'] = { version: '99.0.0' };
     render(<About />);
-    await waitFor(() => expect(screen.getByText(/download by themselves/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Check for updates to see whether a newer version is out.')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
     expect(await screen.findByText(/Version 99\.0\.0 is available\. Download the new version/)).toBeTruthy();
     expect((screen.getByRole('link', { name: 'Download' }) as HTMLAnchorElement).href).toMatch(/releases\/latest$/);
