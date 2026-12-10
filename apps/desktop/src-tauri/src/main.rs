@@ -307,9 +307,13 @@ fn check_update(app: AppHandle) {
                 eprintln!("jlm: updater: could not add the tray item: {e}");
             }
         }
-        notify(&app, "Update ready: restart to install", &format!("JustLikeMe {version} is downloaded. Choose \"Update ready\" in the JustLikeMe menu when you want to restart."));
+        notify(&app, "Update ready: restart to install", &format!("JustLikeMe {version} is downloaded. Choose \"Update ready\" in the JustLikeMe menu when you want to restart.{}", FOLDER_NOTE));
     });
 }
+
+/// The app is not signed by Apple, so macOS ties folder access to the exact build and asks again after an update.
+#[cfg(not(debug_assertions))]
+const FOLDER_NOTE: &str = if cfg!(target_os = "macos") { " macOS may ask again to open your Desktop, Documents or other folders." } else { "" };
 
 /// The user chose the downloaded update: stops the sidecar as Quit does, installs, and relaunches.
 #[cfg(not(debug_assertions))]

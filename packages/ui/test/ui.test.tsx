@@ -571,6 +571,14 @@ describe('FolderNotice', () => {
     rerender(<FolderNotice folders={[{ folder: '/Users/me/Documents', state: 'asking' }, { folder: '/Volumes/Work', state: 'denied' }]} recheck={() => {}} />);
     expect(screen.getByText(/asking whether JustLikeMe may open your Documents folder/)).toBeTruthy();
     expect(screen.getByText(/can't open your Work folder.*Files & Folders/)).toBeTruthy();
+    expect(screen.getByText(/Already on\? Turn it off and on again/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open System Settings' }));
+    expect(calls.some((c) => c.url === '/api/folders/open-settings' && c.method === 'POST')).toBe(true);
+  });
+
+  it('offers System Settings only for a refused folder', () => {
+    render(<FolderNotice folders={[{ folder: '/Users/me/Documents', state: 'asking' }]} recheck={() => {}} />);
+    expect(screen.queryByRole('button', { name: 'Open System Settings' })).toBeNull();
   });
 
   it('re-checks a refused folder until it is turned on', () => {

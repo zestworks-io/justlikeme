@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { api } from '../api';
 import { t } from '../i18n';
 import type { FolderAccess } from '../types';
 
@@ -12,7 +13,9 @@ function folderName(path: string): string {
 /**
  * macOS asks before JustLikeMe reads Desktop, Documents, Downloads, iCloud Drive or another volume. While it asks,
  * projects there read as missing; this says why and what to click. A refused folder is re-checked every 15 s
- * (`recheck`), so turning it on in System Settings clears the notice without a restart.
+ * (`recheck`), so turning it on in System Settings clears the notice without a restart. The release app is not signed
+ * by Apple, so macOS ties folder access to the exact build: after an update the switch can show as on and still not
+ * work until it is turned off and on again, which the hint under a refused folder says.
  */
 export function FolderNotice({ folders, recheck }: { folders?: FolderAccess[]; recheck: () => void }) {
   const denied = !!folders?.some((f) => f.state === 'denied');
@@ -31,6 +34,14 @@ export function FolderNotice({ folders, recheck }: { folders?: FolderAccess[]; r
             : t("JustLikeMe can't open your {folder} folder, so projects there are left out. Turn it on in System Settings → Privacy & Security → Files & Folders.", { folder: folderName(f.folder) })}
         </p>
       ))}
+      {denied ? (
+        <p className="callout red">
+          {t('Already on? Turn it off and on again: after an update, macOS may not recognize the new version.')}{' '}
+          <button type="button" className="link" onClick={() => void api.post('/api/folders/open-settings').catch(() => undefined)}>
+            {t('Open System Settings')}
+          </button>
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -5,6 +5,8 @@ export const DICT: Record<string, string> = {
   "iCloud Drive": "iCloud Drive",
   "macOS is asking whether JustLikeMe may open your {folder} folder. Click Allow in that dialog; until then, projects there are left out.": "macOS에서 JustLikeMe가 '{folder}' 폴더를 열어도 되는지 묻고 있습니다. 대화상자에서 허용을 클릭하십시오. 그 전까지 해당 폴더의 프로젝트는 제외됩니다.",
   "JustLikeMe can't open your {folder} folder, so projects there are left out. Turn it on in System Settings → Privacy & Security → Files & Folders.": "JustLikeMe가 '{folder}' 폴더를 열 수 없어 해당 폴더의 프로젝트는 제외됩니다. 시스템 설정 → 개인정보 보호 및 보안 → 파일 및 폴더에서 켜십시오.",
+  "Already on? Turn it off and on again: after an update, macOS may not recognize the new version.": "이미 켜져 있나요? 껐다가 다시 켜십시오. 업데이트 후 macOS가 새 버전을 인식하지 못할 수 있습니다.",
+  "Open System Settings": "시스템 설정 열기",
   "just now": "방금",
   "{n} min ago": "{n}분 전",
   "{n} h ago": "{n}시간 전",

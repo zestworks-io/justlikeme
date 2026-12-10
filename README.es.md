@@ -65,10 +65,12 @@ Necesitas **Claude Code**, **Codex** o **Gemini CLI** instalado y con la sesión
 
 | Plataforma | Descarga | Notas |
 |---|---|---|
-| macOS (Apple Silicon / Intel) | `.dmg` desde [Releases](https://github.com/zestworks-io/justlikeme/releases) | Firmada y notarizada |
+| macOS (Apple Silicon / Intel) | `.dmg` desde [Releases](https://github.com/zestworks-io/justlikeme/releases) | Aún no está firmada por Apple: la primera vez elige **Abrir igualmente** (abajo) |
 | Windows 10+ | `.msi` o `.exe` desde Releases | Las primeras versiones no están firmadas: en el aviso de SmartScreen elige **Más información → Ejecutar de todas formas** |
 | Linux | `.AppImage`, `.deb` o `.rpm` desde Releases | |
 | Línea de comandos (cualquier SO) | `npm install -g justlikeme` | Requiere Node.js 22.13 o posterior |
+
+**Abrir la app de macOS por primera vez.** Aún no está firmada por Apple, así que macOS dice que *no pudo verificar* JustLikeMe. Haz clic en **OK**, abre Ajustes del Sistema → Privacidad y seguridad, baja hasta el aviso de que JustLikeMe se bloqueó, elige **Abrir igualmente** y confirma. Solo lo haces una vez (o ejecuta `xattr -dr com.apple.quarantine /Applications/JustLikeMe.app` en Terminal). Por la falta de firma, macOS también puede volver a pedir acceso a tus carpetas Escritorio, Documentos u otras después de una actualización; si una carpeta sigue bloqueada con su interruptor activado, desactívalo y vuelve a activarlo en Privacidad y seguridad → Archivos y carpetas.
 
 La app busca `claude`, `codex`, `gemini` y `gh` en el primer inicio y muestra el comando para instalar o iniciar sesión en lo que falte.
 

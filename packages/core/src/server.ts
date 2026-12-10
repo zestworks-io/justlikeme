@@ -8,6 +8,7 @@ import type { ProblemId } from './agents/problems.js';
 import { AGENT_KEYS } from './config.js';
 import type { Core } from './core.js';
 import { CoreError } from './errors.js';
+import { openFolderSettings } from './folders.js';
 import type { Resolve, ReviewAction } from './distill/review.js';
 import { RULE_TYPES, type DomainId, type RuleType, type Scope } from './types.js';
 import { MAX_PATHS, validPaths, validScope } from './playbooks/scope.js';
@@ -132,6 +133,7 @@ function limitParam(url: URL, def: number | undefined, max = LIMIT_MAX): number 
 function routes(core: Core): [string, RegExp, Handler][] {
   return [
     ['GET', /^\/api\/status$/, () => core.status()],
+    ['POST', /^\/api\/folders\/open-settings$/, () => openFolderSettings()],
     ['GET', /^\/api\/estimate$/, (_r, _p, _b, url) => core.estimate(url.searchParams.get('since') ?? undefined)],
     ['POST', /^\/api\/scan$/, () => core.scan()],
     ['POST', /^\/api\/distill$/, () => core.distill()],

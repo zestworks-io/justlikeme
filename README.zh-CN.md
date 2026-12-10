@@ -65,10 +65,12 @@ jlm ui                      # 打开应用：先引导设置，然后进行第�
 
 | 平台 | 下载 | 说明 |
 |---|---|---|
-| macOS（Apple Silicon / Intel） | 从 [Releases](https://github.com/zestworks-io/justlikeme/releases) 下载 `.dmg` | 已签名并经过公证 |
+| macOS（Apple Silicon / Intel） | 从 [Releases](https://github.com/zestworks-io/justlikeme/releases) 下载 `.dmg` | 暂未经过 Apple 签名：第一次打开时选择 **仍要打开**（见下文） |
 | Windows 10+ | 从 Releases 下载 `.msi` 或 `.exe` | 早期版本未签名：在 SmartScreen 提示中选择 **更多信息 → 仍要运行** |
 | Linux | 从 Releases 下载 `.AppImage`、`.deb` 或 `.rpm` | |
 | 命令行（任意系统） | `npm install -g justlikeme` | 需要 Node.js 22.13 或更高版本 |
+
+**第一次打开 macOS 应用。** 它暂未经过 Apple 签名，所以 macOS 会提示*无法验证* JustLikeMe。点 **完成**，打开“系统设置 → 隐私与安全性”，滚动到 JustLikeMe 已被阻止的提示，选择 **仍要打开** 并确认。只需做一次（也可以在终端里运行 `xattr -dr com.apple.quarantine /Applications/JustLikeMe.app`）。由于没有签名，更新后 macOS 可能会再次询问能否访问你的桌面、文稿等文件夹；如果开关已打开但文件夹仍被阻止，请在“隐私与安全性 → 文件与文件夹”中先关闭再重新打开。
 
 应用首次启动时会检查 `claude`、`codex`、`gemini` 和 `gh`，并为缺少的工具显示安装或登录命令。
 

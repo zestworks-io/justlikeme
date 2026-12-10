@@ -65,10 +65,12 @@ You need **Claude Code**, **Codex** or **Gemini CLI** installed and signed in: l
 
 | Platform | Download | Notes |
 |---|---|---|
-| macOS (Apple Silicon / Intel) | `.dmg` from [Releases](https://github.com/zestworks-io/justlikeme/releases) | Signed and notarized |
+| macOS (Apple Silicon / Intel) | `.dmg` from [Releases](https://github.com/zestworks-io/justlikeme/releases) | Not signed by Apple yet: the first time, choose **Open Anyway** (below) |
 | Windows 10+ | `.msi` or `.exe` from Releases | Early builds are unsigned: in the SmartScreen prompt choose **More info → Run anyway** |
 | Linux | `.AppImage`, `.deb` or `.rpm` from Releases | |
 | Command line (any OS) | `npm install -g justlikeme` | Needs Node.js 22.13 or later |
+
+**Opening the macOS app the first time.** It isn't signed by Apple yet, so macOS says it *could not verify* JustLikeMe. Click **Done**, open System Settings → Privacy & Security, scroll to the message that JustLikeMe was blocked, choose **Open Anyway** and confirm. You do this once (or run `xattr -dr com.apple.quarantine /Applications/JustLikeMe.app` in Terminal instead). Because of the missing signature, macOS may also ask again for your Desktop, Documents or other folders after an update; if a folder stays blocked while its switch is on, turn it off and on again in Privacy & Security → Files & Folders.
 
 The app checks for `claude`, `codex`, `gemini` and `gh` on first launch and shows the command to install or sign in to anything that is missing.
 

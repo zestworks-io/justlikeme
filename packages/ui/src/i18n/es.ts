@@ -5,6 +5,8 @@ export const DICT: Record<string, string> = {
   "iCloud Drive": "iCloud Drive",
   "macOS is asking whether JustLikeMe may open your {folder} folder. Click Allow in that dialog; until then, projects there are left out.": "macOS te está preguntando si JustLikeMe puede abrir tu carpeta {folder}. Haz clic en Permitir en ese cuadro de diálogo; hasta entonces, los proyectos que hay ahí quedan excluidos.",
   "JustLikeMe can't open your {folder} folder, so projects there are left out. Turn it on in System Settings → Privacy & Security → Files & Folders.": "JustLikeMe no puede abrir tu carpeta {folder}, así que los proyectos que hay ahí quedan excluidos. Actívalo en Ajustes del Sistema → Privacidad y seguridad → Archivos y carpetas.",
+  "Already on? Turn it off and on again: after an update, macOS may not recognize the new version.": "¿Ya está activado? Desactívalo y vuelve a activarlo: después de una actualización, macOS puede no reconocer la nueva versión.",
+  "Open System Settings": "Abrir Ajustes del Sistema",
   "just now": "ahora mismo",
   "{n} min ago": "hace {n} min",
   "{n} h ago": "hace {n} h",

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { folderAccess, folderReady, foldersSettled, needFolders, onFolderChange, protectedFolderOf, setFolderEnv } from '../src/folders.js';
+import { FILES_AND_FOLDERS_URL, folderAccess, folderReady, foldersSettled, needFolders, onFolderChange, openFolderSettings, protectedFolderOf, setFolderEnv } from '../src/folders.js';
 import { isDir, listDir, readTextSafe, realOr } from '../src/fsutil.js';
 import { clearProjectCache, projectOf } from '../src/projects.js';
 import { clearTraitCache, traitsOf } from '../src/traits.js';
@@ -114,5 +114,17 @@ describe('folder gate', () => {
     await answer(join(home, 'Documents'), true);
     expect(projectOf(join(repo, 'src'))).toEqual({ root: repo, github: 'acme/shop' });
     expect(traitsOf(repo)).toEqual(expect.arrayContaining(['nextjs', 'react', 'web', 'node']));
+  });
+});
+
+describe('openFolderSettings', () => {
+  it('opens Files & Folders in System Settings on macOS, and nothing elsewhere', () => {
+    const opened: string[] = [];
+    setFolderEnv({ platform: 'darwin', home, open: (u) => opened.push(u) });
+    expect(openFolderSettings()).toEqual({ opened: true });
+    expect(opened).toEqual([FILES_AND_FOLDERS_URL]);
+    setFolderEnv({ platform: 'linux', home, open: (u) => opened.push(u) });
+    expect(openFolderSettings()).toEqual({ opened: false });
+    expect(opened).toHaveLength(1);
   });
 });

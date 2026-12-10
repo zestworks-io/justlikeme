@@ -65,10 +65,12 @@ jlm ui                      # 앱 열기: 온보딩 후 첫 학습 실행
 
 | 플랫폼 | 다운로드 | 참고 |
 |---|---|---|
-| macOS (Apple Silicon / Intel) | [Releases](https://github.com/zestworks-io/justlikeme/releases)의 `.dmg` | 서명 및 공증됨 |
+| macOS (Apple Silicon / Intel) | [Releases](https://github.com/zestworks-io/justlikeme/releases)의 `.dmg` | 아직 Apple 서명이 없습니다. 처음에는 **그래도 열기**를 선택하십시오(아래 참고) |
 | Windows 10+ | Releases의 `.msi` 또는 `.exe` | 초기 빌드는 서명되지 않았습니다. SmartScreen 창에서 **추가 정보 → 실행**을 선택하십시오 |
 | Linux | Releases의 `.AppImage`, `.deb` 또는 `.rpm` | |
 | 명령줄(모든 OS) | `npm install -g justlikeme` | Node.js 22.13 이상 필요 |
+
+**macOS 앱을 처음 열 때.** 아직 Apple 서명이 없어 macOS가 JustLikeMe를 *확인할 수 없다*고 표시합니다. **완료**를 클릭하고 시스템 설정 → 개인정보 보호 및 보안을 연 다음, JustLikeMe가 차단되었다는 메시지까지 스크롤하여 **그래도 열기**를 선택하고 확인하십시오. 한 번만 하면 됩니다(또는 터미널에서 `xattr -dr com.apple.quarantine /Applications/JustLikeMe.app` 실행). 서명이 없기 때문에 업데이트 후 macOS가 데스크탑, 문서 등의 폴더 접근을 다시 물을 수 있습니다. 스위치가 켜져 있는데도 폴더가 계속 차단되면 개인정보 보호 및 보안 → 파일 및 폴더에서 껐다가 다시 켜십시오.
 
 앱은 처음 실행할 때 `claude`, `codex`, `gemini`, `gh`를 확인하고, 없는 항목을 설치하거나 로그인하는 명령을 보여 줍니다.
 

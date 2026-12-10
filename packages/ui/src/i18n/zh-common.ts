@@ -14,6 +14,9 @@ export const zh: Record<string, string> = {
     'macOS 正在询问 JustLikeMe 能否访问你的“{folder}”文件夹。请在弹出的对话框里点“允许”；在此之前，那里的项目会被跳过。',
   "JustLikeMe can't open your {folder} folder, so projects there are left out. Turn it on in System Settings → Privacy & Security → Files & Folders.":
     'JustLikeMe 无法访问你的“{folder}”文件夹，那里的项目会被跳过。请在“系统设置 → 隐私与安全性 → 文件与文件夹”中开启。',
+  'Already on? Turn it off and on again: after an update, macOS may not recognize the new version.':
+    '已经开启了？请先关闭再重新开启：更新后，macOS 可能无法识别新版本。',
+  'Open System Settings': '打开系统设置',
 
   // Relative times (format.ts)
   'just now': '刚刚',

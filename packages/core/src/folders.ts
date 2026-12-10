@@ -10,6 +10,7 @@
  * `foldersSettled` instead of reading a half-visible project. Results computed while a folder was skipped are not
  * cached (see `folderSkips`).
  */
+import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
@@ -25,6 +26,7 @@ let skips = 0;
 let probeFn: (dir: string) => Promise<unknown> = (dir) => readdir(dir);
 let platform: string = process.platform;
 let home = homedir();
+let openFn: (url: string) => void = (url) => void execFile('open', [url], () => {});
 
 /** The protected folder `p` is in (or is), or undefined: only on macOS. */
 export function protectedFolderOf(p: string): string | undefined {
@@ -130,11 +132,25 @@ export function folderAccess(): { folder: string; state: Exclude<FolderState, 'a
   return out;
 }
 
-/** Tests: a fake platform/home/probe, and a clean slate. */
-export function setFolderEnv(o: { platform?: string; home?: string; probe?: (dir: string) => Promise<unknown> } = {}): void {
+/** System Settings at Privacy & Security → Files & Folders. A fixed URL: the request chooses nothing. */
+export const FILES_AND_FOLDERS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders';
+
+/**
+ * Opens System Settings where the user turns folder access on (macOS only). The release app is not signed by Apple, so
+ * macOS ties that access to the exact build and may ask again, or need the switch turned off and on, after an update.
+ */
+export function openFolderSettings(): { opened: boolean } {
+  if (platform !== 'darwin') return { opened: false };
+  openFn(FILES_AND_FOLDERS_URL);
+  return { opened: true };
+}
+
+/** Tests: a fake platform/home/probe/opener, and a clean slate. */
+export function setFolderEnv(o: { platform?: string; home?: string; probe?: (dir: string) => Promise<unknown>; open?: (url: string) => void } = {}): void {
   platform = o.platform ?? process.platform;
   home = o.home ?? homedir();
   probeFn = o.probe ?? ((dir) => readdir(dir));
+  openFn = o.open ?? ((url) => void execFile('open', [url], () => {}));
   states.clear();
   skips = 0;
 }

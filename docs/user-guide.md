@@ -240,6 +240,8 @@ $ jlm apply --dry-run
 | *The GitHub CLI is not signed in* | Run `gh auth login`, or turn off *Learn from my GitHub review comments*. |
 | *This month's learning budget is used up* | Raise the budget in Settings → Learning, or wait for next month. |
 | A rule keeps showing as *Not followed* | Take the firmer wording it offers, or make it a red line. |
+| macOS says it *could not verify* JustLikeMe | The app isn't signed by Apple yet. Open System Settings → Privacy & Security and choose **Open Anyway** (once). |
+| A folder stays blocked after an update, though its switch is on | macOS ties folder access to the exact build of an app not signed by Apple. In the app's notice choose **Open System Settings**, then turn JustLikeMe off and on again under Files & Folders. |
 | Windows SmartScreen blocks the installer | Early builds are unsigned: choose **More info → Run anyway**. |
 | Something else | `jlm doctor`, then [open an issue](https://github.com/zestworks-io/justlikeme/issues/new/choose) with its output. |
 

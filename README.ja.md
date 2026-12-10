@@ -65,10 +65,12 @@ jlm ui                      # アプリを開く：オンボーディングの�
 
 | プラットフォーム | ダウンロード | 備考 |
 |---|---|---|
-| macOS（Apple Silicon / Intel） | [Releases](https://github.com/zestworks-io/justlikeme/releases) から `.dmg` | 署名・公証済み |
+| macOS（Apple Silicon / Intel） | [Releases](https://github.com/zestworks-io/justlikeme/releases) から `.dmg` | まだ Apple の署名はありません：初回は **このまま開く** を選んでください（下記） |
 | Windows 10+ | Releases から `.msi` または `.exe` | 初期のビルドは未署名です：SmartScreen の画面で **詳細情報 → 実行** を選んでください |
 | Linux | Releases から `.AppImage`、`.deb` または `.rpm` | |
 | コマンドライン（全 OS） | `npm install -g justlikeme` | Node.js 22.13 以降が必要 |
+
+**macOS アプリを初めて開くとき。** まだ Apple の署名がないため、macOS は JustLikeMe を*検証できなかった*と表示します。**完了** をクリックし、システム設定 → プライバシーとセキュリティ を開いて、JustLikeMe がブロックされたというメッセージまでスクロールし、**このまま開く** を選んで確認します。これは一度だけです（ターミナルで `xattr -dr com.apple.quarantine /Applications/JustLikeMe.app` を実行しても構いません）。署名がないため、アップデート後に macOS がデスクトップや書類などのフォルダへのアクセスを再度確認することがあります。スイッチがオンなのにフォルダがブロックされたままなら、プライバシーとセキュリティ → ファイルとフォルダ でいったんオフにしてからオンに戻してください。
 
 アプリは初回起動時に `claude`、`codex`、`gemini`、`gh` を確認し、足りないもののインストールやサインインに必要なコマンドを表示します。
 
