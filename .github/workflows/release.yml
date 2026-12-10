@@ -96,7 +96,15 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter justlikeme build
-      - run: pnpm --filter justlikeme publish --provenance --access public --no-git-checks ${{ contains(github.ref_name, '-') && '--tag next' || '' }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: 'true'
+      # Trusted Publishing: npm checks this workflow's GitHub identity (id-token above), so there is no npm token to
+      # leak or renew. Set it up once on npmjs.com (package → Settings → Trusted Publisher: zestworks-io/justlikeme,
+      # release.yml). pnpm pack turns workspace: versions into real ones; npm 11.5.1+ publishes with that identity.
+      - run: pnpm --filter justlikeme pack --pack-destination "$RUNNER_TEMP"
+      # A version already on npm (the first one is published by hand, before Trusted Publishing can be set up) is skipped.
+      - run: |
+          v="${GITHUB_REF_NAME#v}"
+          if npm view "justlikeme@$v" version >/dev/null 2>&1; then
+            echo "justlikeme@$v is already on npm; nothing to publish."
+            exit 0
+          fi
+          npx -y npm@11.6.2 publish "$RUNNER_TEMP"/justlikeme-*.tgz --access public ${{ contains(github.ref_name, '-') && '--tag next' || '' }}

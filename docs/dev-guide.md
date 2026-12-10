@@ -199,12 +199,11 @@ Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
    - **npm** publishes `justlikeme` with provenance.
 4. **Publish the draft** release on GitHub once you've checked it. Installed apps see the update on their next launch.
 
-The repository needs these secrets:
-
-- **macOS signing:** `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`,
-  `APPLE_PASSWORD`, `APPLE_TEAM_ID`;
-- **updates:** `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`;
-- **npm:** `NPM_TOKEN`.
+The repository needs two secrets, for updates: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+The macOS app is signed ad hoc, not by Apple, so there are no Apple secrets. npm needs no token: the workflow publishes
+through npm's Trusted Publishing. Publish the first version by hand (`pnpm --filter justlikeme build`, then
+`pnpm --filter justlikeme pack` and `npm publish justlikeme-<version>.tgz --access public`), then on npmjs.com open the
+package → Settings → Trusted Publisher, and add GitHub Actions with `zestworks-io`, `justlikeme` and `release.yml`.
 
 Generate the updater key pair once with `pnpm --filter @justlikeme/desktop tauri signer generate`. Put the public key
 in `plugins.updater.pubkey` in `tauri.conf.json`; until then, preflight stops the release.
