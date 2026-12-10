@@ -7,7 +7,7 @@ best for the people using and building JustLikeMe. Harassment, insults, personal
 publishing others' private information are not acceptable, in the project's spaces or when representing it.
 
 To report a problem, contact the maintainers privately through a
-[private advisory](https://github.com/zestworks-io/justlikeme/security/advisories/new) marked "Code of conduct", or
-by email to the address on the [Zestworks GitHub profile](https://github.com/zestworks-io). Reports are handled
+[private advisory](https://github.com/zestworks-io/justlikeme/security/advisories/new) marked "Code of conduct".
+Please don't report it in a public issue. Reports are handled
 confidentially. Maintainers may remove, edit or reject contributions, and warn, suspend or ban anyone, following the
 enforcement guidelines of the Covenant.
