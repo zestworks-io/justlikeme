@@ -51,6 +51,12 @@ interface Entry {
   aiTitle?: unknown;
 }
 
+/**
+ * Parts the IDE extensions (VS Code's, from its webview) add to a prompt as text parts of their own, beside what was
+ * typed: the open file, the selected lines, a terminal's output, a browser tab, the browser tools' instructions.
+ */
+const IDE_PARTS = ['<ide_opened_file>', '<ide_selection>', '<ide_diagnostics>', '<terminal name="', '<browser tabGroupId="', '<browser_instruction>'];
+
 function textOf(content: unknown): { text: string; hasToolResult: boolean } {
   if (typeof content === 'string') return { text: content, hasToolResult: false };
   if (!Array.isArray(content)) return { text: '', hasToolResult: false };
@@ -58,7 +64,9 @@ function textOf(content: unknown): { text: string; hasToolResult: boolean } {
   const parts: string[] = [];
   for (const c of content as { type?: string; text?: string }[]) {
     if (c?.type === 'tool_result') hasToolResult = true;
-    if (c?.type === 'text' && typeof c.text === 'string') parts.push(c.text);
+    if (c?.type !== 'text' || typeof c.text !== 'string') continue;
+    if (IDE_PARTS.some((p) => c.text!.trimStart().startsWith(p))) continue;
+    parts.push(c.text);
   }
   return { text: parts.join('\n'), hasToolResult };
 }

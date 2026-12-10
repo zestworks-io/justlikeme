@@ -195,8 +195,8 @@ describe('server', () => {
 
   it('lists every agent with what was read from it, where its rules go, and the switches', async () => {
     const agents = (await (await api('/api/agents')).json()) as { key: string; runsLearning: boolean; sessions: number; readsFrom: string; learn: boolean; rules: boolean }[];
-    expect(agents.map((a) => a.key)).toEqual(['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'antigravity']);
-    expect(agents.map((a) => a.runsLearning)).toEqual([true, true, true, false, false, false, false]);
+    expect(agents.map((a) => a.key)).toEqual(['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'kilo', 'cline', 'antigravity']);
+    expect(agents.map((a) => a.runsLearning)).toEqual([true, true, true, false, false, false, false, false, false]);
     expect(agents.find((a) => a.key === 'gemini')).toMatchObject({ sessions: 0, learn: true, rules: true });
   });
 

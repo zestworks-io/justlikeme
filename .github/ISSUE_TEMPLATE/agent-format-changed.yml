@@ -13,12 +13,14 @@ body:
     attributes:
       label: Agent
       options:
-        - Claude Code
-        - Codex
+        - Claude Code (CLI, desktop app or VS Code)
+        - Codex (CLI or IDE extension)
         - Gemini CLI
         - GitHub Copilot (CLI or VS Code)
         - Cursor
         - OpenCode
+        - Kilo Code
+        - Cline
         - Antigravity
         - Other
     validations:

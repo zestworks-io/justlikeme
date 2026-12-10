@@ -93,6 +93,32 @@ describe('current transcripts (2026 fields)', () => {
     expect(s.messages.map((m) => [m.role, m.text])).toEqual([['user', 'typed by me'], ['user', 'sent from the IDE extension'], ['assistant', 'Done.']]);
   });
 
+  it("reads the VS Code extension's prompts without the IDE context it sends beside them", async () => {
+    const f = join(mkdtempSync(join(tmpdir(), 'jlm-cc-')), 'vs.jsonl');
+    const part = (text: string) => ({ type: 'text', text });
+    const prompt = (uuid: string, parts: object[]) =>
+      JSON.stringify({ type: 'user', uuid, sessionId: 'vs', cwd: '/p', entrypoint: 'claude-vscode', timestamp: '2026-12-10T10:00:00Z', origin: { kind: 'human' }, promptSource: 'sdk', message: { role: 'user', content: parts } });
+    writeFileSync(f, [
+      prompt('u1', [
+        part('<ide_opened_file>The user opened the file /p/src/app.ts in the IDE. This may or may not be related to the current task.</ide_opened_file>'),
+        part('always run the linter before committing'),
+      ]),
+      prompt('u2', [
+        part('<ide_selection>The user selected the lines 3 to 4 from /p/src/app.ts:\nconst key = "sk-secret";\n\nThis may or may not be related to the current task.</ide_selection>'),
+        part('<terminal name="zsh">\n$ pnpm test\n</terminal>'),
+        part('<browser tabGroupId="1" tabId="2">page</browser>'),
+        part('move this into config'),
+        part('<browser_instruction>use the browser tools</browser_instruction>'),
+      ]),
+      prompt('u3', [part('<ide_opened_file>The user opened the file /p/a.ts in the IDE. This may or may not be related to the current task.</ide_opened_file>')]),
+    ].join('\n'));
+    const s = await claudeCodeSource.parse(f);
+    expect(s.messages.map((m) => [m.role, m.text, m.isOriginal])).toEqual([
+      ['user', 'always run the linter before committing', true],
+      ['user', 'move this into config', true],
+    ]);
+  });
+
   it('lists top-level transcripts only: not set-aside copies, not subagents', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'jlm-cc-'));
     const p = join(dir, 'projects', '-p');

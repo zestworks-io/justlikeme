@@ -74,9 +74,11 @@ const AGENTS: Record<string, { name: string; resume?: (id: string) => string }> 
   gemini: { name: 'Gemini CLI', resume: (id) => `gemini --resume ${id}` },
   // A Cursor chat is reopened in Cursor itself, not from a terminal command.
   cursor: { name: 'Cursor' },
-  // Copilot (VS Code chats among them) and OpenCode sessions are reopened in their own apps.
+  // Copilot (VS Code chats among them), OpenCode, Kilo Code and Cline sessions are reopened in their own apps.
   copilot: { name: 'GitHub Copilot' },
   opencode: { name: 'OpenCode' },
+  kilo: { name: 'Kilo Code' },
+  cline: { name: 'Cline' },
   antigravity: { name: 'Antigravity', resume: (id) => `agy --conversation ${id}` },
 };
 const agentName = (a: string) => AGENTS[a]?.name ?? a;

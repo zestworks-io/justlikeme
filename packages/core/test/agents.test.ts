@@ -5,7 +5,7 @@ import { AGENT_KEYS } from '../src/config.js';
 
 describe('agent descriptors', () => {
   it('lists every agent JustLikeMe knows, in order', () => {
-    expect(AGENTS.map((a) => a.key)).toEqual(['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'antigravity']);
+    expect(AGENTS.map((a) => a.key)).toEqual(['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'kilo', 'cline', 'antigravity']);
     expect([...AGENT_KEYS]).toEqual(AGENTS.map((a) => a.key));
   });
 

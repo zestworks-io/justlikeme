@@ -1,4 +1,4 @@
-export type AgentId = 'claude-code' | 'codex' | 'gemini' | 'cursor' | 'copilot' | 'opencode' | 'antigravity';
+export type AgentId = 'claude-code' | 'codex' | 'gemini' | 'cursor' | 'copilot' | 'opencode' | 'antigravity' | 'kilo' | 'cline';
 
 export interface Message {
   id: string;

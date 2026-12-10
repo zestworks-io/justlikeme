@@ -22,7 +22,7 @@ The screenshots use made-up projects (`storefront`, `orders-api`, `field-app`).
 ## Install and first run
 
 You need at least one of **Claude Code**, **Codex** or **Gemini CLI** installed and signed in: learning runs through
-it. Cursor, GitHub Copilot, OpenCode and Antigravity are read and get your rules too, but can't run learning. The
+it. Cursor, GitHub Copilot, OpenCode, Kilo Code, Cline and Antigravity are read and get your rules too, but can't run learning. The
 GitHub CLI (`gh`) is optional, for learning from the review comments you write.
 
 Get the desktop app from [Releases](https://github.com/zestworks-io/justlikeme/releases) (macOS, Windows, Linux), or

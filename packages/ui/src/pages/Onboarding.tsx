@@ -188,7 +188,7 @@ export function Onboarding({ agents, learner = 'claude', learning, onDone, reche
   const [projects, setProjects] = useState<{ path: string; sessions: number }[]>([]);
   const [rules, setRules] = useState<number | null>(null);
   const [plan, setPlan] = useState<Change[] | null>(null);
-  const [on, setOnState] = useState<Record<ApplyAgent, boolean>>({ claude: true, codex: true, gemini: true, cursor: true, copilot: true, opencode: true, antigravity: true });
+  const [on, setOnState] = useState<Record<ApplyAgent, boolean>>({ claude: true, codex: true, gemini: true, cursor: true, copilot: true, opencode: true, kilo: true, cline: true, antigravity: true });
 
   useEffect(
     () =>

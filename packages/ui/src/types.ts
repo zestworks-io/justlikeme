@@ -448,6 +448,6 @@ export interface AgentInfo extends AgentStatus {
 }
 
 /** The agents apply writes rules for (core agents/descriptors.ts), in the order the app lists them, with their names. */
-export const APPLY_AGENTS = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'antigravity'] as const;
+export const APPLY_AGENTS = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'kilo', 'cline', 'antigravity'] as const;
 export type ApplyAgent = (typeof APPLY_AGENTS)[number];
-export const AGENT_NAMES: Record<ApplyAgent, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'GitHub Copilot', opencode: 'OpenCode', antigravity: 'Antigravity' };
+export const AGENT_NAMES: Record<ApplyAgent, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'GitHub Copilot', opencode: 'OpenCode', kilo: 'Kilo Code', cline: 'Cline', antigravity: 'Antigravity' };

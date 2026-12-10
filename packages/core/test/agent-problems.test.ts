@@ -16,7 +16,7 @@ import { GIT_SUITE } from './helpers/timeouts.js';
 vi.mock('../src/runner/detect.js', async (orig) => {
   const real = await orig<typeof import('../src/runner/detect.js')>();
   const on = { installed: true, loggedIn: true };
-  return { ...real, detectLocalAgents: async () => ({ claude: on, codex: on, gemini: on, cursor: on, copilot: on, opencode: on, antigravity: on }) };
+  return { ...real, detectLocalAgents: async () => ({ claude: on, codex: on, gemini: on, cursor: on, copilot: on, opencode: on, kilo: on, cline: on, antigravity: on }) };
 });
 
 const saved = { ...process.env };

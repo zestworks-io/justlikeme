@@ -61,6 +61,32 @@ export function opencodeDataHome(env: Env = process.env): string {
 }
 
 /**
+ * Cline's folder (its VS Code extension, CLI and JetBrains plugin share it since v4): CLINE_DIR, else `.cline` in the
+ * home folder, on every system (cline/cline sdk/packages/shared/src/storage/paths.ts resolveClineDir).
+ */
+export function clineHome(env: Env = process.env): string {
+  return env.CLINE_DIR || join(env.HOME || env.USERPROFILE || homedir(), '.cline');
+}
+
+/** Cline's data folder (sessions/, and tasks/ from before v4): CLINE_DATA_DIR, else clineHome()/data. */
+export function clineDataHome(env: Env = process.env): string {
+  return env.CLINE_DATA_DIR || join(clineHome(env), 'data');
+}
+
+/**
+ * Kilo Code's config folder (its global AGENTS.md): KILO_CONFIG_DIR, else $XDG_CONFIG_HOME/kilo, else ~/.config/kilo
+ * (Kilo-Org/kilocode session/instruction.ts). Like OpenCode's, on Windows too.
+ */
+export function kiloConfigHome(env: Env = process.env): string {
+  return env.KILO_CONFIG_DIR || join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), '.config'), 'kilo');
+}
+
+/** Kilo Code's data folder (kilo.db): $XDG_DATA_HOME/kilo, else ~/.local/share/kilo, on every system. */
+export function kiloDataHome(env: Env = process.env): string {
+  return join(env.XDG_DATA_HOME || join(env.HOME || homedir(), '.local', 'share'), 'kilo');
+}
+
+/**
  * Claude's desktop app data folder: Cowork keeps each session's transcripts in it (local-agent-mode-sessions). $HOME
  * first, as in cursorHome. Its Code tab writes to claudeHome() like the CLI.
  */

@@ -5,11 +5,13 @@ lists everything it reads, everything that leaves your machine, and where it kee
 
 ## What it reads
 
-- **Agent sessions**, for the messages you typed: Claude Code (`~/.claude/projects`, also the Claude desktop app's Code tab), Cowork in the Claude desktop app
-  (`~/Library/Application Support/Claude/local-agent-mode-sessions`), Codex (`~/.codex/sessions`,
+- **Agent sessions**, for the messages you typed: Claude Code (`~/.claude/projects`, also the Claude desktop app's Code tab and the VS Code extension), Cowork in the Claude desktop app
+  (`~/Library/Application Support/Claude/local-agent-mode-sessions`), Codex, CLI and IDE extension (`~/.codex/sessions`,
   `archived_sessions`), Gemini CLI (`~/.gemini/tmp`), Cursor agent transcripts (`~/.cursor/projects/*/agent-transcripts`),
   GitHub Copilot (`~/.copilot/session-state`, and VS Code's `workspaceStorage/*/chatSessions`), OpenCode
-  (`~/.local/share/opencode/opencode.db`, read-only) and Antigravity (`~/.gemini/antigravity-cli/brain`,
+  (`~/.local/share/opencode/opencode.db`, read-only), Kilo Code (`~/.local/share/kilo/kilo.db`, read-only), Cline
+  (`~/.cline/data/sessions`, and older tasks in `~/.cline/data/tasks` and VS Code's
+  `globalStorage/saoudrizwan.claude-dev/tasks`) and Antigravity (`~/.gemini/antigravity-cli/brain`,
   `~/.gemini/antigravity/brain`). Each agent can be switched off on the Agents page, and any project (its whole repo,
   with its GitHub review comments) or single session can be left out on the Sessions page: what was said there is
   forgotten, and no rules are written into a left-out project.

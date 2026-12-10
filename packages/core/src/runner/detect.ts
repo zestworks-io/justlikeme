@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { exec } from '../exec.js';
 import { isDir } from '../fsutil.js';
 import { pathReady } from '../shellpath.js';
-import { copilotHome, cursorHome, geminiHome, opencodeConfigHome, opencodeDataHome } from '../paths.js';
+import { clineHome, copilotHome, cursorHome, geminiHome, kiloConfigHome, kiloDataHome, opencodeConfigHome, opencodeDataHome } from '../paths.js';
 import { ANTIGRAVITY_ROOTS } from '../sources/antigravity.js';
 
 /** Something works but probably not the way the user expects. Never contains secret values. */
@@ -201,21 +201,25 @@ async function folderAgent(cli: string, homes: string[], hint: string): Promise<
 }
 
 /** The agents JustLikeMe reads, writes rules for and learns through, without the GitHub CLI (detectGh). */
-export type AgentStatuses = { claude: AgentStatus; codex: AgentStatus; gemini: AgentStatus; cursor: AgentStatus; copilot: AgentStatus; opencode: AgentStatus; antigravity: AgentStatus };
+export type AgentStatuses = { claude: AgentStatus; codex: AgentStatus; gemini: AgentStatus; cursor: AgentStatus; copilot: AgentStatus; opencode: AgentStatus; kilo: AgentStatus; cline: AgentStatus; antigravity: AgentStatus };
 
 /** Runs each agent's CLI (after the login shell's PATH is known, shellpath.ts) to say what is installed and signed in. */
 export async function detectLocalAgents(opts: DetectOptions = {}): Promise<AgentStatuses> {
   await pathReady;
-  const [c, x, gm, cu, cp, oc, ag] = await Promise.all([
+  const [c, x, gm, cu, cp, oc, kc, cl, ag] = await Promise.all([
     claude(opts.env ?? process.env),
     codex(),
     gemini(opts.env ?? process.env),
     readOnlyAgent('cursor-agent', cursorHome(), 'https://cursor.com/download'),
     folderAgent('copilot', [copilotHome()], 'npm install -g @github/copilot'),
     folderAgent('opencode', [opencodeConfigHome(), opencodeDataHome()], 'npm install -g opencode-ai'),
+    // The VS Code and JetBrains extensions run Kilo Code's CLI and keep its folders, so they count without it on PATH.
+    folderAgent('kilo', [kiloConfigHome(), kiloDataHome()], 'npm install -g @kilocode/cli'),
+    // Cline's VS Code extension makes ~/.cline as its CLI does.
+    folderAgent('cline', [clineHome()], 'npm install -g cline'),
     folderAgent('agy', ANTIGRAVITY_ROOTS.map((r) => join(geminiHome(), r)), 'https://antigravity.google'),
   ]);
-  return { claude: c, codex: x, gemini: gm, cursor: cu, copilot: cp, opencode: oc, antigravity: ag };
+  return { claude: c, codex: x, gemini: gm, cursor: cu, copilot: cp, opencode: oc, kilo: kc, cline: cl, antigravity: ag };
 }
 
 /** Every agent and the GitHub CLI (the CLI's `jlm doctor`). */

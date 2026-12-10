@@ -86,12 +86,15 @@ export interface ReaderOptions {
   opencodeFallback?: 'keep' | 'own';
 }
 
+/** The user's choice for an agent with a CLAUDE.md fallback: OpenCode's is a setting, Kilo Code always keeps it. */
+const fallbackOf = (key: AgentKey, o: ReaderOptions): 'keep' | 'own' | undefined => (key === 'opencode' ? o.opencodeFallback : undefined);
+
 /**
- * Which of Claude Code's files an agent reads now: its descriptor's, plus ~/.claude/CLAUDE.md for OpenCode while it
- * has no AGENTS.md of its own (opencodeMode `keep`).
+ * Which of Claude Code's files an agent reads now: its descriptor's, plus ~/.claude/CLAUDE.md for OpenCode or Kilo
+ * Code while it has no AGENTS.md of its own (fallbackMode `keep`).
  */
 export function readsClaudeNow(a: AgentDescriptor, o: ReaderOptions = {}): { global: boolean; skills: boolean } {
-  if (a.key === 'opencode' && opencodeMode(o.opencodeFallback) === 'keep') return { ...a.readsClaude, global: true };
+  if (a.claudeFallback && fallbackMode(a.key, fallbackOf(a.key, o)) === 'keep') return { ...a.readsClaude, global: true };
   return a.readsClaude;
 }
 
@@ -339,19 +342,23 @@ function ruleFileChange(target: string, after: string): Draft | null {
 }
 
 /**
- * How OpenCode is written for. With an AGENTS.md of its own that the user wrote (or that holds more than our block),
- * like any agent (`file`). Without one it reads ~/.claude/CLAUDE.md: `keep` leaves it so and writes nothing for it
- * (an AGENTS.md holding only our block, from an earlier `own`, is taken away); `own` gives it its own file.
+ * How an agent with a CLAUDE.md fallback (OpenCode, Kilo Code) is written for. With an AGENTS.md of its own that the
+ * user wrote (or that holds more than our block), like any agent (`file`). Without one it reads ~/.claude/CLAUDE.md:
+ * `keep` leaves it so and writes nothing for it (an AGENTS.md holding only our block, from an earlier `own`, is taken
+ * away); `own` gives it its own file.
  */
-export function opencodeMode(fallback: 'keep' | 'own' | undefined): 'file' | 'keep' | 'own' {
+export function fallbackMode(key: AgentKey, fallback: 'keep' | 'own' | undefined): 'file' | 'keep' | 'own' {
   if (fallback === 'own') return 'own';
-  const file = join(agentByKey('opencode').home(), 'AGENTS.md');
+  const file = join(agentByKey(key).home(), 'AGENTS.md');
   const text = readOrNull(file);
   if (text === null) return 'keep';
   // Ours only if an apply created it (an empty file the user made is theirs) and nothing but our block is in it.
   const r = removeBlock(text);
   return r.ok && !r.text.trim() && text.includes(START) && createdByApply(file) ? 'keep' : 'file';
 }
+
+/** How OpenCode is written for (fallbackMode). */
+export const opencodeMode = (fallback: 'keep' | 'own' | undefined) => fallbackMode('opencode', fallback);
 
 /** Whether the first apply that wrote `target` created it (it did not exist before). */
 function createdByApply(target: string): boolean {
@@ -468,14 +475,16 @@ export async function plan(
   // Only agents installed here, and that the user gives rules to (the Agents page); Claude Code's home for Cursor too.
   const gets = (a: AgentChoice) => opts.agents?.[a] !== false;
   const enabled = new Set(AGENTS.filter((a) => a.installed() && gets(a.key)).map((a) => a.key));
-  const oc = enabled.has('opencode') ? opencodeMode(opts.opencodeFallback) : null;
+  /** How each agent on with a CLAUDE.md fallback is written for (fallbackMode). */
+  const modes = new Map(AGENTS.filter((a) => a.claudeFallback && enabled.has(a.key)).map((a) => [a.key, fallbackMode(a.key, fallbackOf(a.key, opts))]));
+  const keeps = (key: AgentKey) => modes.get(key) === 'keep';
   const needClaude = claudeHomeNeeded(enabled);
-  // OpenCode left reading ~/.claude/CLAUDE.md: that block must stay written for it.
-  if (oc === 'keep') needClaude.global = true;
+  // OpenCode or Kilo Code left reading ~/.claude/CLAUDE.md: that block must stay written for it.
+  if ([...modes.values()].includes('keep')) needClaude.global = true;
   /** The agents whose home gets a global block and/or skills: the ones on, and Claude Code's for the agents that read it. */
   const homes = withGlobal()
     .map((a) => {
-      const own = enabled.has(a.key) && !(a.key === 'opencode' && oc === 'keep');
+      const own = enabled.has(a.key) && !keeps(a.key);
       const borrowed = AGENTS.some((b) => b.rulesFrom === a.key && enabled.has(b.key));
       const block = own || borrowed || (a.key === 'claude' && needClaude.global);
       const skills = a.skills && (own || (a.key === 'claude' && needClaude.skills));
@@ -505,7 +514,7 @@ export async function plan(
   const homeFormat = (key: AgentChoice): PathFormat => {
     const own = agentByKey(key).pathRules.global;
     if (key !== 'claude' || own === 'heading') return own;
-    const readers = AGENTS.filter((a) => enabled.has(a.key) && a.key !== 'claude' && (a.readsClaude.global || (a.key === 'opencode' && oc === 'keep')));
+    const readers = AGENTS.filter((a) => enabled.has(a.key) && a.key !== 'claude' && (a.readsClaude.global || keeps(a.key)));
     return readers.every((a) => a.pathRules.global === own) ? own : 'heading';
   };
 
@@ -518,7 +527,7 @@ export async function plan(
     const globalHere = gFormat === 'heading' ? global : global.filter(unlimited);
     const parts = [HEADER, '', renderRules(globalHere, '###', defs)];
     // OpenCode's own file stands in for the CLAUDE.md it no longer reads: it carries what the user wrote there.
-    if (h.agent === 'opencode' && oc === 'own') {
+    if (h.agent === 'opencode' && modes.get('opencode') === 'own') {
       const mine = claudeOwnText();
       if (mine) parts.push('', '### From your CLAUDE.md (copied by JustLikeMe, as OpenCode no longer reads it)', '', mine);
     }

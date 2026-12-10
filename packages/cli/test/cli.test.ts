@@ -37,7 +37,7 @@ describe('jlm', () => {
     const r = jlm('doctor', '--json');
     expect(r.code).toBe(0);
     const d = JSON.parse(r.out);
-    expect(Object.keys(d).sort()).toEqual(['antigravity', 'claude', 'codex', 'copilot', 'cursor', 'gemini', 'gh', 'opencode']);
+    expect(Object.keys(d).sort()).toEqual(['antigravity', 'claude', 'cline', 'codex', 'copilot', 'cursor', 'gemini', 'gh', 'kilo', 'opencode']);
     expect(d.claude).toMatchObject({ installed: true, loggedIn: true, version: '2.1.330' });
     expect(d.codex.installed).toBe(false);
     expect(d.gh.hint).toBeTruthy();

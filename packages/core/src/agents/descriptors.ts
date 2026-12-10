@@ -2,8 +2,9 @@
  * One entry per agent JustLikeMe learns from or writes rules for. Apply, the Agents page and the agents API all read
  * this list, so an agent's files, its session reader and how it takes path-limited rules are said once, here.
  */
-import { claudeHome, codexHome, copilotHome, cursorHome, geminiHome, opencodeConfigHome, opencodeDataHome } from '../paths.js';
-import { opencodeSource } from '../sources/opencode.js';
+import { claudeHome, clineHome, codexHome, copilotHome, cursorHome, geminiHome, kiloConfigHome, kiloDataHome, opencodeConfigHome, opencodeDataHome } from '../paths.js';
+import { kiloSource, opencodeSource } from '../sources/opencode.js';
+import { clineSource } from '../sources/cline.js';
 import { ANTIGRAVITY_ROOTS, antigravitySource } from '../sources/antigravity.js';
 import { copilotSource } from '../sources/copilot.js';
 import { homedir } from 'node:os';
@@ -16,7 +17,7 @@ import { geminiSource } from '../sources/gemini.js';
 import type { Source } from '../types.js';
 
 /** Every agent key, in the order they are shown. Config, the API and the UI use these. */
-export const AGENT_KEY_LIST = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'antigravity'] as const;
+export const AGENT_KEY_LIST = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'kilo', 'cline', 'antigravity'] as const;
 export type AgentKey = (typeof AGENT_KEY_LIST)[number];
 
 /**
@@ -56,6 +57,11 @@ export interface AgentDescriptor {
    * block stays written while it is on, even with the other agent's switch off. Skills are not shared.
    */
   rulesFrom?: AgentKey;
+  /**
+   * Reads ~/.claude/CLAUDE.md in place of its global file while that file does not exist (OpenCode, Kilo Code): see
+   * apply.ts fallbackMode.
+   */
+  claudeFallback?: boolean;
 }
 
 const dirAt = (home: () => string) => () => isDir(home());
@@ -94,6 +100,20 @@ export const AGENTS: readonly AgentDescriptor[] = [
     // Rules in ~/.config/opencode/AGENTS.md; without that file OpenCode reads ~/.claude/CLAUDE.md (apply.ts opencodeMode).
     key: 'opencode', name: 'OpenCode', home: opencodeConfigHome, installed: () => isDir(opencodeConfigHome()) || isDir(opencodeDataHome()),
     source: opencodeSource, globalFile: 'AGENTS.md', projectRules: 'in-global', skills: false, readsClaude: { global: false, skills: true },
+    pathRules: { global: 'heading', project: 'heading' }, runsLearning: false, claudeFallback: true,
+  },
+  {
+    // Kilo Code (CLI, VS Code, JetBrains) is a fork of OpenCode: rules in ~/.config/kilo/AGENTS.md, else it reads
+    // ~/.claude/CLAUDE.md; skills from ~/.claude/skills too (Kilo-Org/kilocode session/instruction.ts, skill/index.ts).
+    key: 'kilo', name: 'Kilo Code', home: kiloConfigHome, installed: () => isDir(kiloConfigHome()) || isDir(kiloDataHome()),
+    source: kiloSource, globalFile: 'AGENTS.md', projectRules: 'in-global', skills: false, readsClaude: { global: false, skills: true },
+    pathRules: { global: 'heading', project: 'heading' }, runsLearning: false, claudeFallback: true,
+  },
+  {
+    // Cline (VS Code, CLI, JetBrains) reads every Markdown file in ~/.cline/rules, so its rules get a file of their own
+    // there; it reads no CLAUDE.md (cline/cline sdk/packages/shared/src/storage/paths.ts).
+    key: 'cline', name: 'Cline', home: clineHome, installed: dirAt(clineHome), source: clineSource,
+    globalFile: join('rules', 'justlikeme.md'), projectRules: 'in-global', skills: false, readsClaude: { global: false, skills: false },
     pathRules: { global: 'heading', project: 'heading' }, runsLearning: false,
   },
   {

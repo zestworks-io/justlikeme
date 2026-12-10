@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexSource } from '../src/sources/codex.js';
@@ -67,6 +67,23 @@ describe('codexSource.parse, current rollouts (paginated history)', () => {
 
   it('a fork counts only what came after the copy of its parent', async () => {
     expect((await codexSource.parse(FORK)).messages.map((m) => m.text)).toEqual(['now try the other approach']);
+  });
+
+  it("keeps what was typed in the IDE extension, not the context it sends before '## My request for Codex:'", async () => {
+    const f = join(mkdtempSync(join(tmpdir(), 'jlm-cx-')), 'rollout-2026-12-10T10-00-00-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.jsonl');
+    const ide = (typed: string) => `# Context from my IDE setup:\n\n## Active file: src/app.ts\n\n## Open tabs:\n- app.ts: src/app.ts\n\n## My request for Codex:\n${typed}\n`;
+    const line = (type: string, payload: object) => JSON.stringify({ timestamp: '2026-12-10T10:00:00Z', type, payload });
+    writeFileSync(f, [
+      line('session_meta', { id: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', cwd: '/p', originator: 'codex_vscode', source: 'vscode' }),
+      line('event_msg', { type: 'user_message', message: ide('always run the linter first') }),
+      line('event_msg', { type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: ide('keep commits small') }] } }),
+      line('event_msg', { type: 'user_message', message: 'typed in the CLI' }),
+    ].join('\n'));
+    expect((await codexSource.parse(f)).messages.map((m) => [m.text, m.isOriginal])).toEqual([
+      ['always run the linter first', true],
+      ['keep commits small', true],
+      ['typed in the CLI', true],
+    ]);
   });
 
   it('each file of a rewound thread is its own session', async () => {

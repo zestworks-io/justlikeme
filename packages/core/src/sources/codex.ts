@@ -13,6 +13,9 @@
  *     event_msg item_completed with item {type: "UserMessage", content: [{type: "text", text}]} or {type:
  *     "AgentMessage", content: [{type: "Text", text}]}; older files have event_msg user_message / agent_message {message}
  *   codex-rs/core/src/session/mod.rs          — a fork copies its parent's records, then writes thread_settings_applied
+ *   codex-rs/protocol/src/protocol.rs         — the IDE extension sends its context first ("# Context from my IDE
+ *     setup:", open tabs, the selection), then USER_MESSAGE_BEGIN "## My request for Codex:" and what was typed; the
+ *     rollout keeps all of it, and Codex strips up to the marker only to show it (strip_user_message_prefix)
  * `response_item` user messages also carry injected context (<environment_context>, AGENTS.md instructions), so they
  * are only a fallback for files with neither kind of event.
  */
@@ -81,6 +84,13 @@ async function walk(dir: string, out: string[], deep = true): Promise<void> {
   }
 }
 
+const USER_MESSAGE_BEGIN = '## My request for Codex:';
+/** What was typed: the text after the IDE extension's context, as Codex shows it (strip_user_message_prefix). */
+export const typedPart = (text: string): string => {
+  const at = text.indexOf(USER_MESSAGE_BEGIN);
+  return (at < 0 ? text : text.slice(at + USER_MESSAGE_BEGIN.length)).trim();
+};
+
 export const codexSource: Source = {
   agent: 'codex',
   home: () => codexHome(),
@@ -127,7 +137,7 @@ export const codexSource: Source = {
       if (l.type === 'event_msg' && p.type === 'thread_settings_applied') copied = false;
       if (copied) continue;
       const push = (list: Message[], role: 'user' | 'assistant', text: string) => {
-        const trimmed = text.trim();
+        const trimmed = role === 'user' ? typedPart(text) : text.trim();
         if (!trimmed) return;
         if (ts) {
           if (!startedAt) startedAt = ts;

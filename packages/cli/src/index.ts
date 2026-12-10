@@ -16,7 +16,7 @@ Commands:
   ui                  Start the background service if needed and open the app in your browser
   daemon              Run the background service in the foreground
   status              Show what was learned and whether the background service is running
-  doctor              Check your agents (Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Antigravity) and the GitHub CLI
+  doctor              Check your agents (Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Kilo Code, Cline, Antigravity) and the GitHub CLI
   learn               Read new sessions and learn from them now (uses your agent, like Run now in the app)
   apply [--dry-run]   Write accepted rules into CLAUDE.md / AGENTS.md / skills
   undo <applyId>      Revert an apply
