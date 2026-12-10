@@ -14,3 +14,6 @@ apps/desktop/src-tauri/gen/
 .DS_Store
 packages/cli/README.md
 packages/cli/LICENSE
+
+# Social preview image, uploaded by hand in Settings → General (GitHub serves it, not the repo)
+.github/assets/social-preview.png
