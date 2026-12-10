@@ -42,6 +42,8 @@ const s = service();
 export default defineConfig({
   plugins: [react(), announce(s)],
   base: './',
+  // The version Settings → About shows. Every package and the desktop app share it (dev guide → Release).
+  define: { 'import.meta.env.JLM_VERSION': JSON.stringify(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version) },
   build: { outDir: 'dist', emptyOutDir: true },
   // In development the page calls /api on its own origin: pass that on to the service.
   server: s ? { proxy: { '/api': `http://127.0.0.1:${s.port}` } } : {},

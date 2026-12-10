@@ -5,7 +5,7 @@ import { Drawer, Skeleton } from './ui';
 
 /** Written into every build next to index.html by scripts/notices.mjs (the desktop app, and `jlm ui` from npm). */
 export const NOTICES_PATH = './THIRD_PARTY_NOTICES.txt';
-const REPO = 'https://github.com/zestworks-io/justlikeme';
+export const REPO = 'https://github.com/zestworks-io/justlikeme';
 
 /**
  * The notices file's text, or null when this build has none: a dev server, which answers a missing file with the app
@@ -47,7 +47,7 @@ function LicensesDrawer({ onClose }: { onClose: () => void }) {
   );
 }
 
-/** Settings → General: the licenses of JustLikeMe and of the software it includes. */
+/** Settings → About: the licenses of JustLikeMe and of the software it includes. */
 export function LicensesRow() {
   const [open, setOpen] = useState(false);
   return (

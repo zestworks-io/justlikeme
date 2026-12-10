@@ -190,13 +190,27 @@ fn create_main(app: &AppHandle) {
         .title("JustLikeMe")
         .inner_size(1180.0, 820.0)
         .min_inner_size(720.0, 520.0)
-        .initialization_script(INIT_SCRIPT);
+        .initialization_script(INIT_SCRIPT)
+        .on_new_window(|url, _| open_external(&url));
     // macOS: draw the sidebar under the traffic lights, like native Mac apps; the UI adds a drag strip.
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     if let Err(e) = builder.build() {
         eprintln!("jlm: could not open the window: {e}");
     }
+}
+
+/// A link the UI opens in a new tab (`target="_blank"`: GitHub, the license, an agent's download page) goes to the
+/// default browser instead; the webview itself never opens a second window. Only https: the page cannot use this to
+/// start an app or open a file.
+fn open_external(url: &tauri::Url) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    if url.scheme() == "https" {
+        #[allow(deprecated)] // tauri-plugin-opener would add a plugin for this one call; the shell plugin is already here
+        if let Err(e) = tauri_plugin_shell::open::open(None, url.as_str(), None) {
+            eprintln!("jlm: could not open {url}: {e}");
+        }
+    }
+    tauri::webview::NewWindowResponse::Deny
 }
 
 /// Once the service answers: loads the UI with its port and token (picked up by INIT_SCRIPT). The window is left as
