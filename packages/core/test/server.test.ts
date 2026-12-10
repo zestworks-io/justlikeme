@@ -41,7 +41,7 @@ beforeEach(async () => {
   db.prepare(`INSERT INTO evidence (id, kind, text, project, ts, ref, created_at) VALUES ('e2', 'prompt', 'the release notes are too long again, make them concise and thank the users', '/p', '2026-11-21', 'r', 'x')`).run();
   db.prepare(
     `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, created_at, updated_at)
-     VALUES ('c1', 'release', 'rule', 'global', 'Keep release notes short', '["e1","e2"]', 0.6, 'pending', 'x', 'x')`,
+     VALUES ('c1', 'release', 'rule', 'global', 'Keep release notes short', '["e1","e2","e3","e4"]', 0.6, 'pending', 'x', 'x')`,
   ).run();
 });
 
@@ -90,9 +90,9 @@ describe('server', () => {
     // Each suggestion carries one quote to show on its card: the one closest in words to the rule.
     expect(list.pending[0].quote).toBe('keep release notes short');
     // The list says how many quotes; a card asks for their ids.
-    expect(list.pending[0]).toMatchObject({ evidenceCount: 2 });
+    expect(list.pending[0]).toMatchObject({ evidenceCount: 4 });
     expect(list.pending[0]).not.toHaveProperty('evidenceIds');
-    expect(await (await api('/api/candidates/c1/evidence-ids')).json()).toEqual({ ids: ['e1', 'e2'] });
+    expect(await (await api('/api/candidates/c1/evidence-ids')).json()).toEqual({ ids: ['e1', 'e2', 'e3', 'e4'] });
     expect((await api('/api/candidates/nope/evidence-ids')).status).toBe(404);
     const r = await api('/api/candidates/c1', { method: 'POST', body: JSON.stringify({ kind: 'accept' }) });
     expect(r.status).toBe(200);

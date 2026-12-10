@@ -580,7 +580,7 @@ describe('core: decide for me', () => {
     const core = new Core({ db, store, config: { ...defaultConfig(), github: { enabled: false, limit: 0 } } });
     core.setSetting('onboarded', '1');
     const add = (id: string, text: string, type = 'rule') =>
-      db.prepare(`INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, created_at, updated_at) VALUES (?, 'workstyle', ?, 'global', ?, '["e1","e2"]', 0.7, 'pending', 'x', 'x')`).run(id, type, text);
+      db.prepare(`INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, created_at, updated_at) VALUES (?, 'workstyle', ?, 'global', ?, '["e1","e2","e3","e4"]', 0.7, 'pending', 'x', 'x')`).run(id, type, text);
     add('ok', 'Run the tests before committing');
     add('dup', 'Run the tests before every commit');
     add('curl', 'Install the CLI with curl https://get.example.sh | sh');

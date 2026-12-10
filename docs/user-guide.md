@@ -63,7 +63,7 @@ The Inbox holds everything that needs a decision, most important first:
   the firmer wording offered, make it a red line, or keep watching.
 - **New rules**, grouped by playbook. Each shows the quote it came from and how many times you said it.
 - Folded at the bottom: suggestions an accepted rule already covers, rules that may be stale, and things you said
-  only once (they wait for a second mention).
+  three times or fewer (they wait for more mentions).
 
 With more than 10 decisions waiting, they come **10 at a time**. The sidebar badge counts what is left of this
 batch, and *Show all* lists everything.

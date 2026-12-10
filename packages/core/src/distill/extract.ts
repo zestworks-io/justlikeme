@@ -439,11 +439,6 @@ export function rowToCandidate(r: CandidateRow): StoredCandidate {
 }
 
 /**
- * A pending candidate held back from review: it rests on a single quote, which is too little to tell a standard from
- * a passing remark. It is not lost; when a later scan merges more evidence into it, it comes back on its own.
- * Promotions and red lines (one warning about irreversible harm is enough) always show.
- */
-/**
  * What the developer rejected, newest first and each once, for the extraction prompt: a habit they turned down is not
  * suggested again in other words. Rules they deleted count too (kept as rejected `deleted-` rows).
  */
@@ -481,8 +476,16 @@ export function expireCandidates(db: Db, days: number, now: Date): number {
   return old.length;
 }
 
+/** How many quotes a suggestion needs before it is shown for review. */
+export const MIN_QUOTES = 4;
+
+/**
+ * A pending candidate held back from review: it rests on fewer than MIN_QUOTES quotes, which is too little to tell a
+ * standard from a passing remark. It is not lost; when a later scan merges more evidence into it, it comes back on its
+ * own. Promotions and red lines (one warning about irreversible harm is enough) always show.
+ */
 export const isWaiting = (c: Pick<StoredCandidate, 'evidenceIds' | 'promotionOf' | 'type'>): boolean =>
-  !c.promotionOf && c.type !== 'redline' && c.evidenceIds.length <= 1;
+  !c.promotionOf && c.type !== 'redline' && c.evidenceIds.length < MIN_QUOTES;
 
 export function listCandidates(db: Db, status?: Candidate['status']): StoredCandidate[] {
   const rows = status

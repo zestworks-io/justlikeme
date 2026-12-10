@@ -60,6 +60,17 @@ export function opencodeDataHome(env: Env = process.env): string {
   return join(env.XDG_DATA_HOME || join(env.HOME || homedir(), '.local', 'share'), 'opencode');
 }
 
+/**
+ * Claude's desktop app data folder: Cowork keeps each session's transcripts in it (local-agent-mode-sessions). $HOME
+ * first, as in cursorHome. Its Code tab writes to claudeHome() like the CLI.
+ */
+export function claudeDesktopHome(env: Env = process.env, platform: NodeJS.Platform = process.platform): string {
+  const home = env.HOME || homedir();
+  return platform === 'darwin' ? join(home, 'Library', 'Application Support', 'Claude')
+    : platform === 'win32' ? join(env.APPDATA ?? join(home, 'AppData', 'Roaming'), 'Claude')
+      : join(env.XDG_CONFIG_HOME || join(home, '.config'), 'Claude');
+}
+
 /** VS Code's user folders (Stable and Insiders), where its chat sessions are kept. */
 export function vscodeUserDirs(env: Env = process.env, platform: NodeJS.Platform = process.platform): string[] {
   const home = env.HOME || homedir();

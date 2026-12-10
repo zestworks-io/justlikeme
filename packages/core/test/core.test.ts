@@ -240,21 +240,23 @@ describe('review: candidates waiting for more evidence', () => {
        VALUES (?, 'release', ?, 'global', ?, ?, ?, 'pending', ?, ?, '2026-11-20T00:00:00Z', '2026-11-20T00:00:00Z')`,
     ).run(id, o.type ?? 'rule', `text ${id}`, JSON.stringify(evidence), confidence, o.conflictsWith ?? null, o.promotionOf ?? null);
 
-  it('holds back what rests on one quote, however sure; red lines and promotions still show', async () => {
+  it('holds back what rests on fewer than four quotes, however sure; red lines and promotions still show', async () => {
     add('weak', ['e1'], 0.35);
     add('one-red', ['e2'], 0.4, { type: 'redline' });
     add('sure-one-quote', ['e3'], 0.9);
-    add('two-quotes', ['e4', 'e5'], 0.3);
+    add('two-quotes', ['e4', 'e5'], 0.9);
+    add('three-quotes', ['e7', 'e8', 'e9'], 0.9);
+    add('four-quotes', ['e10', 'e11', 'e12', 'e13'], 0.3);
     add('promo', ['e6'], 0.2, { promotionOf: 'sure-one-quote' });
     const c = core.candidates();
-    expect(c.pending.map((x) => x.id).sort()).toEqual(['one-red', 'promo', 'two-quotes']);
-    expect(c.waiting.map((x) => x.id).sort()).toEqual(['sure-one-quote', 'weak']);
+    expect(c.pending.map((x) => x.id).sort()).toEqual(['four-quotes', 'one-red', 'promo']);
+    expect(c.waiting.map((x) => x.id).sort()).toEqual(['sure-one-quote', 'three-quotes', 'two-quotes', 'weak']);
     const s = await core.status();
-    expect(s.counts).toMatchObject({ pending: 3, waiting: 2 });
+    expect(s.counts).toMatchObject({ pending: 3, waiting: 4 });
   });
 
   it('lists a conflict pair only when both sides are ready', () => {
-    add('ready', ['e1', 'e2'], 0.7);
+    add('ready', ['e1', 'e2', 'e4', 'e5'], 0.7);
     add('held', ['e3'], 0.3, { conflictsWith: 'ready' });
     expect(core.candidates().conflicts).toEqual([]);
     expect(core.candidates().pending.map((x) => x.id)).toEqual(['ready']);
@@ -266,7 +268,7 @@ describe('review: combined rules', () => {
     db.prepare(
       `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, related_to, combines, created_at, updated_at)
        VALUES (?, 'workstyle', 'rule', 'global', ?, ?, ?, 'pending', ?, ?, '2026-11-20T00:00:00Z', '2026-11-20T00:00:00Z')`,
-    ).run(id, `text ${id}`, JSON.stringify(o.evidence ?? ['e1', 'e2']), o.confidence ?? 0.9, o.relatedTo ?? null, o.combines ? JSON.stringify(o.combines) : null);
+    ).run(id, `text ${id}`, JSON.stringify(o.evidence ?? ['e1', 'e2', 'e4', 'e5']), o.confidence ?? 0.9, o.relatedTo ?? null, o.combines ? JSON.stringify(o.combines) : null);
   const status = (id: string) => (db.prepare('SELECT status, related_to FROM candidates WHERE id = ?').get(id) as { status: string; related_to: string | null });
 
   beforeEach(() => {
@@ -285,7 +287,7 @@ describe('review: combined rules', () => {
   });
 
   it('counts a pair that disagrees once, and never pairs a folded member', async () => {
-    add('x', { evidence: ['e1', 'e2'] });
+    add('x', { evidence: ['e1', 'e2', 'e4', 'e5'] });
     db.prepare("UPDATE candidates SET conflicts_with = 'x' WHERE id = 'solo'").run();
     db.prepare("UPDATE candidates SET conflicts_with = 'solo' WHERE id = 'x'").run();
     // m1 is folded under the combined rule: a flag on it does not make a pair.
@@ -408,7 +410,7 @@ describe('suggestions that restate an accepted rule', () => {
     db.prepare(
       `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, similar_to, combines, related_to, created_at, updated_at)
        VALUES (?, 'workstyle', 'rule', 'global', ?, ?, 0.8, 'pending', ?, ?, ?, 'x', 'x')`,
-    ).run(id, text, JSON.stringify(o.evidence ?? ['e1', 'e2']), o.similarTo ?? null, o.combines ? JSON.stringify(o.combines) : null, o.relatedTo ?? null);
+    ).run(id, text, JSON.stringify(o.evidence ?? ['e1', 'e2', 'e4', 'e5']), o.similarTo ?? null, o.combines ? JSON.stringify(o.combines) : null, o.relatedTo ?? null);
   const RULE = { id: 'r1', domain: 'testing-mobile', type: 'rule', scope: 'global', text: 'Verify features end to end in the iOS simulator, not just unit tests', evidenceIds: ['e0'], confidence: 0.8, updatedAt: 'x' } as const;
   beforeEach(() => core.store.upsert({ ...RULE, evidenceIds: [...RULE.evidenceIds] }));
   const similarOf = (id: string) => (core.candidates().pending.find((c) => c.id === id) as { similar?: { id: string } } | undefined)?.similar;
@@ -464,7 +466,7 @@ describe('suggestions that contradict an accepted rule', () => {
   const add = (id: string, text: string, conflictsWith?: string) =>
     db.prepare(
       `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, conflicts_with, created_at, updated_at)
-       VALUES (?, 'workstyle', 'rule', 'global', ?, '["e1","e2"]', 0.8, 'pending', ?, 'x', 'x')`,
+       VALUES (?, 'workstyle', 'rule', 'global', ?, '["e1","e2","e4","e5"]', 0.8, 'pending', ?, 'x', 'x')`,
     ).run(id, text, conflictsWith ?? null);
   beforeEach(() => core.store.upsert({ ...PUSH_RULE, evidenceIds: [...PUSH_RULE.evidenceIds] }));
   const view = (id: string) => core.candidates().pending.find((c) => c.id === id) as { similar?: { id: string }; conflictsRule?: { id: string; text: string } } | undefined;

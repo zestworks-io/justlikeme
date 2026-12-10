@@ -5,7 +5,8 @@ lists everything it reads, everything that leaves your machine, and where it kee
 
 ## What it reads
 
-- **Agent sessions**, for the messages you typed: Claude Code (`~/.claude/projects`), Codex (`~/.codex/sessions`,
+- **Agent sessions**, for the messages you typed: Claude Code (`~/.claude/projects`, also the Claude desktop app's Code tab), Cowork in the Claude desktop app
+  (`~/Library/Application Support/Claude/local-agent-mode-sessions`), Codex (`~/.codex/sessions`,
   `archived_sessions`), Gemini CLI (`~/.gemini/tmp`), Cursor agent transcripts (`~/.cursor/projects/*/agent-transcripts`),
   GitHub Copilot (`~/.copilot/session-state`, and VS Code's `workspaceStorage/*/chatSessions`), OpenCode
   (`~/.local/share/opencode/opencode.db`, read-only) and Antigravity (`~/.gemini/antigravity-cli/brain`,

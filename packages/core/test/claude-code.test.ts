@@ -1,8 +1,9 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claudeCodeSource } from '../src/sources/claude-code.js';
+import { claudeCodeSource, COWORK, coworkFiles } from '../src/sources/claude-code.js';
+import { claudeDesktopHome } from '../src/paths.js';
 
 const FIX = join(__dirname, 'fixtures/claude');
 const S1 = join(FIX, 'projects/-Users-me-proj-a/s1.jsonl');
@@ -124,5 +125,59 @@ describe('claudeCodeSource.files', () => {
   it('lists projects/*/*.jsonl under the claude home', async () => {
     const files = await claudeCodeSource.files(FIX);
     expect(files).toEqual([S1]);
+  });
+});
+
+describe('Cowork sessions (Claude desktop app)', () => {
+  const saved = { ...process.env };
+  let home: string;
+  let claude: string;
+  let session: string;
+  const line = (sessionId: string, uuid: string, type: 'user' | 'assistant', text: string, extra: object = {}) =>
+    JSON.stringify({ type, uuid, sessionId, cwd: '/x/outputs', timestamp: `2026-12-01T10:00:0${uuid.slice(-1)}.000Z`, origin: type === 'user' ? { kind: 'human' } : undefined, message: { role: type, content: text }, ...extra });
+
+  beforeAll(() => {
+    const root = mkdtempSync(join(tmpdir(), 'jlm-cowork-'));
+    home = join(root, 'home');
+    claude = join(root, 'claude');
+    process.env.HOME = home;
+    process.env.CLAUDE_CONFIG_DIR = claude;
+    mkdirSync(join(claude, 'projects'), { recursive: true });
+    const base = join(claudeDesktopHome(), COWORK, 'acct', 'org');
+    session = join(base, 'local_abc', '.claude', 'projects', '-x-outputs');
+    mkdirSync(session, { recursive: true });
+    writeFileSync(join(base, 'local_abc.json'), JSON.stringify({ sessionId: 'local_abc', cliSessionId: 'cli2', userSelectedFolders: ['/Users/me/proj'], title: 'Plan the launch' }));
+    // cli1 is the fork a rewind left: its prompts are copied into cli2 under the same line ids.
+    writeFileSync(join(session, 'cli1.jsonl'), line('cli1', 'u1', 'user', 'keep it short'));
+    const edit = { message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Write', input: { file_path: '/Users/me/proj/docs/plan.md' } }] } };
+    writeFileSync(join(session, 'cli2.jsonl'), [line('cli2', 'u1', 'user', 'keep it short'), line('cli2', 'a2', 'assistant', '', edit), line('cli2', 'u3', 'user', 'and cite sources')].join('\n'));
+    // A session whose record names no transcript is skipped.
+    writeFileSync(join(base, 'local_none.json'), JSON.stringify({ sessionId: 'local_none' }));
+  });
+  afterAll(() => {
+    process.env = { ...saved };
+  });
+
+  it('lists only the transcript each session continues now, and only from the real Claude home', async () => {
+    expect(await coworkFiles(join(claudeDesktopHome(), COWORK))).toEqual([join(session, 'cli2.jsonl')]);
+    expect(await claudeCodeSource.files(claude)).toEqual([join(session, 'cli2.jsonl')]);
+    expect(await claudeCodeSource.files(FIX)).toEqual([S1]);
+  });
+
+  it("takes the Cowork session's id (stable across rewinds), the folder picked as project, and its title", async () => {
+    const s = await claudeCodeSource.parse(join(session, 'cli2.jsonl'));
+    expect(s).toMatchObject({ id: 'local_abc', project: '/Users/me/proj', title: 'Plan the launch' });
+    const users = s.messages.filter((m) => m.isOriginal);
+    expect(users.map((m) => [m.id, m.text])).toEqual([['local_abc:u1', 'keep it short'], ['local_abc:u3', 'and cite sources']]);
+    expect(users[1].files).toEqual(['docs/plan.md']);
+    expect(s.messages.every((m) => m.sessionId === 'local_abc')).toBe(true);
+  });
+
+  it('has no project when no folder was picked (its outputs folder is not one)', async () => {
+    const base = join(claudeDesktopHome(), COWORK, 'acct', 'org');
+    writeFileSync(join(base, 'local_abc.json'), JSON.stringify({ sessionId: 'local_abc', cliSessionId: 'cli2', userSelectedFolders: [] }));
+    const s = await claudeCodeSource.parse(join(session, 'cli2.jsonl'));
+    expect(s.project).toBe('');
+    expect(s.messages.some((m) => m.files?.length)).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
-import { readdir } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, join, sep } from 'node:path';
 import { readJsonlFrom } from '../jsonl.js';
-import { claudeHome } from '../paths.js';
+import { claudeDesktopHome, claudeHome } from '../paths.js';
 import type { Message, ResumeState, Session, Source } from '../types.js';
 import { withTimes } from './time.js';
 import { attachEdits, type SeenEdit } from './edits.js';
@@ -69,12 +69,14 @@ export const claudeCodeSource: Source = {
   sessionsDir: 'projects',
 
   async files(home: string): Promise<string[]> {
+    // Cowork sessions are Claude's too; read only with the real Claude home, never a folder a caller (a test) names.
+    const cowork = home === claudeHome() ? await coworkFiles(join(claudeDesktopHome(), COWORK)) : [];
     const root = join(home, 'projects');
     let dirs: string[];
     try {
       dirs = await readdir(root);
     } catch {
-      return [];
+      return cowork;
     }
     const out: string[] = [];
     for (const d of dirs.sort()) {
@@ -86,15 +88,88 @@ export const claudeCodeSource: Source = {
       }
       for (const n of names.sort()) if (TRANSCRIPT.test(n)) out.push(join(root, d, n));
     }
-    return out;
+    return [...out, ...cowork];
   },
 
   async parse(file: string): Promise<Session> {
-    return (await readTranscript(file)).session;
+    return (await read(file)).session;
   },
 
-  resume: readTranscript,
+  resume: read,
 };
+
+/** Where Claude's desktop app keeps Cowork sessions, inside claudeDesktopHome(). */
+export const COWORK = 'local-agent-mode-sessions';
+
+/** A Cowork session's record: `<…>/local_<id>.json`, beside the folder holding its transcripts. */
+interface CoworkRecord {
+  sessionId?: string;
+  /** The transcript it continues now: a rewind starts a new one, with the earlier lines copied in. */
+  cliSessionId?: string;
+  userSelectedFolders?: unknown;
+  title?: unknown;
+}
+
+const readRecord = async (file: string): Promise<CoworkRecord | null> => {
+  try {
+    const r = JSON.parse(await readFile(file, 'utf8'));
+    return r && typeof r === 'object' ? (r as CoworkRecord) : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Each Cowork session's current transcript: `<root>/<account>/<org>/local_<id>.json` names it (cliSessionId), in
+ * `local_<id>/.claude/projects/<folder>/`. The forks a rewind left there repeat its prompts, so they are not read.
+ */
+export async function coworkFiles(root: string): Promise<string[]> {
+  const out: string[] = [];
+  const dirs = async (p: string) => (await readdir(p, { withFileTypes: true }).catch(() => [])).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  for (const account of await dirs(root))
+    for (const org of await dirs(join(root, account))) {
+      const base = join(root, account, org);
+      const names = (await readdir(base).catch(() => [] as string[])).sort();
+      for (const n of names) {
+        if (!/^local_[^.]+\.json$/.test(n)) continue;
+        const cli = (await readRecord(join(base, n)))?.cliSessionId;
+        if (typeof cli !== 'string' || !TRANSCRIPT.test(`${cli}.jsonl`)) continue;
+        const projects = join(base, n.slice(0, -'.json'.length), '.claude', 'projects');
+        for (const d of await dirs(projects)) {
+          const names = await readdir(join(projects, d)).catch(() => [] as string[]);
+          if (names.includes(`${cli}.jsonl`)) out.push(join(projects, d, `${cli}.jsonl`));
+        }
+      }
+    }
+  return out;
+}
+
+/** The record of the Cowork session a transcript belongs to; null for a Claude Code transcript. */
+async function coworkRecordOf(file: string): Promise<CoworkRecord | null> {
+  const parts = file.split(sep);
+  const i = parts.lastIndexOf('.claude');
+  if (i < 1 || !parts.includes(COWORK) || parts[i + 1] !== 'projects') return null;
+  return readRecord(`${parts.slice(0, i).join(sep)}.json`);
+}
+
+/**
+ * Reads a transcript; a Cowork one is made its session's: ids from the Cowork session (stable when a rewind starts a
+ * new transcript, so a quote it copies is the same quote), the first folder picked for it as the project (none: no
+ * project; its own outputs folder is not one), and its title when the transcript has none.
+ */
+async function read(file: string, from?: ResumeState): Promise<{ session: Session; state: TranscriptState }> {
+  const rec = await coworkRecordOf(file);
+  if (!rec) return readTranscript(file, from);
+  const folders = Array.isArray(rec.userSelectedFolders) ? rec.userSelectedFolders.filter((f): f is string => typeof f === 'string' && !!f) : [];
+  const project = folders[0] ?? '';
+  // Edited files are kept only inside the folder picked (with none, only paths already relative).
+  const r = await readTranscript(file, from, project);
+  const s = r.session;
+  const id = typeof rec.sessionId === 'string' && rec.sessionId ? rec.sessionId : s.id;
+  const prefix = `${s.id}:`;
+  const messages = s.messages.map((m) => ({ ...m, sessionId: id, id: m.id.startsWith(prefix) ? `${id}:${m.id.slice(prefix.length)}` : m.id }));
+  return { ...r, session: { ...s, id, project, messages, title: s.title ?? nonEmpty(rec.title) } };
+}
 
 /**
  * Where the next read of a transcript starts: the line of the last prompt typed, so that prompt is read again with
@@ -125,7 +200,7 @@ const nonEmpty = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() :
  * last prompt typed, so files edited in its turn are never missed; prompts are stored by id, so reading one again adds
  * nothing. The title: the user's /rename over Claude Code's own, the latest of each.
  */
-async function readTranscript(file: string, from?: ResumeState): Promise<{ session: Session; state: TranscriptState }> {
+async function readTranscript(file: string, from?: ResumeState, projectOf?: string): Promise<{ session: Session; state: TranscriptState }> {
   const start: TranscriptState = from
     ? (from as TranscriptState)
     : { offset: 0, line: 0, sessionId: basename(file, '.jsonl'), project: '', startedAt: '', endedAt: '', custom: null, ai: null, context: '', edits: [] };
@@ -175,7 +250,7 @@ async function readTranscript(file: string, from?: ResumeState): Promise<{ sessi
     if (!isUser) lastAssistant = trimmed;
     else sinceUser = edits.length;
   }
-  attachEdits(messages, edits, project);
+  attachEdits(messages, edits, projectOf ?? project);
   const session: Session = withTimes({
     id: sessionId,
     agent: 'claude-code',
