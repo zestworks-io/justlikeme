@@ -189,7 +189,41 @@ fn post(info: &DaemonInfo, path: &str) {
 }
 
 /// The window's first page, shown until the service answers. Holds no secret: port and token come with load_ui.
-const STARTING_PAGE: &str = "data:text/html;charset=utf-8,%3C!doctype%20html%3E%3Cmeta%20charset%3Dutf-8%3E%3Cmeta%20name%3Dcolor-scheme%20content%3D%22light%20dark%22%3E%3Ctitle%3EJustLikeMe%3C%2Ftitle%3E%3Cbody%20style%3D%22margin%3A0%3Bheight%3A100vh%3Bdisplay%3Aflex%3Balign-items%3Acenter%3Bjustify-content%3Acenter%3Bfont%3A14px%20-apple-system%2Csystem-ui%2Csans-serif%3Bopacity%3A.6%22%3EStarting%20JustLikeMe%E2%80%A6%3C%2Fbody%3E";
+/// What the window shows until the service answers: the same splash as the UI's own (packages/ui components/ui.tsx
+/// Splash, styles.css .splash), so the handover does not flash. Self-contained: no files, no scripts.
+const STARTING_HTML: &str = r##"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>JustLikeMe</title><style>
+:root{--bg:#fff;--ink:#18191c;--ink-2:#55585f;--ink-3:#8a8d94;--line:#e7e7ea;--glow:rgb(255 227 110/.14)}
+@media (prefers-color-scheme:dark){:root{--bg:#131417;--ink:#ececee;--ink-2:#a9abb1;--ink-3:#7c7f86;--line:#2a2c31;--glow:rgb(255 227 110/.06)}}
+html,body{margin:0;height:100%}
+body{display:grid;place-items:center;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;background:radial-gradient(60rem 30rem at 50% 38%,var(--glow),transparent 70%),var(--bg);-webkit-user-select:none;user-select:none;cursor:default}
+.in{display:flex;flex-direction:column;align-items:center;text-align:center;margin-top:-6vh}
+.logo{display:block;line-height:0;border-radius:22px;box-shadow:0 18px 40px -12px rgb(24 25 28/.35)}
+.name{margin-top:1.25rem;font-size:1.75rem;font-weight:650;letter-spacing:-.025em}
+.tag{margin:.35rem 0 0;color:var(--ink-2)}
+.bar{position:relative;overflow:hidden;width:9rem;height:3px;margin-top:2rem;border-radius:3px;background:var(--line)}
+.bar:after{content:"";position:absolute;top:0;bottom:0;left:0;width:40%;border-radius:3px;background:#ffd84a}
+.st{margin:.75rem 0 0;color:var(--ink-3);font-size:.86rem}
+@media (prefers-reduced-motion:no-preference){.in{animation:in .4s ease-out both}.logo{animation:float 2.8s ease-in-out infinite}.bar:after{animation:slide 1.3s ease-in-out infinite}}
+@keyframes in{from{opacity:0;transform:translateY(6px)}}
+@keyframes float{50%{transform:translateY(-4px)}}
+@keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+</style></head><body data-tauri-drag-region><div class="in">
+<span class="logo"><svg width="72" height="72" viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="22" height="22" rx="6.5" fill="#18191c" stroke="#ffffff1f"/><g><circle cx="8.7" cy="13.6" r="2.5" fill="#ffd84a"/><path d="M6.3 13.8c-.1-3.2 1.2-5.4 3.9-6.6" stroke="#ffd84a" stroke-width="2" fill="none" stroke-linecap="round"/></g><g transform="translate(6.4 0)"><circle cx="8.7" cy="13.6" r="2.5" fill="#ffd84a"/><path d="M6.3 13.8c-.1-3.2 1.2-5.4 3.9-6.6" stroke="#ffd84a" stroke-width="2" fill="none" stroke-linecap="round"/></g></svg></span>
+<div class="name">JustLikeMe</div><p class="tag">Your agents, working just like you.</p><div class="bar"></div><p class="st">Starting…</p>
+</div></body></html>"##;
+
+/// STARTING_HTML as a data: URL (every byte outside a small safe set percent-encoded).
+fn starting_page() -> String {
+    let mut url = String::from("data:text/html;charset=utf-8,");
+    for b in STARTING_HTML.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            url.push(b as char);
+        } else {
+            url.push_str(&format!("%{b:02X}"));
+        }
+    }
+    url
+}
 
 /// Runs before the page's own scripts on every load. load_ui passes port and token once in the URL fragment: they are
 /// kept in sessionStorage (a reload keeps them), the fragment is dropped, and window.__JLM__ is set from them, so
@@ -237,9 +271,9 @@ fn app_url(app: &AppHandle) -> tauri::Url {
     base.parse().expect("app url")
 }
 
-/// The main window, created at launch showing STARTING_PAGE, so opening the app never waits on the service.
+/// The main window, created at launch showing STARTING_HTML, so opening the app never waits on the service.
 fn create_main(app: &AppHandle) {
-    let Ok(start) = STARTING_PAGE.parse() else { return };
+    let Ok(start) = starting_page().parse() else { return };
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start))
         .title("JustLikeMe")
         .inner_size(1180.0, 820.0)

@@ -50,6 +50,24 @@ export function Logo({ size = 22 }: { size?: number }) {
   );
 }
 
+/**
+ * Shown while the app connects to its service (and while a page's code loads). It matches the desktop app's native
+ * starting page (apps/desktop main.rs STARTING_HTML), so the handover from one to the other does not flash.
+ */
+export function Splash({ status = t('Starting…') }: { status?: string }) {
+  return (
+    <main className="splash" aria-busy="true">
+      <div className="splash-inner">
+        <span className="splash-logo"><Logo size={72} /></span>
+        <div className="splash-name">JustLikeMe</div>
+        <p className="splash-tag">{t('Your agents, working just like you.')}</p>
+        <div className="splash-bar" aria-hidden="true" />
+        <p className="splash-status" role="status">{status}</p>
+      </div>
+    </main>
+  );
+}
+
 /** Four-step meter for confidence; the number stays next to it for screen readers and precision. */
 export function Meter({ value }: { value: number }) {
   const on = Math.max(1, Math.round(value * 4));

@@ -1,6 +1,6 @@
 /** Simplified Chinese for the onboarding screens. Keys are the exact English text passed to t(). */
 export const zh: Record<string, string> = {
-  "Always kept: {names}, where rules go when no other playbook fits. A playbook with no rules stays out of your agents' files.": '始终保留：{names}，其他规则手册都不合适的规则会放在这里。没有规则的规则手册不会写进代理的文件。',
+  "Always kept: {names}, where rules go when no other playbook fits. A playbook with no rules stays out of your agents' files.": '始终保留：{names}，其他规则手册都不合适的规则会放在这里。没有规则的规则手册不会写进 agent 的文件。',
   // AgentCheck
   'GitHub CLI (optional, for your review comments)': 'GitHub CLI（可选，用于读取你的审查评论）',
   'Ready, {version}': '就绪，{version}',
@@ -29,9 +29,9 @@ export const zh: Record<string, string> = {
   'Choose what to read': '选择读取范围',
   Learn: '学习',
   Review: '审阅',
-  'Teach your agents how you work': '让你的代理学会你的工作方式',
+  'Teach your agents how you work': '让你的 agent 学会你的工作方式',
   "JustLikeMe reads what you've said to your coding agents on this computer, and turns your repeated instructions into rules you approve. Nothing leaves this computer except short excerpts sent through your own Claude Code, Codex or Gemini CLI.":
-    'JustLikeMe 会读取你在这台电脑上对编程代理说过的话，把你反复给出的指示整理成由你批准的规则。除了通过你自己的 Claude Code、Codex 或 Gemini CLI 发送的简短片段，任何内容都不会离开这台电脑。',
+    'JustLikeMe 会读取你在这台电脑上对编程 agent 说过的话，把你反复给出的指示整理成由你批准的规则。除了通过你自己的 Claude Code、Codex 或 Gemini CLI 发送的简短片段，任何内容都不会离开这台电脑。',
   'Step {n} of {total}': '第 {n} 步，共 {total} 步',
   'Step {n} of {total}: {label}': '第 {n} 步，共 {total} 步：{label}',
   Continue: '继续',
@@ -54,7 +54,7 @@ export const zh: Record<string, string> = {
   'Use your rules': '用上你的规则',
   'Put your rules to use': '用上这些规则',
   'The {rules} you accepted will be used in:': '你接受的 {rules}会用在：',
-  "You haven't accepted any rules yet. When you do, apply them to your agents from Playbooks.": '你还没有接受任何规则。接受后，可以在“规则手册”页面把它们应用到你的代理。',
+  "You haven't accepted any rules yet. When you do, apply them to your agents from Playbooks.": '你还没有接受任何规则。接受后，可以在“规则手册”页面把它们应用到你的 agent。',
   'Writes {files}': '写入 {files}',
   'See changes': '查看改动',
   'Files are written when you click Finish. Your own text in them is never changed, and you can undo it from Playbooks.':
@@ -65,7 +65,7 @@ export const zh: Record<string, string> = {
   // Your playbooks (StartingPlaybooks)
   'Your playbooks': '你的规则手册',
   'Your rules are sorted into playbooks. Each one becomes a skill your agents load when their work matches. Keep the ones that fit how you work.':
-    '你的规则会按规则手册分类。每本规则手册都会成为一个技能，代理做相关工作时会加载它。保留符合你工作方式的那些。',
+    '你的规则会按规则手册分类。每本规则手册都会成为一个技能，agent 做相关工作时会加载它。保留符合你工作方式的那些。',
   '{n} rules and suggestions found': '找到 {n} 条规则和建议',
   '{n} of your projects call AI models': '你有 {n} 个项目调用 AI 模型',
   'Fits {n} of your projects': '适合你的 {n} 个项目',

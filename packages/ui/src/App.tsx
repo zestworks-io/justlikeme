@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { ApiError, api, events } from './api';
 import { FolderNotice } from './components/FolderNotice';
-import { Icon, Logo, Skeleton } from './components/ui';
+import { Icon, Logo, Skeleton, Splash } from './components/ui';
 import { plural } from './format';
 import { notificationFor } from './notify';
 import { Inbox } from './pages/Inbox';
@@ -102,10 +102,10 @@ export function App() {
         <p className="callout red">{error}</p>
       </main>
     );
-  if (!status) return <main className="onboarding">{strip}<p className="muted">{t('Starting…')}</p></main>;
+  if (!status) return <>{strip}<Splash /></>;
   const folders = <FolderNotice folders={status.folders} recheck={refresh} />;
   if (!status.onboarded)
-    return <>{strip}<Suspense fallback={<main className="onboarding"><p className="muted">{t('Starting…')}</p></main>}><Onboarding agents={status.agents} learner={status.learner} learning={status.learning} onDone={refresh} recheck={recheckAgents} /></Suspense>{folders}</>;
+    return <>{strip}<Suspense fallback={<Splash />}><Onboarding agents={status.agents} learner={status.learner} learning={status.learning} onDone={refresh} recheck={recheckAgents} /></Suspense>{folders}</>;
 
   const learner = status.learner ?? 'claude';
   const agent = { name: AGENT_NAMES[learner], s: status.agents[learner] ?? { installed: false } };

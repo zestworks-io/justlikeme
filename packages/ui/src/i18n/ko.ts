@@ -53,6 +53,7 @@ export const DICT: Record<string, string> = {
   "Settings": "설정",
   "Main": "주 메뉴",
   "Starting…": "시작하는 중…",
+  "Your agents, working just like you.": "나처럼 일하는 에이전트.",
   "This window is not connected. Open JustLikeMe from the app or run `jlm ui`.": "이 창은 연결되어 있지 않습니다. 앱에서 JustLikeMe를 열거나 `jlm ui`를 실행하십시오.",
   "{agent} unavailable": "{agent} 사용 불가",
   "{agent} uses an API key": "{agent}에서 API 키 사용 중",

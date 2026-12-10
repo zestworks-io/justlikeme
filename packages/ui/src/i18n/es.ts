@@ -53,6 +53,7 @@ export const DICT: Record<string, string> = {
   "Settings": "Ajustes",
   "Main": "Principal",
   "Starting…": "Iniciando…",
+  "Your agents, working just like you.": "Tus agentes, trabajando igual que tú.",
   "This window is not connected. Open JustLikeMe from the app or run `jlm ui`.": "Esta ventana no está conectada. Abre JustLikeMe desde la app o ejecuta `jlm ui`.",
   "{agent} unavailable": "{agent} no disponible",
   "{agent} uses an API key": "{agent} usa una clave de API",

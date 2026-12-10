@@ -4,7 +4,7 @@
  *
  * Style: plain, short product Chinese. Keep "PR", "CLAUDE.md", "MCP", "cron" and product names as they are.
  * Terms (app and README.zh-CN.md): 规则 = rule, 红线 = red line, 收件箱 = Inbox, 规则手册 = playbook, 原话 = quote,
- * 动态 = Activity, 代理 = agent, 技能 = skill, 环境设置 = setup, 帮我决定 = Decide for me, 已排除 = left out,
+ * 动态 = Activity, agent 保留英文（不译作“Agent”）, 技能 = skill, 环境设置 = setup, 帮我决定 = Decide for me, 已排除 = left out,
  * 审阅 = review (suggestions), 审查 = review (code review, GitHub review comments), 应用 = apply.
  */
 export const zh: Record<string, string> = {
@@ -73,10 +73,11 @@ export const zh: Record<string, string> = {
   '{agent}, {when}': '{agent}，{when}',
   'for {time}': '持续 {time}',
   'Copy resume command': '复制恢复会话的命令',
-  "Only your own words are kept. The agent's replies show as the last thing it said before each message.": '只保存你自己说的话。代理的回复只显示它在你每条消息之前说的最后一段。',
+  "Only your own words are kept. The agent's replies show as the last thing it said before each message.": '只保存你自己说的话。Agent 的回复只显示它在你每条消息之前说的最后一段。',
   Settings: '设置',
   Main: '主导航',
   'Starting…': '正在启动…',
+  "Your agents, working just like you.": "让你的 agent 像你一样工作。",
   'This window is not connected. Open JustLikeMe from the app or run `jlm ui`.': '此窗口未连接。请从应用中打开 JustLikeMe，或运行 `jlm ui`。',
   '{agent} unavailable': '{agent} 不可用',
   '{agent} uses an API key': '{agent} 正在使用 API 密钥',
