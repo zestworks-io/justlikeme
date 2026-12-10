@@ -56,7 +56,7 @@ jlm ui                      # 打开应用：先引导设置，然后进行第�
 - **它读取什么：** 你的 Claude Code 会话（`~/.claude/projects`）、Codex 会话（`~/.codex/sessions` 和 `archived_sessions`）、Gemini CLI 会话（`~/.gemini/tmp`）、Cursor 代理对话记录（`~/.cursor/projects/*/agent-transcripts`；Cursor 没有公开这种格式的文档，因此只能尽力读取）、GitHub Copilot 会话（Copilot CLI 和 VS Code 的 Copilot 代理在 `~/.copilot/session-state`，VS Code 编辑器内聊天在其 `workspaceStorage/*/chatSessions`）、OpenCode 会话（`~/.local/share/opencode/opencode.db`，只读）、Antigravity 对话（`agy` 命令行和桌面应用的对话记录，位于 `~/.gemini/antigravity-cli/brain` 和 `~/.gemini/antigravity/brain`；Antigravity 没有公开这种格式的文档，因此只能尽力读取），以及你在 GitHub 上写的拉取请求审查评论（通过你自己的 `gh` 登录）。在会话运行过的每个项目里，它会读取 `.git`（以了解是哪个仓库）、文件名和 `package.json` 这类构建清单（以了解项目用什么构建）；从不读取你的源代码或提交历史。在代理会话中，它还会记下你每条消息前后代理编辑过的文件的**路径**（从不读取文件内容），这样针对代码库某一部分的规则就可以只限于那一部分。
 - **它发送什么、发到哪里：** 你自己消息的简短片段，经过脱敏后，通过**你自己的** `claude`、`codex` 或 `gemini` 命令行发送——和你平时的会话一样。API 密钥、令牌、私钥、邮箱和电话号码会先被移除，模型返回的内容也会再过滤一遍。
 - **它把数据存在哪里：** 一切都保存在 `~/.justlikeme`（Windows 上为 `%APPDATA%\JustLikeMe`），只有你自己能读取。没有 JustLikeMe 服务器，也没有遥测。
-- **其他网络请求：** `gh` 会调用 GitHub 的 API（仅在开启了从审查评论学习时），桌面应用启动时会检查 GitHub Releases 上是否有新版本。更新会被下载并校验，但只有在你选择*重启以安装*时才会安装。完整列表见 [PRIVACY.md](PRIVACY.md)。
+- **其他网络请求：** `gh` 会调用 GitHub 的 API（仅在开启了从审查评论学习时），桌面应用启动时会检查 GitHub Releases 上是否有新版本。更新会被下载并校验，但只有在你选择*重启以安装*时才会安装。设置 → 关于中的*检查更新*只在你点击时向 npm 查询最新版本号。完整列表见 [PRIVACY.md](PRIVACY.md)。
 - **它从不做的事：** 在任何地方发帖、修改你的代码、提交、推送或合并。通过 Claude Code 或 Gemini CLI 学习时不带任何工具：只输入文本，只输出文本。Codex 无法关闭工具，因此在只读沙箱中运行：它能读取文件，但不能写入文件或访问网络。
 
 ## 安装

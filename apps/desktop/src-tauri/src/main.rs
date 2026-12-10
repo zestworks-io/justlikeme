@@ -38,6 +38,47 @@ struct Shell {
     /// An update downloaded and verified, waiting for the user to choose to install it.
     #[cfg(not(debug_assertions))]
     update: Mutex<Option<(Update, Vec<u8>)>>,
+    /// What the updater knows, for Settings → About.
+    update_state: Mutex<UpdateState>,
+}
+
+/// The updater's state as Settings → About reads it (`update_status`): `{ "state": "up-to-date" }`, and so on.
+#[derive(serde::Serialize, Clone, Default)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+enum UpdateState {
+    /// This build cannot update itself (a debug build, or no updater key): About asks npm instead.
+    #[default]
+    Unavailable,
+    Checking,
+    UpToDate,
+    /// Downloaded and verified; installs when the user chooses Restart to install.
+    Ready { version: String },
+    Failed { error: String },
+}
+
+fn set_update_state(app: &AppHandle, s: UpdateState) {
+    *app.state::<Shell>().update_state.lock().unwrap() = s;
+}
+
+#[tauri::command]
+fn update_status(app: AppHandle) -> UpdateState {
+    app.state::<Shell>().update_state.lock().unwrap().clone()
+}
+
+/// Checks now (About's Check for updates); returns at once, and About polls `update_status` while it is checking.
+#[tauri::command]
+fn update_check(app: AppHandle) -> UpdateState {
+    #[cfg(not(debug_assertions))]
+    check_update(app.clone());
+    update_status(app)
+}
+
+/// About's Restart to install: the same as the tray's Update ready item.
+#[tauri::command]
+fn update_install(app: AppHandle) {
+    #[cfg(not(debug_assertions))]
+    install_update(&app);
+    let _ = app;
 }
 
 fn jlm_home() -> PathBuf {
@@ -168,8 +209,21 @@ const INIT_SCRIPT: &str = r#"(function () {
     port: Number(p[0]), token: p[1], desktop: true,
     setAutostart: function (on) { return window.__TAURI__.core.invoke(on ? "plugin:autostart|enable" : "plugin:autostart|disable"); },
     getAutostart: function () { return window.__TAURI__.core.invoke("plugin:autostart|is_enabled"); },
-    notify: function (title, body) { return window.__TAURI__.core.invoke("plugin:notification|notify", { options: { title: title, body: body } }); }
+    notify: function (title, body) { return window.__TAURI__.core.invoke("plugin:notification|notify", { options: { title: title, body: body } }); },
+    update: {
+      status: function () { return window.__TAURI__.core.invoke("update_status"); },
+      check: function () { return window.__TAURI__.core.invoke("update_check"); },
+      install: function () { return window.__TAURI__.core.invoke("update_install"); }
+    }
   };
+  // A link that opens a new tab (GitHub, the license, an agent's download page) goes to the default browser: the
+  // webview does not open it by itself.
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
+    if (!a || !/^https:\/\//.test(a.href)) return;
+    e.preventDefault();
+    window.__TAURI__.core.invoke("open_link", { url: a.href }).catch(function () {});
+  }, true);
 })();"#;
 
 /// Where the app's own pages are served (as tauri's get_app_url): the dev server, else the asset protocol.
@@ -200,16 +254,29 @@ fn create_main(app: &AppHandle) {
     }
 }
 
-/// A link the UI opens in a new tab (`target="_blank"`: GitHub, the license, an agent's download page) goes to the
-/// default browser instead; the webview itself never opens a second window. Only https: the page cannot use this to
-/// start an app or open a file.
-fn open_external(url: &tauri::Url) -> tauri::webview::NewWindowResponse<tauri::Wry> {
-    if url.scheme() == "https" {
-        #[allow(deprecated)] // tauri-plugin-opener would add a plugin for this one call; the shell plugin is already here
-        if let Err(e) = tauri_plugin_shell::open::open(None, url.as_str(), None) {
-            eprintln!("jlm: could not open {url}: {e}");
-        }
+/// Opens `url` in the default browser. Only https: the page cannot use this to start an app or open a file.
+fn open_in_browser(url: &tauri::Url) {
+    if url.scheme() != "https" {
+        return eprintln!("jlm: not opening {url}: only https links open");
     }
+    #[allow(deprecated)] // tauri-plugin-opener would add a plugin for this one call; the shell plugin is already here
+    if let Err(e) = tauri_plugin_shell::open::open(None, url.as_str(), None) {
+        eprintln!("jlm: could not open {url}: {e}");
+    }
+}
+
+/// A link clicked in the UI that opens a new tab (INIT_SCRIPT catches those clicks).
+#[tauri::command]
+fn open_link(url: String) {
+    match url.parse::<tauri::Url>() {
+        Ok(u) => open_in_browser(&u),
+        Err(e) => eprintln!("jlm: not opening {url}: {e}"),
+    }
+}
+
+/// `window.open` from the page: the browser too, never a second webview window.
+fn open_external(url: &tauri::Url) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    open_in_browser(url);
     tauri::webview::NewWindowResponse::Deny
 }
 
@@ -290,7 +357,8 @@ fn updater_pubkey(app: &AppHandle) -> Option<String> {
 }
 
 /// Checks GitHub Releases for a newer version and downloads it (the plugin verifies it against the pubkey), then
-/// offers it in the tray and a notification. Nothing is installed until the user chooses it.
+/// offers it in the tray, a notification and Settings → About. Nothing is installed until the user chooses it. Runs at
+/// launch and from About; a check already running, or an update already downloaded, is left as it is.
 #[cfg(not(debug_assertions))]
 fn check_update(app: AppHandle) {
     use tauri_plugin_updater::UpdaterExt;
@@ -298,21 +366,34 @@ fn check_update(app: AppHandle) {
         eprintln!("jlm: updater: no public key configured, update check skipped");
         return;
     }
+    {
+        let shell = app.state::<Shell>();
+        let mut state = shell.update_state.lock().unwrap();
+        if matches!(*state, UpdateState::Checking | UpdateState::Ready { .. }) {
+            return;
+        }
+        *state = UpdateState::Checking;
+    }
     tauri::async_runtime::spawn(async move {
+        let failed = |app: &AppHandle, error: String| {
+            eprintln!("jlm: updater: {error}");
+            set_update_state(app, UpdateState::Failed { error });
+        };
         let update = match app.updater() {
             Ok(u) => match u.check().await {
                 Ok(Some(update)) => update,
-                Ok(None) => return,
-                Err(e) => return eprintln!("jlm: updater: check failed: {e}"),
+                Ok(None) => return set_update_state(&app, UpdateState::UpToDate),
+                Err(e) => return failed(&app, format!("check failed: {e}")),
             },
-            Err(e) => return eprintln!("jlm: updater: {e}"),
+            Err(e) => return failed(&app, e.to_string()),
         };
         let bytes = match update.download(|_, _| {}, || {}).await {
             Ok(b) => b,
-            Err(e) => return eprintln!("jlm: updater: download of {} failed: {e}", update.version),
+            Err(e) => return failed(&app, format!("download of {} failed: {e}", update.version)),
         };
         let version = update.version.clone();
         *app.state::<Shell>().update.lock().unwrap() = Some((update, bytes));
+        set_update_state(&app, UpdateState::Ready { version: version.clone() });
         let menu = app.state::<Shell>().menu.lock().unwrap().clone();
         if let Some(menu) = menu {
             let added = MenuItem::with_id(&app, "update", format!("Update ready ({version}): restart to install"), true, None::<&str>)
@@ -374,6 +455,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Shell::default())
+        .invoke_handler(tauri::generate_handler![update_status, update_check, update_install, open_link])
         .setup(|app| {
             let handle = app.handle().clone();
             // The sidecar exits by itself when another JustLikeMe service already serves this data dir.

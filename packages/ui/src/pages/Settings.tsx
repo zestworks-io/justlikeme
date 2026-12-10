@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { THEMES, applyTheme, type Theme } from '../theme';
 import { LANG_NAMES, LANG_SETTINGS, setLanguage, t, type LangSetting } from '../i18n';
 import { LearningSettings } from '../components/LearningSettings';
-import { LicensesRow, REPO } from '../components/Licenses';
+import { About } from '../components/About';
 import { Select } from '../components/Select';
 import { Row, Switch } from '../components/settings';
 import { InlineError, PageHead, Skeleton } from '../components/ui';
@@ -10,9 +10,6 @@ import { useConfig } from '../hooks/useConfig';
 import type { Config, Status } from '../types';
 
 export type SettingsSection = 'general' | 'learning' | 'about';
-
-/** This build's version (vite.config.ts). */
-export const VERSION = import.meta.env.JLM_VERSION;
 
 const themeLabel = (x: Theme) => ({ system: t('System'), light: t('Light'), dark: t('Dark') })[x];
 /** Each language is named in itself, so it can be found whatever language the app is in. */
@@ -100,21 +97,7 @@ export function Settings({ section: initial = 'general', status = null, refreshS
           </div>
           ) : null}
 
-          {section === 'about' ? (
-            <div className="set-card">
-              <Row label={t('Version')} help={window.__JLM__?.desktop ? t('New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.') : t('To update, run npm install -g justlikeme@latest.')}>
-                <span className="mono" data-testid="app-version">{VERSION}</span>
-                <a href={`${REPO}/releases`} target="_blank" rel="noreferrer">{t("What's new")}</a>
-              </Row>
-              <LicensesRow />
-              <Row label={t('Source code')} help={t('JustLikeMe is open source.')}>
-                <a href={REPO} target="_blank" rel="noreferrer">{t('Open on GitHub')}</a>
-              </Row>
-              <Row label={t('Report a problem')} help={t('Include the version and what jlm doctor prints.')}>
-                <a href={`${REPO}/issues/new/choose`} target="_blank" rel="noreferrer">{t('Open an issue')}</a>
-              </Row>
-            </div>
-          ) : null}
+          {section === 'about' ? <About /> : null}
 
           {section === 'learning' ? <LearningSettings cfg={cfg} put={put} status={status} refreshStatus={refreshStatus} /> : null}
 
