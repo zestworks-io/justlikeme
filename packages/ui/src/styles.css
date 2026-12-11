@@ -1093,6 +1093,12 @@ button.review-reject:hover:not(:disabled), button.act-reject:hover:not(:disabled
 .inbox-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin: 0 0 0.6rem; }
 .inbox-bar > .inbox-summary { margin: 0; }
 .inbox-row > input, .inbox-tick-slot { flex: none; width: 1rem; height: 1rem; margin: 0; }
-.inbox-group-head > input, .inbox-group-head > .inbox-tick-slot { flex: none; width: 1rem; height: 1rem; margin: 0 0 0 calc(0.75rem + 4px - 0.2rem); }
+.inbox-group-head > input { flex: none; width: 1rem; height: 1rem; margin: 0 0 0 calc(0.75rem + 4px - 0.2rem); }
+/* A heading's name lines up with its rows' text. The rows' tick column holds the select-all box when the heading has one
+   (the chevron then follows the count), otherwise the chevron. */
+.inbox-group-head.sub > .inbox-group-toggle { gap: 0.4rem; }
+.inbox-group-head.bare > .inbox-group-toggle { margin-left: calc(0.75rem + 4px - 0.2rem); gap: 0.5rem; }
+.inbox-group-head.bare > .inbox-group-toggle > svg:first-child { margin: 0 calc((1rem - 13px) / 2); }
+.inbox-group-head.bare > .inbox-group-toggle > .count { margin-left: -0.1rem; }
 .inbox-row-meta .inbox-kind { color: var(--ink-2); font-weight: 500; }
 .inbox-row-meta time { white-space: nowrap; }

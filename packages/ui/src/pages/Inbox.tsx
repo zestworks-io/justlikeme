@@ -447,7 +447,7 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
     const all = ruleIds.length > 0 && ruleIds.every((id) => picked.has(id));
     const some = !all && ruleIds.some((id) => picked.has(id));
     return (
-      <div className={`inbox-group-head${g.section === 'new' ? ' sub' : ''}`}>
+      <div className={`inbox-group-head${g.section === 'new' ? ' sub' : ' bare'}`}>
         {g.section === 'new' ? (
           <input
             type="checkbox"
@@ -456,11 +456,12 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
             onChange={(e) => setPicked((s) => { const n = new Set(s); for (const id of ruleIds) if (e.target.checked) n.add(id); else n.delete(id); return n; })}
             aria-label={t('Select all in {area}', { area: g.title })}
           />
-        ) : <span className="inbox-tick-slot" />}
+        ) : null}
         <button className="inbox-group-toggle" aria-expanded={open} onClick={() => fold(g.id)}>
-          <Icon name="chevron" size={13} />
+          {g.section === 'new' ? null : <Icon name="chevron" size={13} />}
           <span className="inbox-group-name">{g.title}</span>
           <span className={`count${g.section === 'clash' || g.section === 'unfollowed' ? ' warn' : g.section === 'covered' || g.section === 'stale' || g.section === 'waiting' ? ' quiet' : ''}`}>{g.items.length}</span>
+          {g.section === 'new' ? <Icon name="chevron" size={13} /> : null}
         </button>
         {g.section === 'covered' && open ? <button className="ghost sm" onClick={() => setConfirm('merge')}>{t('Merge all {n}', { n: covered.length })}</button> : null}
       </div>
