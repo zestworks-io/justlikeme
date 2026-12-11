@@ -22,6 +22,7 @@ const PATHS: Record<string, ReactNode> = {
   check: <><path d="m3 8.5 3.2 3L13 4.5" /></>,
   quote: <><path d="M3 7.5h3v3.5H3V7.5Zm0 0C3 5.5 4 4.3 5.8 4M9.5 7.5h3v3.5h-3V7.5Zm0 0c0-2 1-3.2 2.8-3.5" /></>,
   chevron: <><path d="m4 6 4 4 4-4" /></>,
+  keyboard: <><rect x="1.5" y="4" width="13" height="8" rx="1.5" /><path d="M4 6.5h.01M6.5 6.5h.01M9 6.5h.01M11.5 6.5h.01M5 9.5h6" /></>,
   plus: <><path d="M8 3v10M3 8h10" /></>,
   search: <><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></>,
   pencil: <><path d="M10.5 2.5 13.5 5.5 5.5 13.5H2.5V10.5Z" /><path d="M9 4l3 3" /></>,

@@ -80,6 +80,8 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
   const [sel, setSel] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   /** On a wide window the detail pane can be closed for a full-width list; selecting a row opens it again. */
+  /** The keyboard shortcuts, listed under the bar (the button beside the view switch, or ?). */
+  const [keysOpen, setKeysOpen] = useState(false);
   const [paneClosed, setPaneClosed] = useState(() => {
     try {
       return localStorage.getItem('jlm-inbox-pane') === 'closed';
@@ -249,7 +251,8 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
   useEffect(() => {
     const onPageKey = (e: globalThis.KeyboardEvent) => {
       const at = document.activeElement;
-      if (at && at !== document.body) return;
+      // Not a key the list has already handled (a toggle such as ? would otherwise flip twice).
+      if (e.defaultPrevented || (at && at !== document.body)) return;
       if (e.key.startsWith('Arrow') || document.querySelector('[aria-modal="true"]')) return;
       keyRef.current(e as never);
     };
@@ -374,6 +377,8 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
     else if (k === 'r' && target) void decide([target.id], 'reject');
     else if ((k === 'a' || k === 'r') && current?.kind === 'playbook') void decidePlaybook(current.s, k === 'a' ? 'accept' : 'reject');
     else if (k === 'x' && target && current?.kind === 'rule' && current.section === 'new') pick(target.id, !picked.has(target.id));
+    else if (k === '?') setKeysOpen((o) => !o);
+    else if (k === 'escape' && keysOpen) setKeysOpen(false);
     else if (k === 'escape' && !paneClosed) showPane(false);
     else if (k === 'enter' && current) {
       showPane(true);
@@ -605,8 +610,27 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
                   {' · '}<button type="button" className="link" onClick={() => setShowAll(true)}>{t('Show all {n}', { n: decisions })}</button>
               </p>
             )}
-              <Segmented<View> name={t('Arrange the Inbox')} value={view} options={[['category', t('By category')], ['time', t('Newest first')]]} onChange={setView} />
+              <div className="inbox-bar-end">
+                <button type="button" className={`quiet sm inbox-keys-toggle${keysOpen ? ' on' : ''}`} aria-expanded={keysOpen} aria-controls="inbox-keys" onClick={() => setKeysOpen((o) => !o)} title={t('Keyboard shortcuts (?)')}>
+                  <Icon name="keyboard" size={15} />{t('Shortcuts')}
+                </button>
+                <Segmented<View> name={t('Arrange the Inbox')} value={view} options={[['category', t('By category')], ['time', t('Newest first')]]} onChange={setView} />
+              </div>
             </div>
+            {keysOpen ? (
+              <div className="inbox-keys" id="inbox-keys" role="region" aria-label={t('Keyboard shortcuts')}>
+                <dl>
+                  <div><dt><kbd>J</kbd><kbd>↓</kbd></dt><dd>{t('Next item')}</dd></div>
+                  <div><dt><kbd>K</kbd><kbd>↑</kbd></dt><dd>{t('Previous item')}</dd></div>
+                  <div><dt><kbd>Enter</kbd></dt><dd>{t('Open it in the panel')}</dd></div>
+                  <div><dt><kbd>Esc</kbd></dt><dd>{t('Close the panel')}</dd></div>
+                  <div><dt><kbd>A</kbd></dt><dd>{t('Accept the rule, or create the playbook')}</dd></div>
+                  <div><dt><kbd>R</kbd></dt><dd>{t('Reject the rule, or turn down the playbook')}</dd></div>
+                  <div><dt><kbd>X</kbd></dt><dd>{t('Tick a new rule, to decide several at once')}</dd></div>
+                  <div><dt><kbd>?</kbd></dt><dd>{t('Show or hide these shortcuts')}</dd></div>
+                </dl>
+              </div>
+            ) : null}
             {/* A decision from a row or a key has no box of its own to show what went wrong. */}
             {error && !selected.length && confirm !== 'merge' ? <p className="error" role="alert">{error}</p> : null}
             {groups.map((g, gi) => (

@@ -1108,3 +1108,12 @@ button.review-reject:hover:not(:disabled), button.act-reject:hover:not(:disabled
 .inbox-group-head.bare > .inbox-group-toggle > .count { margin-left: -0.1rem; }
 .inbox-row-meta .inbox-kind { color: var(--ink-2); font-weight: 500; }
 .inbox-row-meta time { white-space: nowrap; }
+/* Keyboard shortcuts: a button beside the view switch (or ?) lists them under the bar. */
+.inbox-bar-end { display: flex; align-items: center; gap: 0.5rem; }
+.inbox-keys-toggle { color: var(--ink-2); }
+.inbox-keys-toggle.on { color: var(--ink); background: var(--hover); }
+.inbox-keys { margin: 0 0 0.75rem; padding: 0.7rem 0.9rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--sunken); font-size: var(--fs-sm); }
+.inbox-keys dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: 0.4rem 1.25rem; }
+.inbox-keys dl > div { display: flex; align-items: baseline; gap: 0.6rem; }
+.inbox-keys dt { flex: none; width: 4.4rem; display: flex; gap: 0.2rem; }
+.inbox-keys dd { margin: 0; color: var(--ink-2); }

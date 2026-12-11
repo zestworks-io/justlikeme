@@ -165,6 +165,24 @@ describe('Inbox: a list in groups beside the selected item', () => {
     await waitFor(() => expect(posts()).toEqual([['d1', 'accept'], ['d1', 'reject']]));
   });
 
+  it('the keyboard shortcuts are listed from a button beside the view switch, or with ?; Esc hides them first', async () => {
+    setup({ pending: [c('d1', 'design')] });
+    await screen.findByRole('region', { name: 'Inbox items' });
+    expect(screen.queryByRole('region', { name: 'Keyboard shortcuts' })).toBeNull();
+    const toggle = screen.getByRole('button', { name: 'Shortcuts' });
+    fireEvent.click(toggle);
+    const keys = screen.getByRole('region', { name: 'Keyboard shortcuts' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(within(keys).getByText('Next item')).toBeTruthy();
+    expect(within(keys).getByText('Accept the rule, or create the playbook')).toBeTruthy();
+    // Esc closes the list before it closes the detail pane.
+    fireEvent.keyDown(within(list()).getByRole('button', { name: 'Rule d1' }), { key: 'Escape' });
+    expect(screen.queryByRole('region', { name: 'Keyboard shortcuts' })).toBeNull();
+    expect(within(detail()).getByTestId('rule-text').textContent).toBe('Rule d1');
+    fireEvent.keyDown(within(list()).getByRole('button', { name: 'Rule d1' }), { key: '?' });
+    expect(screen.getByRole('region', { name: 'Keyboard shortcuts' })).toBeTruthy();
+  });
+
   it('a new rule can be decided from its row, or several ticked and decided together', async () => {
     setup({ pending: [c('d1', 'design'), c('d2', 'design'), c('d3', 'design'), c('comb', 'design', { combines: ['m1'] }), c('m1', 'design', { relatedTo: 'comb' })] });
     await screen.findByRole('region', { name: 'Inbox items' });
