@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { openDb, type Db } from '../src/db.js';
-import { review } from '../src/distill/review.js';
-import { listCandidates } from '../src/distill/extract.js';
+import { dismissedCandidates, restore, review } from '../src/distill/review.js';
+import { expireCandidates, listCandidates, rejectedTexts } from '../src/distill/extract.js';
 import { batches, learnCounts } from '../src/distill/batch.js';
 import type { Rule } from '../src/types.js';
 
@@ -50,6 +50,47 @@ describe('review', () => {
     expect(review(db, 'c1', { kind: 'reject' }, upsert)).toBeNull();
     expect(listCandidates(db)[0].status).toBe('rejected');
     expect(saved).toHaveLength(0);
+  });
+
+  it('dismiss ("Not now") sets a combined rule aside with its members, teaches nothing, and restores', () => {
+    db.prepare(`UPDATE candidates SET combines = '["c2"]' WHERE id = 'c1'`).run();
+    db.prepare(
+      `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, related_to, created_at, updated_at)
+       VALUES ('c2', 'release', 'rule', 'global', 'short release notes', '["e1"]', 0.4, 'pending', 'c1', 'x', 'x')`,
+    ).run();
+    expect(review(db, 'c1', { kind: 'dismiss' }, upsert)).toBeNull();
+    expect(listCandidates(db, 'pending')).toEqual([]);
+    expect(saved).toHaveLength(0);
+    // Not a rejection: learning is not told to avoid it.
+    expect(rejectedTexts(db)).toEqual([]);
+    // Listed once, by the combined rule; its member comes back with it.
+    expect(dismissedCandidates(db).map((c) => c.id)).toEqual(['c1']);
+    expect(restore(db, 'c1')).toBe(true);
+    expect(listCandidates(db, 'pending').map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+    expect(restore(db, 'c1')).toBe(false);
+  });
+
+  it('dismissing an older same-habit group\'s lead leaves its members (as reject does); each is listed and restored alone', () => {
+    db.prepare(
+      `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, related_to, created_at, updated_at)
+       VALUES ('c2', 'release', 'rule', 'global', 'short release notes', '["e1"]', 0.4, 'pending', 'c1', 'x', 'x')`,
+    ).run();
+    review(db, 'c1', { kind: 'dismiss' }, upsert);
+    expect(listCandidates(db, 'pending').map((c) => c.id)).toEqual(['c2']);
+    review(db, 'c2', { kind: 'dismiss' }, upsert);
+    expect(dismissedCandidates(db).map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+    restore(db, 'c1');
+    expect(listCandidates(db, 'pending').map((c) => c.id)).toEqual(['c1']);
+  });
+
+  it('a restored suggestion counts as suggested now, so the Inbox expiry does not clear it straight away', () => {
+    // Suggested, and last said, long ago: left pending, it would expire.
+    db.prepare(`UPDATE candidates SET created_at = '2026-01-01T00:00:00.000Z'`).run();
+    db.prepare(`UPDATE evidence SET ts = '2026-01-01T00:00:00.000Z'`).run();
+    review(db, 'c1', { kind: 'dismiss' }, upsert);
+    restore(db, 'c1');
+    expect(expireCandidates(db, 30, new Date())).toBe(0);
+    expect(listCandidates(db, 'pending').map((c) => c.id)).toEqual(['c1']);
   });
 
   it('accepting a promotion of an existing rule keeps the rule id', () => {

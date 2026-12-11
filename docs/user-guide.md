@@ -62,8 +62,8 @@ The Inbox holds everything that needs a decision, most important first:
 - **Not followed:** you said an applied rule again in two or more sessions, so your agent isn't following it. Take
   the firmer wording offered, make it a red line, or keep watching.
 - **New rules**, grouped by playbook. Each shows the quote it came from and how many times you said it.
-- Folded at the bottom: suggestions an accepted rule already covers, rules that may be stale, and things you said
-  three times or fewer (they wait for more mentions).
+- Folded at the bottom: suggestions an accepted rule already covers, rules that may be stale, and things you haven't
+  said often enough yet (they wait for more mentions: 4 by default, set in Settings → Learning).
 
 With more than 10 decisions waiting, they come **10 at a time**. The sidebar badge counts what is left of this
 batch, and *Show all* lists everything.
@@ -72,13 +72,15 @@ batch, and *Show all* lists everything.
 
 Select a row to see it in full on the right. From there you can:
 
-- **Accept** it as it is, **Edit** the wording first, or **Reject** it (a rejected rule is never suggested again).
+- **Accept** it as it is, **Edit** the wording first, or **Reject** it: it's wrong, and it is never suggested again.
+- Not sure yet? **Not now** hides it without teaching anything. If you keep saying it, it is suggested again; until
+  then it waits, folded, under **Skipped** at the bottom of the Inbox, where you can put it back.
 - Change its **scope**: all projects, a platform (iOS, Android…), or one project. You can also limit it to files,
   such as `packages/ui/**`.
 - Move it to another **playbook**, or open its **quotes** to see exactly what you said.
 
-Keyboard: <kbd>J</kbd> / <kbd>K</kbd> move, <kbd>A</kbd> accepts, <kbd>R</kbd> rejects, <kbd>X</kbd> ticks a row so you
-can accept or reject several together. On a suggested playbook, <kbd>A</kbd> creates it and <kbd>R</kbd> declines it.
+Keyboard: <kbd>J</kbd> / <kbd>K</kbd> move, <kbd>A</kbd> accepts, <kbd>S</kbd> is *Not now*, <kbd>R</kbd> rejects,
+<kbd>X</kbd> ticks a row so you can accept, set aside or reject several together. On a suggested playbook, <kbd>A</kbd> creates it and <kbd>R</kbd> declines it.
 
 Rather not review this batch? **Decide for me** decides it once. To never review, set Settings → Learning → *Review
 suggestions* to *Decide for me*. Contradictions and stale rules still wait for you. So does any suggestion with a link,
@@ -190,6 +192,7 @@ wrote them in), and the open-source licenses.
 | Catch up on learning when the computer wakes up | A missed run happens once, not once per missed hour. | On |
 | Learn from my GitHub review comments | Reads the review comments you wrote, through your own `gh` login. | On |
 | Review suggestions | *I review them*, or *Decide for me*. | I review them |
+| Suggest a rule after you have said it | Fewer mentions is sooner but noisier. Red lines are suggested the first time. | 4 times |
 | Clear undecided suggestions after | Ones nothing new was said about. | 30 days |
 | Clear Activity after | This month's runs always stay. | 90 days |
 

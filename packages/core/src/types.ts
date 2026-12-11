@@ -99,8 +99,12 @@ export interface Candidate {
   text: string;
   evidenceIds: string[];
   confidence: number;
-  /** `expired`: left undecided in the Inbox for config inboxExpiryDays with nothing new said about it (expireCandidates). */
-  status: 'pending' | 'accepted' | 'rejected' | 'expired';
+  /**
+   * `expired`: left undecided in the Inbox for config inboxExpiryDays with nothing new said about it (expireCandidates).
+   * `dismissed`: the developer chose "Not now". Unlike `rejected` it teaches nothing: it can be restored, and if the
+   * habit comes up again it is suggested afresh.
+   */
+  status: 'pending' | 'accepted' | 'rejected' | 'expired' | 'dismissed';
   /** A pending candidate it disagrees with (shown as a pair), or an accepted rule it contradicts (a warning). */
   conflictsWith?: string;
   /** Says roughly what this other pending candidate says (same habit, maybe another type); shown together, never merged. */

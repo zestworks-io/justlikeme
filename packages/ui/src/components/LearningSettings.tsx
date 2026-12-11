@@ -153,6 +153,12 @@ export function LearningSettings({ cfg, put, status, refreshStatus }: { cfg: Con
             </div>
           </div>
         </div>
+        <Row id="set-quotes" label={t('Suggest a rule after you have said it')} help={t('Fewer is sooner but noisier. Red lines are suggested the first time.')}>
+          <Select id="set-quotes" value={String(cfg.minQuotes ?? 4)} onChange={(v) => {
+            const minQuotes = Number(v);
+            void put({ minQuotes }, (c) => ({ ...c, minQuotes }));
+          }} options={[...new Set([1, 2, 3, 4, 5, 6, 8, 10, cfg.minQuotes ?? 4])].sort((a, b) => a - b).map((n) => [String(n), n === 1 ? t('Once') : t('{n} times', { n })] as const)} />
+        </Row>
         <Row id="set-expiry" label={t('Clear undecided suggestions after')} help={t("Only ones nothing new was said about. If it comes up again, it's suggested again.")}>
           <Select id="set-expiry" value={String(cfg.inboxExpiryDays ?? 30)} onChange={(v) => {
             const inboxExpiryDays = Number(v);

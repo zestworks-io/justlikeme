@@ -619,6 +619,7 @@ ol.list { list-style: none; padding: 0; margin: 0; counter-reset: n; }
 .bulk-bar { position: sticky; bottom: 0.75rem; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.6rem 0.8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); box-shadow: 0 6px 20px rgb(0 0 0 / 0.12); }
 .bulk-bar .confirm, .bulk-bar > div { flex: 1; }
 .bulk-count { font-weight: 600; margin-right: auto; }
+.bulk-bar .bulk-clear { padding: 0.3rem; }
 .count.quiet { background: transparent; color: var(--ink-3); box-shadow: inset 0 0 0 1px var(--line); }
 /* Covered suggestions: one compact row each, the rule it falls under beneath it. */
 .covered-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
@@ -999,6 +1000,14 @@ button.review-accept:hover:not(:disabled), button.act-accept:hover:not(:disabled
 }
 button.review-reject, button.act-reject { background: var(--raised); color: var(--red); border-color: var(--line-2); }
 button.review-reject:hover:not(:disabled), button.act-reject:hover:not(:disabled) { opacity: 1; background: var(--red-soft); border-color: var(--red); }
+/* "Not now" (and Restore, in Skipped) is the quiet one: plain grey, no colour of its own, so it never reads as Reject. */
+button.act-skip, button.act-restore { background: var(--raised); color: var(--ink-2); border-color: var(--line-2); }
+button.act-skip:hover:not(:disabled), button.act-restore:hover:not(:disabled) { opacity: 1; background: var(--hover); color: var(--ink); }
+.inbox-skipped-only { max-width: 32rem; margin-top: 1rem; }
+.inbox-skipped-only .inbox-row-acts { opacity: 1; }
+.skipped-card { padding: 1rem 1.1rem; display: grid; gap: 0.6rem; }
+.skipped-card .rule-text { margin: 0; }
+.skipped-card .muted { margin: 0; font-size: 0.85rem; }
 .inbox-row-acts { gap: 0.3rem; }
 .inbox-row-acts button { padding: 0.3rem; border-radius: 6px; }
 

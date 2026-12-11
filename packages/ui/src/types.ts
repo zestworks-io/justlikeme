@@ -27,7 +27,9 @@ export interface Candidate {
   /** How many quotes back it (the Inbox list). */
   evidenceCount?: number;
   confidence: number;
-  status: 'pending' | 'accepted' | 'rejected';
+  status: 'pending' | 'accepted' | 'rejected' | 'dismissed';
+  /** When it was set aside with "Not now" (the Inbox's Skipped group). */
+  dismissedAt?: string;
   conflictsWith?: string;
   /** Pending candidate this one says roughly the same as (a same-habit group, anchored on that one). */
   relatedTo?: string;
@@ -149,6 +151,8 @@ export interface Config {
   extractModel?: string;
   /** Most learning may use in a month, as the agent estimates it in US dollars; empty: no limit. */
   monthlyBudgetUsd?: number;
+  /** Quotes a suggestion needs before the Inbox asks about it (red lines and promotions excepted); default 4. */
+  minQuotes?: number;
   /** Undecided suggestions with nothing new said about them leave the Inbox after this many days; 0: never. */
   inboxExpiryDays?: number;
   /** Days Activity is kept (0: kept); this month's always stays. */

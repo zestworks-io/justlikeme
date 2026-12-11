@@ -44,6 +44,20 @@ describe('rule health in core', () => {
     expect(core.ruleHealth().notFollowed).toEqual([]);
   });
 
+  it('a restatement waiting for more quotes still counts as saying the rule again, whatever the quote bar', async () => {
+    store.upsert({ ...rule, evidenceIds: ['e1'] });
+    // e2 backs only a one-quote suggestion that restates the rule: below the quote bar, so it waits.
+    db.prepare(
+      `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, similar_to, created_at, updated_at)
+       VALUES ('c1', 'testing-mobile', 'rule', 'global', 'Test in the simulator first', '["e2"]', 0.5, 'pending', 'r1', 'x', 'x')`,
+    ).run();
+    await core.apply();
+    expect(core.candidates().waiting.map((c) => c.id)).toEqual(['c1']);
+    expect(core.ruleHealth().notFollowed).toMatchObject([{ ruleId: 'r1', sessions: 2 }]);
+    core.putConfig({ minQuotes: 1 });
+    expect(core.ruleHealth().notFollowed).toMatchObject([{ ruleId: 'r1', sessions: 2 }]);
+  });
+
   it('keep watching and delete clear the flag; unknown rules are 404', async () => {
     await core.apply();
     core.keepWatching('r1');

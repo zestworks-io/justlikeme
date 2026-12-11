@@ -476,7 +476,7 @@ export function expireCandidates(db: Db, days: number, now: Date): number {
   return old.length;
 }
 
-/** How many quotes a suggestion needs before it is shown for review. */
+/** How many quotes a suggestion needs before it is shown for review, unless config minQuotes says otherwise. */
 export const MIN_QUOTES = 4;
 
 /**
@@ -484,8 +484,8 @@ export const MIN_QUOTES = 4;
  * standard from a passing remark. It is not lost; when a later scan merges more evidence into it, it comes back on its
  * own. Promotions and red lines (one warning about irreversible harm is enough) always show.
  */
-export const isWaiting = (c: Pick<StoredCandidate, 'evidenceIds' | 'promotionOf' | 'type'>): boolean =>
-  !c.promotionOf && c.type !== 'redline' && c.evidenceIds.length < MIN_QUOTES;
+export const isWaiting = (c: Pick<StoredCandidate, 'evidenceIds' | 'promotionOf' | 'type'>, minQuotes = MIN_QUOTES): boolean =>
+  !c.promotionOf && c.type !== 'redline' && c.evidenceIds.length < minQuotes;
 
 export function listCandidates(db: Db, status?: Candidate['status']): StoredCandidate[] {
   const rows = status

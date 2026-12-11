@@ -69,6 +69,24 @@ describe('decide for me', () => {
     expect(listRuns(db, 5, 'auto-review')).toHaveLength(1);
   });
 
+  it('leaves the members of a combined rule still waiting for quotes: never counted or accepted on their own', async () => {
+    db.prepare("DELETE FROM candidates").run();
+    const add = (id: string, evidence: string, rel: string | null, combines: string | null) =>
+      db.prepare(
+        `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, created_at, updated_at, related_to, combines)
+         VALUES (?, 'workstyle', 'rule', 'global', ?, ?, 0.7, 'pending', 'x', 'x', ?, ?)`,
+      ).run(id, `Run the tests before committing ${id}`, evidence, rel, combines);
+    // Two quotes in all: the combined rule waits for more, and each member has only one.
+    add('combo', '["e1","e2"]', null, '["m1","m2"]');
+    add('m1', '["e1"]', 'combo', null);
+    add('m2', '["e2"]', 'combo', null);
+    const c = core.candidates();
+    expect(c.waiting.map((x) => x.id)).toEqual(['combo']);
+    expect((await core.status()).counts).toMatchObject({ pending: 0, waiting: 1 });
+    await core.autoResolve({ now: true });
+    expect(listCandidates(db, 'pending').map((x) => x.id).sort()).toEqual(['combo', 'm1', 'm2']);
+  });
+
   it('decides once on request, whatever the setting', async () => {
     const run = await core.autoResolve({ now: true });
     expect(run?.status).toBe('done');

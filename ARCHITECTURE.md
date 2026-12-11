@@ -45,9 +45,11 @@ into the files each agent reads. There is no JustLikeMe server.
    the JSON, redacts it again, and stores `candidates`. `dedupe.ts` / `merge.ts` fold repeats and spot
    contradictions with accepted rules, `suggest.ts` proposes new playbooks, `review.ts` decides the inbox when you
    chose *Decide for me*.
-4. **Inbox** (the `candidates` table, `ui/src/pages/Inbox.tsx`): you accept, edit, rescope or reject. Accepted rules
-   go into a playbook: a Markdown file in `playbooks/` (`core/src/playbooks/store.ts`), with per-rule metadata in
-   `rules_meta`. Rejections are kept so they are never suggested again.
+4. **Inbox** (the `candidates` table, `ui/src/pages/Inbox.tsx`): you accept, edit, rescope, reject, or set aside with
+   *Not now*. Accepted rules go into a playbook: a Markdown file in `playbooks/` (`core/src/playbooks/store.ts`), with
+   per-rule metadata in `rules_meta`. Rejections are kept so they are never suggested again. *Not now* (status
+   `dismissed`) teaches nothing: like an expired suggestion it blocks nothing, and it can be restored from the Inbox's
+   Skipped group.
 5. **Apply** (`core/src/apply/`): plans every change as a diff (marked blocks in `~/.claude/CLAUDE.md`,
    `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`, project files, path-limited
    rule files, skills), backs up what it replaces, writes, and records an apply id for undo. Skills are generated
@@ -62,7 +64,8 @@ Activity older than `activityRetentionDays` once a day (this month's runs are ke
 Reading history (most calls) uses `extractModel`, else `model`, else a cheaper default per agent (`READ_MODEL`:
 Sonnet for Claude Code); combining and reviewing use `model`. An optional `monthlyBudgetUsd` stops model calls once the
 month's estimated cost reaches it, and suggestions left undecided `inboxExpiryDays` with nothing new said leave the
-Inbox (status `expired`).
+Inbox (status `expired`). A suggestion backed by fewer than `minQuotes` quotes (default 4; red lines and promotions
+excepted) waits for more mentions instead of being asked about.
 
 ## Where data lives
 

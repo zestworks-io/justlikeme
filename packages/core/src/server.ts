@@ -36,7 +36,7 @@ function parseAction(b: unknown): ReviewAction {
   const resolve: { resolve?: Resolve } = a?.resolve === 'replace' || a?.resolve === 'keep-both' ? { resolve: a.resolve } : {};
   if (a?.resolve !== undefined && !resolve.resolve) throw new CoreError(400, 'invalid review action');
   if (a?.kind === 'accept') return { kind: a.kind, ...resolve };
-  if (a?.kind === 'reject') return { kind: a.kind };
+  if (a?.kind === 'reject' || a?.kind === 'dismiss') return { kind: a.kind };
   if (a?.kind === 'edit' && typeof a.text === 'string' && a.text.trim()) return { kind: 'edit', text: a.text, ...resolve };
   if (a?.kind === 'scope' && typeof a.scope === 'string' && validScope(a.scope)) {
     if (a.paths === undefined) return { kind: 'scope', scope: a.scope as Scope };
@@ -148,9 +148,11 @@ function routes(core: Core): [string, RegExp, Handler][] {
         // The list carries how many quotes each has; a card asks for their ids when it shows them (below).
         const { pending, waiting, conflicts } = core.candidates({ quotes: true });
         const slim = <C extends { evidenceIds: string[] }>({ evidenceIds, ...c }: C) => ({ ...c, evidenceCount: evidenceIds.length });
-        return { pending: pending.map(slim), waiting: waiting.map(slim), conflicts };
+        return { pending: pending.map(slim), waiting: waiting.map(slim), conflicts, dismissed: core.dismissed().map(slim) };
       },
     ],
+    // "Not now" undone: the suggestion comes back to the Inbox as it was.
+    ['POST', /^\/api\/candidates\/([^/]+)\/restore$/, (_r, [id]) => (core.restoreCandidate(id), { ok: true })],
     ['GET', /^\/api\/candidates\/([^/]+)\/evidence-ids$/, (_r, [id]) => ({ ids: core.candidateEvidenceIds(id) })],
     ['POST', /^\/api\/candidates\/([^/]+)$/, (_r, [id], b) => ({ rule: core.review(id, parseAction(b)) })],
     ['GET', /^\/api\/playbooks$/, () => core.playbooks()],

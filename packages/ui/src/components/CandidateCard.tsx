@@ -85,7 +85,7 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
     });
   };
 
-  /** A accept, E edit, R reject, J/K or the arrow keys move between rows; only when the row itself has focus. */
+  /** A accept, E edit, S not now, R reject, J/K or the arrow keys move between rows; only when the row itself has focus. */
   function onKey(e: KeyboardEvent<HTMLElement>) {
     if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey || busy || editing || merged !== null) return;
     const k = e.key.toLowerCase();
@@ -96,6 +96,7 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
     // A suggestion that contradicts an accepted rule is accepted only through its warning (replace or keep both).
     if (k === 'a' && !c.conflictsRule) void act({ kind: 'accept' });
     else if (k === 'e') setEditing(true);
+    else if (k === 's') void act({ kind: 'dismiss' });
     else if (k === 'r') void act({ kind: 'reject' });
     else if (k === 'j' || k === 'arrowdown') move(1);
     else if (k === 'k' || k === 'arrowup') move(-1);
@@ -110,7 +111,7 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
       tabIndex={0}
       data-review=""
       aria-label={`${TYPE_LABEL[c.type]}: ${c.text}`}
-      aria-keyshortcuts="A E R J K"
+      aria-keyshortcuts="A E S R J K"
       onKeyDown={onKey}
     >
       <div className="review-main">
@@ -200,7 +201,8 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
           ) : null}
           {c.conflictsRule ? null : <button className={`ghost sm ${keepOnly ? '' : 'review-accept'}`} disabled={busy} onClick={() => act({ kind: 'accept' })}>{t('Accept')}</button>}
           <button className="ghost sm" disabled={busy} onClick={() => setEditing(true)}>{t('Edit')}</button>
-          <button className="ghost sm review-reject" disabled={busy} onClick={() => act({ kind: 'reject' })}>{t('Reject')}</button>
+          <button className="quiet sm review-skip" disabled={busy} onClick={() => act({ kind: 'dismiss' })} title={t('Not now (S): hide it; it comes back if you keep saying it')}>{t('Not now')}</button>
+          <button className="ghost sm review-reject" disabled={busy} onClick={() => act({ kind: 'reject' })} title={t("Reject (R): it's wrong; never suggested again")}>{t('Reject')}</button>
         </div>
       ) : null}
       {/* Inline, under the decision buttons: read why while the rule and Accept stay in view. */}

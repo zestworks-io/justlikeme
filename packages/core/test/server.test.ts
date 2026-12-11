@@ -84,6 +84,19 @@ describe('server', () => {
     expect(r.headers.get('access-control-allow-headers')).toContain('x-jlm-token');
   });
 
+  it('"Not now" sets a suggestion aside, lists it as dismissed, and restores it', async () => {
+    expect((await api('/api/candidates/c1', { method: 'POST', body: JSON.stringify({ kind: 'dismiss' }) })).status).toBe(200);
+    let list = await (await api('/api/candidates')).json();
+    expect(list.pending).toEqual([]);
+    expect(list.dismissed).toMatchObject([{ id: 'c1', status: 'dismissed', evidenceCount: 4 }]);
+    expect(list.dismissed[0].dismissedAt).toBeTruthy();
+    expect((await api('/api/candidates/c1/restore', { method: 'POST' })).status).toBe(200);
+    list = await (await api('/api/candidates')).json();
+    expect(list.pending.map((c: { id: string }) => c.id)).toEqual(['c1']);
+    expect(list.dismissed).toEqual([]);
+    expect((await api('/api/candidates/c1/restore', { method: 'POST' })).status).toBe(404);
+  });
+
   it('reviews a candidate through the API and the rule lands in the playbook', async () => {
     const list = await (await api('/api/candidates')).json();
     expect(list.pending.map((c: { id: string }) => c.id)).toEqual(['c1']);

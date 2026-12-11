@@ -70,6 +70,11 @@ const ConfigSchema = z.object({
    * it is a share of the plan's usage, not a bill). Empty: no limit. Agents that report no cost (Codex) are not held to it.
    */
   monthlyBudgetUsd: z.number().min(0).max(100_000).optional(),
+  /**
+   * How many quotes a suggestion needs before the Inbox asks about it; fewer, and it waits for more mentions (isWaiting).
+   * Red lines and "use everywhere?" suggestions are always asked.
+   */
+  minQuotes: z.number().int().min(1).max(20).default(4),
   /** Suggestions left undecided this many days, with nothing said about them since, leave the Inbox. 0: never. */
   inboxExpiryDays: z.number().int().min(0).max(365).default(30),
   /** Activity (runs, their logs and outputs) older than this many days is deleted; this month's always stays. 0: kept. */

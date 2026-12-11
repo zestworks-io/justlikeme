@@ -255,6 +255,21 @@ describe('review: candidates waiting for more evidence', () => {
     expect(s.counts).toMatchObject({ pending: 3, waiting: 4 });
   });
 
+  it('the quote bar is a setting: lowering it asks about what waited, at once, and says so', () => {
+    add('one', ['e1'], 0.5);
+    add('two', ['e2', 'e3'], 0.5);
+    expect(core.candidates().waiting.map((x) => x.id).sort()).toEqual(['one', 'two']);
+    const events: unknown[] = [];
+    core.on('event', (e) => events.push(e));
+    core.putConfig({ minQuotes: 2 });
+    expect(core.candidates().pending.map((x) => x.id)).toEqual(['two']);
+    expect(core.candidates().waiting.map((x) => x.id)).toEqual(['one']);
+    expect(events).toContainEqual({ type: 'candidates' });
+    core.putConfig({ minQuotes: 1 });
+    expect(core.candidates().waiting).toEqual([]);
+    expect(() => core.putConfig({ minQuotes: 0 })).toThrow();
+  });
+
   it('lists a conflict pair only when both sides are ready', () => {
     add('ready', ['e1', 'e2', 'e4', 'e5'], 0.7);
     add('held', ['e3'], 0.3, { conflictsWith: 'ready' });

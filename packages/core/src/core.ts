@@ -15,7 +15,7 @@ import { needsReview, notTheirWords } from './distill/validate.js';
 import { ownWords } from './pasted.js';
 import type { Runner } from './runner/ask.js';
 import { conflictPairs, contradicts, mergeCandidates, negated, similar } from './distill/merge.js';
-import { review, type ReviewAction } from './distill/review.js';
+import { dismissedCandidates, restore, review, type ReviewAction } from './distill/review.js';
 import { CoreError } from './errors.js';
 import { folderAccess, foldersSettled, needFolders, onFolderChange } from './folders.js';
 import { estimate, getEvidence } from './evidence.js';
@@ -219,7 +219,7 @@ export class Core extends EventEmitter {
         playbooks: this.playbookSuggestions().length,
         rules: rules.length,
         // Decisions waiting on you, like `pending`; stale rules are not counted (folded in the Inbox, like `covered`).
-        notFollowed: health.notFollowed(this.db, rules, coveredBy(c.pending), this.ruleAgents()).length,
+        notFollowed: this.notFollowedNow(rules, c).length,
       },
       playbooks: playbookDefs(this.db).map(({ id, title, ownTitle }) => ({ id, title, ownTitle })),
       leftOut: this.leftOutRepos(),
@@ -468,7 +468,7 @@ export class Core extends EventEmitter {
     const blocked = this.scheduler.blocked('learn');
     if (blocked) return { ok: false, reason: blocked };
     tx(this.db, () => {
-      this.db.prepare("DELETE FROM candidates WHERE status IN ('pending', 'expired')").run();
+      this.db.prepare("DELETE FROM candidates WHERE status IN ('pending', 'expired', 'dismissed')").run();
       this.db.prepare(`UPDATE evidence SET distilled_at = NULL WHERE kind IN ${LEARNED_KINDS}`).run();
       // The merge passes remember which suggestions they already looked at, and learning which messages failed (the
       // ones set aside are unmarked above and tried again); start them fresh too.
@@ -516,8 +516,9 @@ export class Core extends EventEmitter {
     const all = listCandidates(this.db, 'pending');
     const hidden = foldedUnderCombined(all);
     // Members folded under a combined rule stay in `pending` (the inbox shows them inside it), never in `waiting`.
-    const pending = all.filter((c) => hidden.has(c.id) || !isWaiting(c));
-    const waiting = all.filter((c) => !hidden.has(c.id) && isWaiting(c));
+    const min = this.config.minQuotes;
+    const pending = all.filter((c) => hidden.has(c.id) || !isWaiting(c, min));
+    const waiting = all.filter((c) => !hidden.has(c.id) && isWaiting(c, min));
     const ready = new Set(pending.filter((c) => !hidden.has(c.id)).map((c) => c.id));
     // A pair is shown only when both sides are ready and neither is folded under a combined rule.
     const conflicts = conflictPairs(this.db).map(([a, b]) => [a.id, b.id]).filter((p) => p.every((id) => ready.has(id)));
@@ -544,7 +545,7 @@ export class Core extends EventEmitter {
    */
   attachCovered(): number {
     const c = this.candidates();
-    const folded = foldedUnderCombined(c.pending);
+    const folded = foldedUnderCombined([...c.pending, ...c.waiting]);
     const paired = new Set(c.conflicts.flat());
     const rules = new Map(this.store.list().map((r) => [r.id, r]));
     /** The rule applies wherever the suggestion would: everywhere, or the same place, and limited to no fewer files. */
@@ -570,7 +571,7 @@ export class Core extends EventEmitter {
    * not decisions waiting on you (they only add quotes to that rule): they are counted apart, as `covered`.
    */
   private reviewCounts(c = this.candidates()) {
-    const hidden = foldedUnderCombined(c.pending);
+    const hidden = foldedUnderCombined([...c.pending, ...c.waiting]);
     const inPair = new Set(c.conflicts.flat());
     const units = c.pending.filter((x) => !hidden.has(x.id));
     const covered = units.filter((x) => !inPair.has(x.id) && x.similar && !x.conflictsRule).length;
@@ -607,6 +608,18 @@ export class Core extends EventEmitter {
     }
     this.emit('event', { type: 'candidates' });
     return rule;
+  }
+
+  /** What was set aside with "Not now", newest first, for the Inbox's Skipped group. */
+  dismissed() {
+    return dismissedCandidates(this.db);
+  }
+
+  /** Brings a suggestion set aside with "Not now" back to the Inbox. */
+  restoreCandidate(id: string): void {
+    if (!restore(this.db, id)) throw new CoreError(404, 'no such skipped suggestion');
+    this.changed();
+    this.emit('event', { type: 'candidates' });
   }
 
   /** A project scope becomes a write target (CLAUDE.local.md): only repos the user worked in, named by their root. */
@@ -893,7 +906,16 @@ export class Core extends EventEmitter {
   /** Applied rules the user keeps saying again, and scoped rules that went stale. */
   ruleHealth(): { notFollowed: health.NotFollowed[]; stale: health.Stale[] } {
     const rules = this.store.list();
-    return { notFollowed: health.notFollowed(this.db, rules, coveredBy(this.candidates().pending), this.ruleAgents()), stale: health.stale(this.db, rules, this.repos(), this.clock()) };
+    return { notFollowed: this.notFollowedNow(rules), stale: health.stale(this.db, rules, this.repos(), this.clock()) };
+  }
+
+  /**
+   * Applied rules said again (health.notFollowed), for rule health and the status count alike. A suggestion restating
+   * a rule counts however few quotes it has: the waiting ones too, so the quote bar (config minQuotes) never changes
+   * which rules show as not followed.
+   */
+  private notFollowedNow(rules: Rule[], c = this.candidates()): health.NotFollowed[] {
+    return health.notFollowed(this.db, rules, coveredBy([...c.pending, ...c.waiting]), this.ruleAgents());
   }
 
   /** The session sources of the agents the user gives rules to: only their sessions say whether rules are followed. */
@@ -1097,10 +1119,13 @@ export class Core extends EventEmitter {
     const next = mergeConfig(this.config, patch);
     const nowAuto = next.review === 'auto' && this.config.review !== 'auto';
     const keepFor = next.activityRetentionDays !== this.config.activityRetentionDays;
+    const bar = next.minQuotes !== this.config.minQuotes;
     this.config = next;
     // A shorter time to keep Activity applies now, not at tomorrow's clean-up.
     if (keepFor) this.pruneActivity(true);
     this.changed();
+    // A new quote bar moves suggestions between the Inbox and "waiting": the Inbox and its count follow at once.
+    if (bar) this.emit('event', { type: 'candidates' });
     // Switched to "decide for me": the Inbox is decided now, not at the next learning run.
     if (nowAuto) void this.autoResolve().catch(() => undefined);
     if (this.persist) saveConfig(next);
@@ -1205,7 +1230,7 @@ export class Core extends EventEmitter {
         // checked as each one's turn comes: it may have been settled meanwhile (a combined rule accepted, the user
         // deciding), and a rule accepted earlier in this pass may now cover it or contradict it (as againstRules).
         const c = this.candidates();
-        const folded = foldedUnderCombined(c.pending);
+        const folded = foldedUnderCombined([...c.pending, ...c.waiting]);
         const paired = new Set(c.conflicts.flat());
         const queue = c.pending
           .filter((x) => !tried.has(x.id) && !folded.has(x.id) && !paired.has(x.id) && !x.conflictsRule)
@@ -1332,7 +1357,11 @@ function coveredBy(pending: { similar?: { id: string }; evidenceIds: string[] }[
   return out;
 }
 
-/** Pending candidates folded under a pending combined rule: reviewed through it, so not counted on their own. */
+/**
+ * Pending candidates folded under a pending combined rule: reviewed through it, so not counted on their own. Give it every pending suggestion, the
+ * waiting ones too: a combined rule with too few quotes waits (isWaiting), while its members are listed in `pending`
+ * (listCandidatesNow), and must not be counted, decided or shown as rules of their own.
+ */
 function foldedUnderCombined(pending: StoredCandidate[]): Set<string> {
   const combined = new Set(pending.filter((c) => c.combines).map((c) => c.id));
   return new Set(pending.filter((c) => c.relatedTo && combined.has(c.relatedTo)).map((c) => c.id));

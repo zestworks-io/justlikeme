@@ -1,7 +1,7 @@
 import { tx, type Db } from '../db.js';
 import { recordEditEvidence } from '../evidence.js';
 import type { DomainId, Rule, Scope } from '../types.js';
-import { rowToCandidate } from './extract.js';
+import { rowToCandidate, type StoredCandidate } from './extract.js';
 import { settleFamily } from './families.js';
 import { FALLBACK, isPlaybook } from '../playbooks/registry.js';
 import { normalizePaths, redundantScope } from '../playbooks/scope.js';
@@ -26,7 +26,13 @@ export type ReviewAction =
   | { kind: 'scope'; scope: Scope; paths?: string[] | null }
   /** Files the suggestion under another playbook (a combined rule takes what it was written from along). */
   | { kind: 'domain'; domain: DomainId }
+  /** Wrong: never suggested again (rejectedTexts, dedupe). */
   | { kind: 'reject' }
+  /**
+   * "Not now": leaves the Inbox (a combined rule with what it was written from) and teaches nothing. Like an expired suggestion it
+   * blocks nothing, so the habit is suggested afresh if it comes up again; `restore` brings it back as it was.
+   */
+  | { kind: 'dismiss' }
   /**
    * Same as this accepted rule: its quotes go to the rule and the suggestion goes away. With `text`, the rule is also
    * rewritten to it (the developer merged the two wordings). Core.review does the rule side.
@@ -34,6 +40,38 @@ export type ReviewAction =
   | { kind: 'attach'; ruleId: string; text?: string }
   /** Not the same as this accepted rule: stop suggesting it. */
   | { kind: 'not-similar'; ruleId: string };
+
+/**
+ * Brings a suggestion set aside with "Not now" back to the Inbox, with what was folded under it (a combined rule's
+ * members). It counts as suggested now, so the Inbox's expiry (expireCandidates) does not clear it again at the next
+ * learning run. Returns whether there was one to restore.
+ */
+export function restore(db: Db, id: string): boolean {
+  const ts = new Date().toISOString();
+  return tx(db, () => {
+    const row = db.prepare("SELECT combines FROM candidates WHERE id = ? AND status = 'dismissed'").get(id) as { combines: string | null } | undefined;
+    if (!row) return false;
+    const set = "SET status = 'pending', created_at = ?, updated_at = ?";
+    db.prepare(`UPDATE candidates ${set} WHERE id = ?`).run(ts, ts, id);
+    if (row.combines) db.prepare(`UPDATE candidates ${set} WHERE related_to = ? AND status = 'dismissed'`).run(ts, ts, id);
+    return true;
+  });
+}
+
+/**
+ * The suggestions set aside with "Not now", newest first, at most `limit`. A combined rule's members are restored
+ * with it, so they are not listed.
+ */
+export function dismissedCandidates(db: Db, limit = 50): (StoredCandidate & { dismissedAt: string })[] {
+  const rows = db
+    .prepare(
+      `SELECT c.* FROM candidates c LEFT JOIN candidates p ON p.id = c.related_to AND p.id <> c.id
+       WHERE c.status = 'dismissed' AND NOT (p.status IS 'dismissed' AND p.combines IS NOT NULL)
+       ORDER BY c.updated_at DESC, c.rowid DESC LIMIT ?`,
+    )
+    .all(limit) as (Record<string, unknown> & { updated_at: string })[];
+  return rows.map((r) => ({ ...rowToCandidate(r as never), dismissedAt: r.updated_at }));
+}
 
 export function review(db: Db, id: string, action: ReviewAction, upsert: (rule: Rule) => void): Rule | null {
   const row = db.prepare("SELECT * FROM candidates WHERE id = ? AND status = 'pending'").get(id);
@@ -46,6 +84,15 @@ export function review(db: Db, id: string, action: ReviewAction, upsert: (rule: 
       db.prepare("UPDATE candidates SET status = 'rejected', updated_at = ? WHERE id = ?").run(ts, id);
       // Rejecting a combined rule brings back the suggestions it stood for, to review one by one.
       if (c.combines) db.prepare("UPDATE candidates SET related_to = NULL, updated_at = ? WHERE related_to = ? AND status = 'pending'").run(ts, id);
+    });
+    return null;
+  }
+  if (action.kind === 'dismiss') {
+    tx(db, () => {
+      db.prepare("UPDATE candidates SET status = 'dismissed', updated_at = ? WHERE id = ?").run(ts, id);
+      // A combined rule's members are shown only through it, so they go with it. An older same-habit group's members
+      // are not (as for reject): they were shown beside it, and stay, unfolded later (families.ts).
+      if (c.combines) db.prepare("UPDATE candidates SET status = 'dismissed', updated_at = ? WHERE related_to = ? AND status = 'pending'").run(ts, id);
     });
     return null;
   }

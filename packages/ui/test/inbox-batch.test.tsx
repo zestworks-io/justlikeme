@@ -84,6 +84,16 @@ describe('Inbox: ten at a time', () => {
     expect(badgeCount(currentBatch(), 12)).toBe(10);
   });
 
+  it('a combined rule still waiting for quotes keeps its members: they are not listed as new rules', async () => {
+    const combo = { ...c('combo', 0.5), combines: ['m1', 'm2'] };
+    responses['/api/candidates'] = { pending: [c('solo', 0.9), { ...c('m1', 0.4), relatedTo: 'combo' }, { ...c('m2', 0.4), relatedTo: 'combo' }], waiting: [combo], conflicts: [] };
+    responses['/api/playbook-suggestions'] = [];
+    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    await screen.findByRole('region', { name: 'Inbox items' });
+    expect(rows()).toEqual(['Rule solo']);
+    expect(screen.getByText(/^1 decision/)).toBeTruthy();
+  });
+
   it('an Inbox of ten or fewer is not split', async () => {
     serve(many(7));
     render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
@@ -121,7 +131,26 @@ describe('Inbox keys', () => {
     await waitFor(() => expect(document.querySelector('.inbox-row-main:disabled, .act-accept:disabled')).toBeNull());
     fireEvent.keyDown(document.body, { key: 'j' });
     await waitFor(() => expect(selected()).toBe('Rule n1'));
-    expect(hint()).toBe('J/K move · A accept · R reject · X select');
+    expect(hint()).toBe('J/K move · A accept · S not now · R reject · X select');
+  });
+
+  it('S sets a rule aside ("Not now"), not a rejection; the Skipped group brings it back', async () => {
+    responses['/api/candidates'] = { pending: [c('n1', 0.9), c('n2', 0.8)], waiting: [], conflicts: [] };
+    responses['/api/playbook-suggestions'] = [];
+    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    await screen.findByRole('region', { name: 'Inbox items' });
+    expect(selected()).toBe('Rule n1');
+    responses['/api/candidates'] = { pending: [c('n2', 0.8)], waiting: [], conflicts: [], dismissed: [{ ...c('n1', 0.9), status: 'dismissed', dismissedAt: new Date().toISOString() }] };
+    fireEvent.keyDown(document.body, { key: 's' });
+    await waitFor(() => expect(calls.some((x) => x.method === 'POST' && x.url === '/api/candidates/n1' && (x.body as { kind: string }).kind === 'dismiss')).toBe(true));
+    expect(calls.some((x) => (x.body as { kind?: string } | undefined)?.kind === 'reject')).toBe(false);
+    // Folded at the bottom, out of the decisions.
+    const skipped = await screen.findByRole('button', { name: /Skipped/ });
+    expect(skipped.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText(/^1 decision/)).toBeTruthy();
+    fireEvent.click(skipped);
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore: Rule n1' }));
+    await waitFor(() => expect(calls.some((x) => x.method === 'POST' && x.url === '/api/candidates/n1/restore')).toBe(true));
   });
 });
 
