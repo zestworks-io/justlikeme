@@ -19,6 +19,9 @@ beforeEach(() => {
   delete process.env.CLINE_DIR;
   delete process.env.CLINE_DATA_DIR;
   delete process.env.CLINE_SESSION_DATA_DIR;
+  // The VS Code folder must be under the temp home too, or a test writes into the machine's own (as on CI runners).
+  delete process.env.XDG_CONFIG_HOME;
+  if (process.platform === 'win32') process.env.APPDATA = join(tmp, 'AppData', 'Roaming');
   data = join(tmp, '.cline', 'data');
 });
 afterEach(() => {
