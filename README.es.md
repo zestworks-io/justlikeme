@@ -10,7 +10,7 @@ Tus agentes, trabajando igual que tú.<br>Aprende los estándares que repites un
 
 <p align="center">
   <a href="LICENSE"><img alt="Licencia: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
-  <a href="https://github.com/zestworks-io/justlikeme/releases"><img alt="Versión" src="https://img.shields.io/badge/version-0.1.0-informational"></a>
+  <a href="https://github.com/zestworks-io/justlikeme/releases"><img alt="Versión" src="https://img.shields.io/badge/version-0.2.0-informational"></a>
   <a href="https://github.com/zestworks-io/justlikeme/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/zestworks-io/justlikeme/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="macOS · Windows · Linux" src="https://img.shields.io/badge/platform-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-lightgrey">
   <img alt="Node 22.13+" src="https://img.shields.io/badge/node-%E2%89%A522.13-339933?logo=nodedotjs&logoColor=white">

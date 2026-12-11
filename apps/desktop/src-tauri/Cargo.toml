@@ -1,6 +1,6 @@
 [package]
 name = "justlikeme"
-version = "0.1.0"
+version = "0.2.0"
 description = "Your agents, working just like you."
 authors = ["Zestworks"]
 license = "MIT"
