@@ -10,6 +10,8 @@ export interface PlaybookSuggestionData {
   covers: string;
   when: string;
   items: { kind: 'candidate' | 'rule'; id: string; text: string; domain: DomainId }[];
+  /** When learning suggested it (the Inbox's newest-first view). */
+  createdAt?: string;
 }
 
 /**

@@ -899,10 +899,10 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .inbox-summary .keys-hint { display: inline-flex; }
 .inbox-summary .red-note { color: var(--red); }
 /* 10 at a time (inboxBatch.ts): how far into the batch you are, and the moment it is done. */
-.batch-head { display: flex; flex-direction: column; gap: 0.45rem; margin: 0 0 0.75rem; }
+.inbox-list > .batch-bar { margin: 0 0 0.5rem; }
 .batch-bar { display: block; height: 0.35rem; border-radius: 999px; background: var(--line); overflow: hidden; }
 .batch-bar i { display: block; height: 100%; border-radius: 999px; background: var(--ink); transition: width 0.3s; }
-.batch-line { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.batch-line { margin: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .batch-done { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; text-align: center; padding: 2.5rem 1.25rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--sunken); }
 .batch-done > svg { color: var(--green); }
 .batch-done h2 { margin: 0.25rem 0 0; font-size: 1.15rem; }
@@ -953,7 +953,8 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .inbox-detail-empty { padding: 2rem 0; }
 .inbox-back { display: none; }
 .inbox-list .bulk-bar { margin-top: 0.75rem; }
-@media (max-width: 900px) {
+/* Stacked before the detail pane gets too narrow to read (the sidebar is still full width up to 900 px). */
+@media (max-width: 1080px) {
   .inbox-split { grid-template-columns: minmax(0, 1fr); }
   .inbox-detail { display: none; position: static; max-height: none; }
   .inbox-split.detail-open .inbox-list { display: none; }
@@ -972,8 +973,9 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .inbox-detail .review-row:has(.inline-quotes) .review-actions { position: sticky; top: 0; z-index: 1; margin: 0.4rem -0.25rem 0; padding: 0.5rem 0.25rem; background: inherit; box-shadow: 0 1px 0 var(--line); }
 .inbox-detail .conflict-grid { grid-template-columns: minmax(0, 1fr); }
 .inbox-detail .conflict-grid > div + div { border-left: none; border-top: 1px solid var(--line); }
-.inbox-summary .keys-hint { flex-basis: 100%; }
-.inbox-legend { flex-basis: 100%; display: flex; gap: 0.8rem; flex-wrap: wrap; color: var(--ink-3); }
+/* The keys on the left, the colours' legend on the right; they wrap under each other only when there is no room. */
+.inbox-hints { margin: 0.75rem 0 0; font-size: var(--fs-sm); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; }
+.inbox-legend { display: flex; gap: 0.8rem; flex-wrap: wrap; color: var(--ink-3); }
 .inbox-legend span::before { content: ''; display: inline-block; width: 3px; height: 0.8em; margin-right: 0.35rem; vertical-align: -1px; border-radius: 1px; }
 .inbox-legend .p-red::before { background: var(--red); }
 .inbox-legend .p-amber::before { background: var(--amber); }
@@ -1086,3 +1088,11 @@ button.review-reject:hover:not(:disabled), button.act-reject:hover:not(:disabled
 @keyframes splash-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes splash-float { 50% { transform: translateY(-4px); } }
 @keyframes splash-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+/* Inbox: by category or newest first. */
+.inbox-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; margin: 0 0 0.6rem; }
+.inbox-bar > .inbox-summary { margin: 0; }
+.inbox-row > input, .inbox-tick-slot { flex: none; width: 1rem; height: 1rem; margin: 0; }
+.inbox-group-head > input, .inbox-group-head > .inbox-tick-slot { flex: none; width: 1rem; height: 1rem; margin: 0 0 0 calc(0.75rem + 4px - 0.2rem); }
+.inbox-row-meta .inbox-kind { color: var(--ink-2); font-weight: 500; }
+.inbox-row-meta time { white-space: nowrap; }

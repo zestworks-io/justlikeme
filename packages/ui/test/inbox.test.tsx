@@ -45,6 +45,38 @@ describe('Inbox: a list in groups beside the selected item', () => {
     expect(rows('Already covered')).toEqual(['Rule dup']);
   });
 
+  it('"Newest first" lists the decisions under day headings, newest on top, and is remembered', async () => {
+    const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+    try {
+      setup({
+        pending: [
+          c('old', 'design', { createdAt: day(10) }), c('today', 'release', { createdAt: day(0) }),
+          c('clash', 'workstyle', { conflictsRule: rule('x', 'Never push'), createdAt: day(1) }),
+          c('dup', 'workstyle', { similar: rule('y', 'Local main'), createdAt: day(0) }),
+        ],
+        suggestions: [{ id: 's1', title: 'Desktop apps', covers: '', when: '', items: [], createdAt: day(3) }],
+      });
+      await screen.findByRole('region', { name: 'Inbox items' });
+      fireEvent.click(screen.getByRole('radio', { name: 'Newest first' }));
+      const groups = within(list()).getAllByRole('region').map((r) => r.getAttribute('aria-label'));
+      expect(groups[0]).toBe('Today');
+      expect(groups[1]).toBe('Yesterday');
+      // What only adds quotes is no decision: it stays in its own folded group at the bottom.
+      expect(groups.at(-1)).toBe('Already covered');
+      const texts = [...list().querySelectorAll('.inbox-row-text')].map((x) => x.textContent);
+      expect(texts).toEqual(['Rule today', 'Rule clash', 'Desktop apps', 'Rule old']);
+      // Without its group heading, each row says what it is.
+      expect([...list().querySelectorAll('.inbox-kind')].map((x) => x.textContent)).toEqual(['Release', 'Contradiction', 'Suggested playbook', 'Design & UX']);
+      expect(localStorage.getItem('jlm-inbox-view')).toBe('time');
+      cleanup();
+      setup({ pending: [c('a', 'design', { createdAt: day(0) })] });
+      await screen.findByRole('region', { name: 'Inbox items' });
+      expect((screen.getByRole('radio', { name: 'Newest first' }) as HTMLInputElement).checked).toBe(true);
+    } finally {
+      localStorage.removeItem('jlm-inbox-view');
+    }
+  });
+
   it('"Decide for me" asks first, then decides once and says what it did; "Always" also turns it on', async () => {
     setup({ pending: [c('d1', 'design')] });
     responses['POST /api/inbox/decide'] = { status: 'done', output: '3 accepted, 1 merged into rules you have, 0 playbooks created, 0 reworded\n2 contradictions left for you\napplied to your agents (a1)\n' };

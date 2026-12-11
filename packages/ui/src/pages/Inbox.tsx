@@ -3,18 +3,20 @@ import { api } from '../api';
 import { CandidateCard, ConflictPair, CoveredRow, RelatedGroup } from '../components/CandidateCard';
 import { PlaybookSuggestion, type PlaybookSuggestionData } from '../components/PlaybookSuggestion';
 import { NotFollowedCard, StaleCard, staleReason } from '../components/RuleHealthCard';
-import { ConfirmBox, Empty, Icon, PageHead, Skeleton } from '../components/ui';
-import { decidedSummary, money, plural } from '../format';
+import { ConfirmBox, Empty, Icon, PageHead, Segmented, Skeleton } from '../components/ui';
+import { ago, byDay, dayLabel, decidedSummary, money, plural, when } from '../format';
 import { useConfig } from '../hooks/useConfig';
 import { BATCH, composeBatch, setBatch, setShowAll, startBatch, useBatch, type DecisionKind } from '../inboxBatch';
-import { t } from '../i18n';
+import { locale, t } from '../i18n';
 import { byEvidence, noteProjectScopes, quoteCount, playbookTitle, reviewOrder, scopeLabel, TYPE_LABEL, type Candidate, type DomainId, type NotFollowed, type Rule, type RuleHealth, type StaleRule, type Status } from '../types';
 
 /** A rule backed by this many quotes shows its count in bold. */
 const STRONG = 5;
 
 /** The list's sections, in order; every row opens in the detail pane. */
-type SectionId = 'playbooks' | 'clash' | 'unfollowed' | 'new' | 'covered' | 'stale' | 'waiting';
+type SectionId = 'playbooks' | 'clash' | 'unfollowed' | 'new' | 'covered' | 'stale' | 'waiting' | 'day';
+/** How decisions are listed: in groups by what they are, or newest first under day headings. */
+type View = 'category' | 'time';
 /** One row in the list. */
 type Item =
   | { key: string; kind: 'playbook'; s: PlaybookSuggestionData }
@@ -32,6 +34,15 @@ function byPlaybook(xs: Candidate[]): [DomainId, Candidate[]][] {
   return [...by]
     .map(([d, cs]) => [d, cs.sort(byEvidence)] as [DomainId, Candidate[]])
     .sort((a, b) => b[1].length - a[1].length || playbookTitle(a[0]).localeCompare(playbookTitle(b[0])));
+}
+
+/** When a row's subject arrived: a suggestion's or playbook's creation, the last time a not-followed rule was said again. */
+function itemTime(i: Item): string {
+  if (i.kind === 'playbook') return i.s.createdAt ?? '';
+  if (i.kind === 'pair') return i.newer.createdAt;
+  if (i.kind === 'rule') return i.c.createdAt;
+  if (i.kind === 'unfollowed') return i.nf.lastSaidAt;
+  return i.s.lastSaidAt ?? i.s.lastWorkedAt ?? i.r.updatedAt;
 }
 
 /** The flagged rules with the rules they are about (a rule deleted since is left out). */
@@ -81,6 +92,22 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
     setPaneClosed(!on);
     try {
       localStorage.setItem('jlm-inbox-pane', on ? 'open' : 'closed');
+    } catch {
+      /* per-viewer convenience only */
+    }
+  };
+  /** Grouped by category (the default) or newest first; remembered per viewer. */
+  const [view, setViewState] = useState<View>(() => {
+    try {
+      return localStorage.getItem('jlm-inbox-view') === 'time' ? 'time' : 'category';
+    } catch {
+      return 'category';
+    }
+  });
+  const setView = (v: View) => {
+    setViewState(v);
+    try {
+      localStorage.setItem('jlm-inbox-view', v);
     } catch {
       /* per-viewer convenience only */
     }
@@ -183,9 +210,20 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
   // In a batch only its decisions are listed. What only adds quotes, may be stale or waits for more evidence stays
   // below them, folded, as it is no decision of the batch's.
   const isDecision = (g: Group) => g.section === 'playbooks' || g.section === 'clash' || g.section === 'unfollowed' || g.section === 'new';
-  const groups = !batchMode
+  const byCategory = !batchMode
     ? allGroups
     : allGroups.map((g) => (isDecision(g) ? { ...g, items: g.items.filter((i) => inBatch.has(i.key)) } : g)).filter((g) => g.items.length);
+  // Newest first: the decisions under day headings; what only adds quotes, may be stale or waits stays below, folded.
+  const groups: Group[] =
+    view === 'category'
+      ? byCategory
+      : [
+          ...byDay(
+            byCategory.filter(isDecision).flatMap((g) => g.items).sort((a, b) => itemTime(b).localeCompare(itemTime(a))),
+            itemTime,
+          ).map(({ day, rows }): Group => ({ id: `day:${day}`, section: 'day', title: day, items: rows })),
+          ...byCategory.filter((g) => !isDecision(g)),
+        ];
   const newCount = groups.filter((g) => g.section === 'new').reduce((n, g) => n + g.items.length, 0);
   // What waits for more evidence and what may be stale start folded, and so does what is already covered while
   // anything else is left.
@@ -365,6 +403,15 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
       parts.push(<span key="q" className={q >= STRONG ? 'strong' : undefined}>{plural(q, 'quote')}</span>);
     }
     if (c && c.scope !== 'global') parts.push(<span key="scope" className="inbox-chip">{scopeLabel(c.scope)}</span>);
+    if (view === 'time') {
+      // Without its group heading, a row says what it is; and when it came, which is what this view is ordered by.
+      // The time goes before the details, so a long quoted rule can't cut it off.
+      const at = itemTime(i);
+      // The day is in the heading: today's rows say how long ago, older ones the time of day.
+      const label = at && (dayLabel(at) === t('Today') ? ago(at) : new Date(at).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' }));
+      const kind = i.kind === 'rule' && i.section === 'new' ? playbookTitle(i.c.domain) : where(i);
+      parts.unshift(<span key="kind" className="inbox-kind">{kind}</span>, ...(at ? [<time key="at" dateTime={at} title={when(at)}>{label}</time>] : []));
+    }
     // One colour per kind of attention: red lines, contradictions, suggested playbooks. The rest stay neutral, and
     // what only adds quotes (covered) or waits for a second mention is quieter.
     const level =
@@ -375,7 +422,8 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
       : '';
     return (
       <li key={i.key} className={`inbox-row${on ? ' on' : ''}${level}`} data-key={i.key} aria-current={on || undefined}>
-        {isNew ? <input type="checkbox" checked={picked.has(c!.id)} onChange={(e) => pick(c!.id, e.target.checked)} aria-label={t('Select: {rule}', { rule: c!.text })} /> : null}
+        {/* Every row keeps the checkbox's place, so the texts line up whether or not a row can be ticked. */}
+        {isNew ? <input type="checkbox" checked={picked.has(c!.id)} onChange={(e) => pick(c!.id, e.target.checked)} aria-label={t('Select: {rule}', { rule: c!.text })} /> : <span className="inbox-tick-slot" />}
         <button className="inbox-row-main" onClick={() => choose(i.key)} aria-label={text}>
           <span className="inbox-row-text">
             {c ? <span className={`tag tag-${c.type}`}>{c.type === 'rule' ? null : TYPE_LABEL[c.type]}</span> : null}
@@ -408,7 +456,7 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
             onChange={(e) => setPicked((s) => { const n = new Set(s); for (const id of ruleIds) if (e.target.checked) n.add(id); else n.delete(id); return n; })}
             aria-label={t('Select all in {area}', { area: g.title })}
           />
-        ) : null}
+        ) : <span className="inbox-tick-slot" />}
         <button className="inbox-group-toggle" aria-expanded={open} onClick={() => fold(g.id)}>
           <Icon name="chevron" size={13} />
           <span className="inbox-group-name">{g.title}</span>
@@ -537,6 +585,12 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
       {cands && groups.length ? (
         <div className={`inbox-split${detailOpen ? ' detail-open' : ''}${paneClosed ? ' pane-closed' : ''}`}>
           <div className="inbox-list" ref={listRef} onKeyDown={onKey} aria-label={t('Inbox items')} role="region">
+            {batchMode ? (
+              <span className="batch-bar" role="progressbar" aria-label={t('This batch')} aria-valuemin={0} aria-valuemax={batchKeys.length} aria-valuenow={batchKeys.length - inBatch.size}>
+                <i style={{ width: `${Math.round(((batchKeys.length - inBatch.size) / Math.max(1, batchKeys.length)) * 100)}%` }} />
+              </span>
+            ) : null}
+            <div className="inbox-bar">
             {!batchMode ? (
               <p className="inbox-summary muted" aria-live="polite">
                 {decisions ? plural(decisions, 'decision') : t('No decisions waiting')}
@@ -544,31 +598,14 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
                 {showAll && decisions > BATCH ? <> · <button type="button" className="link" onClick={() => setShowAll(false)}>{t('{n} at a time', { n: BATCH })}</button></> : null}
               </p>
             ) : (
-              <div className="batch-head" aria-live="polite">
-                <span className="batch-bar" role="progressbar" aria-label={t('This batch')} aria-valuemin={0} aria-valuemax={batchKeys.length} aria-valuenow={batchKeys.length - inBatch.size}>
-                  <i style={{ width: `${Math.round(((batchKeys.length - inBatch.size) / Math.max(1, batchKeys.length)) * 100)}%` }} />
-                </span>
-                <span className="batch-line">
+              <p className="batch-line" aria-live="polite">
                   <strong>{t('{done} of {size} decided', { done: batchKeys.length - inBatch.size, size: batchKeys.length })}</strong>
                   {queued ? <span className="muted"> · {t('{n} more after this batch', { n: queued })}</span> : null}
                   {' · '}<button type="button" className="link" onClick={() => setShowAll(true)}>{t('Show all {n}', { n: decisions })}</button>
-                </span>
-              </div>
+              </p>
             )}
-            <p className="inbox-summary muted">
-              <span className="keys-hint" aria-hidden="true">
-                <kbd>J</kbd>/<kbd>K</kbd> {t('move')}
-                {current?.kind === 'playbook' ? <> · <kbd>A</kbd> {t('create')} · <kbd>R</kbd> {t('no thanks')}</>
-                  : current?.kind === 'rule' && current.section === 'new' ? <> · <kbd>A</kbd> {t('accept')} · <kbd>R</kbd> {t('reject')} · <kbd>X</kbd> {t('select')}</>
-                  : current?.kind === 'rule' && current.section === 'waiting' ? <> · <kbd>A</kbd> {t('accept')} · <kbd>R</kbd> {t('reject')}</>
-                  : current ? <> · {t('answer on the right')}</> : null}
-              </span>
-              <span className="inbox-legend" aria-hidden="true">
-                <span className="p-red">{t('Red line')}</span>
-                <span className="p-amber">{t('Contradiction')}</span>
-                <span className="p-blue">{t('Suggested playbook')}</span>
-              </span>
-            </p>
+              <Segmented<View> name={t('Arrange the Inbox')} value={view} options={[['category', t('By category')], ['time', t('Newest first')]]} onChange={setView} />
+            </div>
             {/* A decision from a row or a key has no box of its own to show what went wrong. */}
             {error && !selected.length && confirm !== 'merge' ? <p className="error" role="alert">{error}</p> : null}
             {groups.map((g, gi) => (
@@ -614,6 +651,14 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
                 )}
               </div>
             ) : null}
+            {/* What the coloured edges mean; below the list, as it is looked up rather than read each time. */}
+            <p className="inbox-hints muted">
+              <span className="inbox-legend" aria-hidden="true">
+                <span className="p-red">{t('Red line')}</span>
+                <span className="p-amber">{t('Contradiction')}</span>
+                <span className="p-blue">{t('Suggested playbook')}</span>
+              </span>
+            </p>
           </div>
           <aside className="inbox-detail" aria-label={t('Selected item')}>
             <div className="inbox-detail-head">
@@ -623,6 +668,17 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
               <button className="quiet sm inbox-close" onClick={() => showPane(false)} aria-label={t('Close the panel')} title={t('Close the panel (Esc)')}><Icon name="close" size={14} /></button>
             </div>
             {detail(current)}
+            {current ? (
+              <p className="inbox-hints muted">
+                <span className="keys-hint" aria-hidden="true">
+                  <kbd>J</kbd>/<kbd>K</kbd> {t('move')}
+                  {current?.kind === 'playbook' ? <> · <kbd>A</kbd> {t('create')} · <kbd>R</kbd> {t('no thanks')}</>
+                    : current?.kind === 'rule' && current.section === 'new' ? <> · <kbd>A</kbd> {t('accept')} · <kbd>R</kbd> {t('reject')} · <kbd>X</kbd> {t('select')}</>
+                    : current?.kind === 'rule' && current.section === 'waiting' ? <> · <kbd>A</kbd> {t('accept')} · <kbd>R</kbd> {t('reject')}</>
+                    : null}
+                </span>
+              </p>
+            ) : null}
           </aside>
         </div>
       ) : null}

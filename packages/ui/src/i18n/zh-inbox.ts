@@ -18,6 +18,9 @@ export const zh: Record<string, string> = {
   'Replace that rule': '替换那条规则',
   'Keep both': '两条都保留',
   Contradictions: '矛盾',
+  'Arrange the Inbox': '收件箱排列方式',
+  'By category': '按类别',
+  'Newest first': '最新在前',
   'Already covered': '已覆盖',
   'Merge all {n}': '全部合并（{n}）',
   'Merge all': '全部合并',
@@ -231,5 +234,4 @@ export const zh: Record<string, string> = {
   '{n} new since your last batch · {total} waiting in all': '上一批之后新增 {n} 项 · 共 {total} 项待处理',
   'create': '创建',
   'no thanks': '不用了',
-  'answer on the right': '在右侧作答',
 };
