@@ -619,6 +619,96 @@ describe('what is kept between requests', () => {
     expect(await core.applyPlan()).not.toBe(b);
   });
 
+  it('the status counts what an apply would change, once onboarded, and nothing after an apply', async () => {
+    mkdirSync(join(home.root(), 'claude'), { recursive: true });
+    pending('k1', 'Keep commits small');
+    core.review('k1', { kind: 'accept' });
+    // Before onboarding the plan is not built for the status.
+    expect((await core.status()).counts.unapplied).toBeUndefined();
+    core.setSetting('onboarded', '1');
+    // Counted in rules (the one accepted), with the files beside it.
+    const { counts } = await core.status();
+    expect(counts.unapplied).toBe(1);
+    expect(counts.unappliedFiles).toBe((await core.applyPlan()).filter((c) => !c.error).length);
+    expect(counts.unappliedFiles).toBeGreaterThan(0);
+    await core.apply();
+    expect((await core.status()).counts).toMatchObject({ unapplied: 0, unappliedFiles: 0 });
+  });
+
+  it('lists the rules an apply sends from its files: new, changed, or only a new place; and what comes out', async () => {
+    mkdirSync(join(home.root(), 'claude'), { recursive: true });
+    mkdirSync(join(home.root(), 'codex'), { recursive: true });
+    core.putConfig({ agents: { codex: { rules: false } } });
+    pending('k1', 'Keep commits small');
+    core.review('k1', { kind: 'accept' });
+    const id = core.store.list().find((r) => r.text === 'Keep commits small')!.id;
+    const going = async () => (await core.applyRules()).going.filter((x) => x.rule.id === id).map((x) => [x.change, x.agents]);
+    expect(await going()).toEqual([['new', ['claude']]]);
+    await core.apply();
+    expect(await core.applyRules()).toEqual({ going: [], removing: [], held: [] });
+    // Already applied, but an agent that did not have it gets it now.
+    core.putConfig({ agents: { codex: { rules: true } } });
+    expect(await going()).toEqual([['more', ['codex']]]);
+    await core.apply();
+    core.editRule(id, { text: 'Keep commits small and focused' });
+    expect(await going()).toEqual([['changed', ['claude', 'codex']]]);
+    expect((await core.applyRules()).removing).toEqual([{ text: 'Keep commits small', agents: ['claude', 'codex'] }]);
+    await core.apply();
+    core.deleteRule(id);
+    const r = await core.applyRules();
+    expect(r.going).toEqual([]);
+    expect(r.removing.map((x) => x.text)).toEqual(['Keep commits small and focused']);
+  });
+
+  it('an earlier apply says which rules it put in and took out, and for which agents', async () => {
+    mkdirSync(join(home.root(), 'claude'), { recursive: true });
+    pending('a1', 'Name branches after the ticket');
+    core.review('a1', { kind: 'accept' });
+    const first = await core.apply();
+    const rule = core.store.list().find((r) => r.text === 'Name branches after the ticket')!;
+    expect(core.appliedRules(first.applyId)).toMatchObject({ added: [{ text: rule.text, rule: { id: rule.id }, agents: ['claude'] }], removed: [] });
+    core.deleteRule(rule.id);
+    const second = await core.apply();
+    // Deleted since: given as written, without a rule.
+    expect(core.appliedRules(second.applyId)).toMatchObject({ added: [], removed: [{ text: 'Name branches after the ticket', agents: ['claude'] }] });
+    expect(core.appliedRules(first.applyId).added[0].rule).toBeUndefined();
+    expect(() => core.appliedRules('nope')).toThrow('unknown apply');
+  });
+
+  it('a settings change to what an apply writes tells the app, so the not-applied count follows', () => {
+    const events: string[] = [];
+    core.on('event', (e: { type: string }) => events.push(e.type));
+    core.putConfig({ ui: { theme: 'dark' } });
+    expect(events).toEqual([]);
+    core.putConfig({ agents: { codex: { rules: false } } });
+    expect(events).toEqual(['candidates']);
+  });
+
+  it('a held rule stays in its playbook but comes out of the agents\' files, and is new again when sent', async () => {
+    mkdirSync(join(home.root(), 'claude'), { recursive: true });
+    pending('h1', 'Write tests before the fix');
+    core.review('h1', { kind: 'accept' });
+    const id = core.store.list().find((r) => r.text === 'Write tests before the fix')!.id;
+    // An apply that leaves a file it made with nothing in it takes the file away.
+    const file = () => { try { return readFileSync(join(home.root(), 'claude', 'CLAUDE.md'), 'utf8'); } catch { return ''; } };
+    await core.apply();
+    expect(file()).toContain('Write tests before the fix');
+    expect(core.holdRule(id, true).held).toBe(true);
+    const listed = await core.applyRules();
+    expect(listed.held.map((r) => r.id)).toEqual([id]);
+    expect(listed.going.some((x) => x.rule.id === id)).toBe(false);
+    expect(listed.removing.find((x) => x.rule?.id === id)?.agents).toEqual(['claude']);
+    expect(core.playbooks().flatMap((p) => p.rules).find((r) => r.id === id)).toMatchObject({ held: true });
+    await core.apply();
+    expect(file()).not.toContain('Write tests before the fix');
+    expect(core.store.list().some((r) => r.id === id)).toBe(true);
+    core.holdRule(id, false);
+    expect((await core.applyRules()).going.filter((x) => x.rule.id === id).map((x) => x.change)).toEqual(['new']);
+    await core.apply();
+    expect(file()).toContain('Write tests before the fix');
+    expect(() => core.holdRule('nope', true)).toThrow('unknown rule');
+  });
+
   it('apply writes what the rules say now, not a plan cached before a hand edit', async () => {
     mkdirSync(join(home.root(), 'claude'), { recursive: true });
     await core.applyPlan(); // cached

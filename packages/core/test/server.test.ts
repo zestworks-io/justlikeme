@@ -63,6 +63,12 @@ describe('server', () => {
     expect(edited.paths).toEqual(['apps/**']);
     const cleared = await (await api(`/api/rules/${rule.id}`, { method: 'PUT', body: JSON.stringify({ paths: null }) })).json();
     expect(cleared.paths).toBeUndefined();
+    // Hold back and send again: its own change, never mixed with an edit.
+    expect((await (await api(`/api/rules/${rule.id}`, { method: 'PUT', body: JSON.stringify({ held: true }) })).json()).held).toBe(true);
+    expect((await (await api('/api/apply/rules')).json()).held.map((r: { id: string }) => r.id)).toEqual([rule.id]);
+    expect((await api(`/api/rules/${rule.id}`, { method: 'PUT', body: JSON.stringify({ held: 'yes' }) })).status).toBe(400);
+    expect((await api(`/api/rules/${rule.id}`, { method: 'PUT', body: JSON.stringify({ held: false, text: 'x' }) })).status).toBe(400);
+    expect((await (await api(`/api/rules/${rule.id}`, { method: 'PUT', body: JSON.stringify({ held: false }) })).json()).held).toBeUndefined();
     const saved = await (await api('/api/playbooks/release/sections/rule', { method: 'PUT', body: JSON.stringify({ rules: [{ id: rule.id, text: 'Keep release notes short', scope: 'global', paths: ['docs/**'] }] }) })).json();
     expect(saved[0].paths).toEqual(['docs/**']);
     expect((await api('/api/playbooks/release/sections/rule', { method: 'PUT', body: JSON.stringify({ rules: [{ text: 'x', scope: 'global', paths: ['a b'] }] }) })).status).toBe(400);

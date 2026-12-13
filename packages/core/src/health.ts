@@ -33,6 +33,8 @@ const APPLIED = 'rules:applied';
 const WATCH = 'rules:watch';
 const KEPT = 'rules:kept';
 const STRONGER = 'rules:stronger';
+/** Rules held back: kept in their playbook, not written for the agents (Hold back, on the Apply page and Playbooks). */
+const HELD = 'rules:held';
 
 /** Per rule: when it was applied in its current form, by which apply, and which agents (session sources) got it. */
 type Applied = Record<string, { at: string; sig: string; applyId: string; agents?: AgentId[] }>;
@@ -53,10 +55,41 @@ export function markApplied(db: Db, rules: readonly Rule[], applyId: string, now
   write(db, APPLIED, applied);
 }
 
+/** Rules held back: the apply leaves them out, so their agents' files lose them on the next apply. */
+export function held(db: Db): Set<string> {
+  return new Set(Object.keys(read<Record<string, string>>(db, HELD)));
+}
+
+/** Holds a rule back, or sends it again. */
+export function hold(db: Db, ruleId: string, on: boolean, now: Date): void {
+  const m = read<Record<string, string>>(db, HELD);
+  if (on) m[ruleId] = now.toISOString();
+  else delete m[ruleId];
+  write(db, HELD, m);
+}
+
+/** Rules an apply took out of every agent's files (held back): not applied any more, so sending one again is new. */
+export function unmarkApplied(db: Db, ids: readonly string[]): void {
+  const applied = read<Applied>(db, APPLIED);
+  if (ids.some((id) => id in applied)) write(db, APPLIED, Object.fromEntries(Object.entries(applied).filter(([id]) => !ids.includes(id))));
+}
+
 /** An undone apply: the rules it applied for the first time (in their current form) are not applied any more. */
 export function forgetApply(db: Db, applyId: string): void {
   const applied = read<Applied>(db, APPLIED);
   write(db, APPLIED, Object.fromEntries(Object.entries(applied).filter(([, a]) => a.applyId !== applyId)));
+}
+
+/**
+ * Rules that have not reached the agents in their current form: `new` never applied, `changed` applied before in
+ * other wording, type or scope. What the next apply sends, rule by rule.
+ */
+export function notApplied(db: Db, rules: readonly Rule[]): { rule: Rule; change: 'new' | 'changed' }[] {
+  const applied = read<Applied>(db, APPLIED);
+  return rules.flatMap((rule) => {
+    const a = applied[rule.id];
+    return a?.sig === sig(rule) ? [] : [{ rule, change: a ? ('changed' as const) : ('new' as const) }];
+  });
 }
 
 /** When the rule reached the agents in its current form, if it has. */
@@ -186,7 +219,7 @@ export function keepRule(db: Db, ruleId: string, now: Date): void {
 
 /** Forgets what was recorded about deleted rules. */
 export function forgetRules(db: Db, ids: readonly string[]): void {
-  for (const key of [APPLIED, WATCH, KEPT, STRONGER]) {
+  for (const key of [APPLIED, WATCH, KEPT, STRONGER, HELD]) {
     const m = read<Record<string, unknown>>(db, key);
     if (ids.some((id) => id in m)) write(db, key, Object.fromEntries(Object.entries(m).filter(([id]) => !ids.includes(id))));
   }

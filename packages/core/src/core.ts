@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { basename, isAbsolute, join } from 'node:path';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { agentOf, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, plan, skillUnlinks, undo, type AgentChoice, type ApplyChange } from './apply/apply.js';
+import { agentOf, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, plan, ruleLine, ruleLines, skillUnlinks, undo, type AgentChoice, type ApplyChange } from './apply/apply.js';
 import { AGENTS, agentByKey, type AgentKey } from './agents/index.js';
 import { agentProblems, ownSkillCopies, SKILL_KINDS, targetsFor, type ProblemId } from './agents/problems.js';
 import { AGENT_KEYS, type Config, learnCron, mergeConfig, resolveSince, saveConfig } from './config.js';
@@ -17,7 +17,7 @@ import type { Runner } from './runner/ask.js';
 import { conflictPairs, contradicts, mergeCandidates, negated, similar } from './distill/merge.js';
 import { dismissedCandidates, restore, review, type ReviewAction } from './distill/review.js';
 import { CoreError } from './errors.js';
-import { folderAccess, foldersSettled, needFolders, onFolderChange } from './folders.js';
+import { folderAccess, folderReady, foldersSettled, needFolders, onFolderChange } from './folders.js';
 import { estimate, getEvidence } from './evidence.js';
 import { meter, type RunUsage } from './runner/meter.js';
 import { isDir, realOr } from './fsutil.js';
@@ -54,6 +54,17 @@ const EXTRACT_CONCURRENCY = 2;
 const STOP_LEARNING: RunError[] = ['quota', 'unavailable', 'not-installed', 'not-logged-in', 'cancelled', 'budget'];
 /** Batches failing in a row, with none through, before no more start: the agent or its provider is likely down. */
 const STOP_AFTER_FAILURES = 3;
+
+/** A rule line an earlier apply put in or took out (Core.appliedRules); `rule` when it still has that wording. */
+export interface AppliedLine { text: string; rule?: Rule; agents: AgentChoice[] }
+
+/** The Apply page's rules (Core.applyRules). */
+export interface ApplyRules {
+  going: { rule: Rule; change: 'new' | 'changed' | 'more'; agents: AgentChoice[] }[];
+  /** `rule` when the line is a current rule's (marked when held back): one coming out for an agent turned off, a held one. */
+  removing: { text: string; rule?: Rule & { held?: true }; agents: AgentChoice[] }[];
+  held: (Rule & { held: true })[];
+}
 
 export interface DistillResult {
   batches: number;
@@ -205,7 +216,8 @@ export class Core extends EventEmitter {
   async status() {
     const count = (sql: string) => Number((this.db.prepare(sql).get() as { n: number }).n);
     // The GitHub CLI (for review comments) is checked on its own and never waited for: `gh auth status` asks GitHub.
-    const [agents, gh] = [await this.detected(), this.ghDetected()];
+    const [agents, unapplied] = await Promise.all([this.detected(), this.unapplied()]);
+    const gh = this.ghDetected();
     const c = this.candidates();
     const rules = this.store.list();
     return {
@@ -220,6 +232,9 @@ export class Core extends EventEmitter {
         rules: rules.length,
         // Decisions waiting on you, like `pending`; stale rules are not counted (folded in the Inbox, like `covered`).
         notFollowed: this.notFollowedNow(rules, c).length,
+        // What an apply would change: `unapplied` rules going in or coming out (the Apply page's lists), and the files.
+        // Left out when unknown.
+        ...(unapplied ?? {}),
       },
       playbooks: playbookDefs(this.db).map(({ id, title, ownTitle }) => ({ id, title, ownTitle })),
       leftOut: this.leftOutRepos(),
@@ -230,6 +245,21 @@ export class Core extends EventEmitter {
       spending: this.spending(),
       folders: folderAccess(),
     };
+  }
+
+  /**
+   * What an apply would change now, for the reminder to apply: the rules going into agents' files or coming out of
+   * them, and the files (a skill or layout change can change files without any rule). Unknown (undefined) before
+   * onboarding, while macOS is asking about a project folder (the status never waits on that), or when the plan fails.
+   */
+  private async unapplied(): Promise<{ unapplied: number; unappliedFiles: number } | undefined> {
+    if (this.getSetting('onboarded') !== '1' || !knownProjects(this.db).every(folderReady)) return undefined;
+    try {
+      const [changes, rules] = await Promise.all([this.applyPlan(), this.applyRules()]);
+      return { unapplied: rules.going.length + rules.removing.length, unappliedFiles: changes.filter((c) => !c.error).length };
+    } catch {
+      return undefined;
+    }
   }
 
   /** Learning progress in messages, from what is saved: survives a quit, so onboarding can pick up where it was. */
@@ -699,11 +729,13 @@ export class Core extends EventEmitter {
   playbooks() {
     const synced = this.store.syncFromDisk();
     if (synced.added + synced.changed + synced.removed) this.changed(); // edited by hand
+    const held = health.held(this.db);
     return playbookDefs(this.db).map((p) => ({
       ...p,
       domain: p.id,
       markdown: existsSync(this.store.file(p.id)) ? readFileSync(this.store.file(p.id), 'utf8') : '',
-      rules: this.store.list(p.id),
+      // A held rule is marked, so Playbooks can show it is not sent.
+      rules: this.store.list(p.id).map((r) => (held.has(r.id) ? { ...r, held: true as const } : r)),
     }));
   }
 
@@ -864,6 +896,7 @@ export class Core extends EventEmitter {
         leftOut: ((out) => (root: string) => out(root) !== null)(leftOutMatcher(this.db)),
         agents,
         opencodeFallback: this.config.agents.opencode.claudeFallback,
+        held: health.held(this.db),
       }),
     );
     const entry = { at: Date.now(), value };
@@ -886,7 +919,11 @@ export class Core extends EventEmitter {
     // From now on, saying one of these rules again to an agent that got it means it did not follow it (health.ts).
     const reached = AGENT_KEYS.filter((k) => this.config.agents[k].rules && (!agents || agents.includes(k))).map((k) => sourceOf(k).agent);
     // An empty applyId: nothing could be written, so no agent got anything.
-    if (r.applyId) health.markApplied(this.db, this.store.list().filter((x) => x.confidence >= this.config.minConfidence), r.applyId, this.clock(), reached);
+    if (r.applyId) {
+      health.markApplied(this.db, this.sent(), r.applyId, this.clock(), reached);
+      // Written for every agent, the held rules are out of all their files now.
+      if (!agents) health.unmarkApplied(this.db, [...health.held(this.db)]);
+    }
     this.emit('event', { type: 'candidates' });
     return r;
   }
@@ -902,6 +939,98 @@ export class Core extends EventEmitter {
     return { skipped };
   }
 
+  /** The rules an apply writes: confident enough, and not held back. */
+  private sent(): Rule[] {
+    const held = health.held(this.db);
+    return this.store.list().filter((r) => r.confidence >= this.config.minConfidence && !held.has(r.id));
+  }
+
+  /**
+   * The Apply page's rules, from the plan's own files: each rule going into an agent's file (where it was not, or once
+   * more, as for a new project), with where it goes; each line coming out (a held rule, an agent turned off, an old
+   * wording); and the rules held back. `change` says why a rule goes out: new, reworded since it was applied, or only
+   * a new place (`more`).
+   */
+  async applyRules(): Promise<ApplyRules> {
+    // Worked out once per plan (the status asks on every refresh): whatever changes it (a rule, a hold, an apply) goes
+    // through changed(), which drops the plan.
+    const planned = this.applyPlan();
+    const hit = this.rulesCache.get(planned);
+    if (hit) return hit;
+    const value = this.rulesOf(await planned);
+    this.rulesCache.set(planned, value);
+    return value;
+  }
+  private rulesCache = new WeakMap<Promise<ApplyChange[]>, ApplyRules>();
+
+  private rulesOf(plan: ApplyChange[]): ApplyRules {
+    const changes = plan.filter((c) => !c.error && c.agent !== 'shared');
+    const held = health.held(this.db);
+    const rules = this.store.list();
+    const byLine = new Map(rules.map((r) => [ruleLine(r), r]));
+    const why = new Map(health.notApplied(this.db, this.sent()).map((x) => [x.rule.id, x.change]));
+    const going = new Map<string, { rule: Rule; change: 'new' | 'changed' | 'more'; agents: Set<AgentChoice> }>();
+    const removing = new Map<string, { text: string; rule?: Rule & { held?: true }; agents: Set<AgentChoice> }>();
+    for (const c of changes) {
+      const agent = c.agent as AgentChoice;
+      const { added, removed } = ruleLines(c);
+      for (const l of added) {
+        const rule = byLine.get(l);
+        if (!rule) continue;
+        if (!going.has(rule.id)) going.set(rule.id, { rule, change: why.get(rule.id) ?? 'more', agents: new Set() });
+        going.get(rule.id)!.agents.add(agent);
+      }
+      for (const l of removed) {
+        const rule = byLine.get(l);
+        if (!removing.has(l)) removing.set(l, { text: rule?.text ?? l.slice(2).replace(/^(Red line|Procedure): /, ''), ...(rule ? { rule: held.has(rule.id) ? { ...rule, held: true as const } : rule } : {}), agents: new Set() });
+        removing.get(l)!.agents.add(agent);
+      }
+    }
+    const order = new Map(rules.map((r, i) => [r.id, i]));
+    return {
+      going: [...going.values()].sort((a, b) => order.get(a.rule.id)! - order.get(b.rule.id)!).map((g) => ({ ...g, agents: [...g.agents] })),
+      removing: [...removing.values()].map((x) => ({ ...x, agents: [...x.agents] })),
+      held: rules.filter((r) => held.has(r.id)).map((r) => ({ ...r, held: true as const })),
+    };
+  }
+
+  /**
+   * What an earlier apply did, rule by rule, from its record (each file's content before and after): the rules it put
+   * into agents' files and the ones it took out, each with the agents, and how many files it wrote. A line is matched
+   * to a rule by its current wording; one since reworded or deleted is given as written.
+   */
+  appliedRules(applyId: string): { added: AppliedLine[]; removed: AppliedLine[]; files: number } {
+    const m = applyRecord(applyId);
+    if (!m) throw new CoreError(404, 'unknown apply');
+    const byLine = new Map(this.store.list().map((r) => [ruleLine(r), r]));
+    const added = new Map<string, AppliedLine>();
+    const removed = new Map<string, AppliedLine>();
+    const note = (into: Map<string, AppliedLine>, l: string, agent: AgentChoice) => {
+      const rule = byLine.get(l);
+      if (!into.has(l)) into.set(l, { text: rule?.text ?? l.slice(2).replace(/^(Red line|Procedure): /, ''), ...(rule ? { rule } : {}), agents: [] });
+      const x = into.get(l)!;
+      if (!x.agents.includes(agent)) x.agents.push(agent);
+    };
+    for (const e of m.entries) {
+      const agent = agentOf(e.target);
+      if (agent === 'shared') continue;
+      const { added: a, removed: r } = ruleLines(e);
+      for (const l of a) note(added, l, agent);
+      for (const l of r) note(removed, l, agent);
+    }
+    return { added: [...added.values()], removed: [...removed.values()], files: m.entries.length };
+  }
+
+  /** Holds a rule back from the agents (it stays in its playbook), or sends it again: either on the next apply. */
+  holdRule(id: string, on: boolean): Rule & { held?: true } {
+    const rule = this.store.list().find((r) => r.id === id);
+    if (!rule) throw new CoreError(404, 'unknown rule');
+    health.hold(this.db, id, on, this.clock());
+    this.changed();
+    this.emit('event', { type: 'candidates' });
+    return on ? { ...rule, held: true } : rule;
+  }
+
   // ---- rule health (health.ts) --------------------------------------------
   /** Applied rules the user keeps saying again, and scoped rules that went stale. */
   ruleHealth(): { notFollowed: health.NotFollowed[]; stale: health.Stale[] } {
@@ -912,10 +1041,11 @@ export class Core extends EventEmitter {
   /**
    * Applied rules said again (health.notFollowed), for rule health and the status count alike. A suggestion restating
    * a rule counts however few quotes it has: the waiting ones too, so the quote bar (config minQuotes) never changes
-   * which rules show as not followed.
+   * which rules show as not followed. A held rule is not in the agents' files, so saying it again says nothing about them.
    */
   private notFollowedNow(rules: Rule[], c = this.candidates()): health.NotFollowed[] {
-    return health.notFollowed(this.db, rules, coveredBy([...c.pending, ...c.waiting]), this.ruleAgents());
+    const held = health.held(this.db);
+    return health.notFollowed(this.db, held.size ? rules.filter((r) => !held.has(r.id)) : rules, coveredBy([...c.pending, ...c.waiting]), this.ruleAgents());
   }
 
   /** The session sources of the agents the user gives rules to: only their sessions say whether rules are followed. */
@@ -1120,12 +1250,15 @@ export class Core extends EventEmitter {
     const nowAuto = next.review === 'auto' && this.config.review !== 'auto';
     const keepFor = next.activityRetentionDays !== this.config.activityRetentionDays;
     const bar = next.minQuotes !== this.config.minQuotes;
+    // What an apply writes changed (which agents get rules, the confidence bar): the status's `unapplied` follows.
+    const planOf = (c: Config) => JSON.stringify([c.agents, c.minConfidence, c.writeTrackedFiles]);
+    const plan = planOf(next) !== planOf(this.config);
     this.config = next;
     // A shorter time to keep Activity applies now, not at tomorrow's clean-up.
     if (keepFor) this.pruneActivity(true);
     this.changed();
     // A new quote bar moves suggestions between the Inbox and "waiting": the Inbox and its count follow at once.
-    if (bar) this.emit('event', { type: 'candidates' });
+    if (bar || plan) this.emit('event', { type: 'candidates' });
     // Switched to "decide for me": the Inbox is decided now, not at the next learning run.
     if (nowAuto) void this.autoResolve().catch(() => undefined);
     if (this.persist) saveConfig(next);

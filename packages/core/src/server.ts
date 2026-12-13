@@ -219,7 +219,13 @@ function routes(core: Core): [string, RegExp, Handler][] {
         const domain = optStr(b, 'domain');
         const type = optStr(b, 'type');
         const rawPaths = (b as { paths?: unknown } | null)?.paths;
-        if (text === undefined && scope === undefined && domain === undefined && type === undefined && rawPaths === undefined) throw new CoreError(400, 'nothing to change');
+        const held = (b as { held?: unknown } | null)?.held;
+        if (held !== undefined && typeof held !== 'boolean') throw new CoreError(400, 'held must be true or false');
+        const edit = text !== undefined || scope !== undefined || domain !== undefined || type !== undefined || rawPaths !== undefined;
+        // Holding back (or sending again) is its own change: the rule is not edited.
+        if (held !== undefined && !edit) return core.holdRule(id, held);
+        if (!edit) throw new CoreError(400, 'nothing to change');
+        if (held !== undefined) throw new CoreError(400, 'hold or edit, not both');
         if (scope !== undefined && !validScope(scope)) throw new CoreError(400, 'invalid scope');
         const paths = rawPaths === undefined ? undefined : pathsParam(rawPaths);
         return core.editRule(id, { text, type: type === undefined ? undefined : ruleTypeParam(type, 400), scope: scope as Scope | undefined, domain: domain === undefined ? undefined : domainParam(core, domain), paths });
@@ -250,8 +256,10 @@ function routes(core: Core): [string, RegExp, Handler][] {
     ['POST', /^\/api\/rules\/([^/]+)\/keep-watching$/, (_r, [id]) => (core.keepWatching(id), { ok: true })],
     ['POST', /^\/api\/rules\/([^/]+)\/keep$/, (_r, [id]) => (core.keepRule(id), { ok: true })],
     ['GET', /^\/api\/apply\/plan$/, () => core.applyPlan()],
+    ['GET', /^\/api\/apply\/rules$/, () => core.applyRules()],
     ['POST', /^\/api\/apply$/, (_r, _p, b) => core.apply(applyAgents(b))],
     ['GET', /^\/api\/applies$/, () => core.applies()],
+    ['GET', /^\/api\/applies\/([^/]+)\/rules$/, (_r, [id]) => core.appliedRules(id)],
     ['POST', /^\/api\/apply\/([^/]+)\/undo$/, async (_r, [id]) => ({ ok: true, ...(await core.undoApply(id)) })],
     [
       'GET',
