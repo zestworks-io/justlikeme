@@ -55,6 +55,8 @@ export interface Rule {
   evidenceIds: string[];
   confidence: number;
   updatedAt: string;
+  /** Held back (Playbooks, the Apply page): kept in its playbook, not written for the agents. */
+  held?: true;
 }
 /** Rule health (core health.ts): an applied rule the user keeps saying again, and a scoped rule gone stale. */
 export interface NotFollowed {
@@ -215,14 +217,16 @@ export function reviewOrder(pending: readonly Candidate[], size = REVIEW_BATCH, 
 export interface Status {
   agents: Agents;
   jobs: { name: string; cron: string; paused: boolean; pauseReason?: string; running: boolean; lastRunAt?: string; next?: string }[];
+  /** Repos left out in Sessions: their root folders. */
+  leftOut?: string[];
   /**
    * `pending` is what is ready for review; `covered` is what an accepted rule already covers (not counted in pending);
    * `waiting` is held back until more evidence arrives; `notFollowed` counts the rules your agents are not following (RuleHealth);
-   * `playbooks` counts suggested playbooks waiting for a decision.
+   * `playbooks` counts suggested playbooks waiting for a decision; `unapplied`, the rules an apply would put into agents'
+   * files or take out (the Apply page's lists), and `unappliedFiles` the files it would change (both left out while
+   * unknown; format.ts waitingToApply says them).
    */
-  /** Repos left out in Sessions: their root folders. */
-  leftOut?: string[];
-  counts: { evidence: number; pending: number; covered?: number; waiting?: number; rules: number; notFollowed?: number; playbooks?: number };
+  counts: { evidence: number; pending: number; covered?: number; waiting?: number; rules: number; notFollowed?: number; playbooks?: number; unapplied?: number; unappliedFiles?: number };
   onboarded: boolean;
   /** The agent learning runs through (config `agent`). */
   learner?: Learner;

@@ -2,11 +2,12 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useState } from 'reac
 import { ApiError, api, events } from './api';
 import { FolderNotice } from './components/FolderNotice';
 import { Icon, Logo, Skeleton, Splash } from './components/ui';
-import { plural } from './format';
+import { plural, waitingToApply } from './format';
 import { notificationFor } from './notify';
 import { Inbox } from './pages/Inbox';
 import { Playbooks } from './pages/Playbooks';
 import { Agents } from './pages/Agents';
+import { Apply } from './pages/Apply';
 import type { SettingsSection } from './pages/Settings';
 import { applyTheme } from './theme';
 import { badgeCount, setBatch, useBatch } from './inboxBatch';
@@ -25,11 +26,12 @@ const pageLoading = () => <main className="page"><Skeleton rows={4} /></main>;
 /** Events that come in bursts (one per decision): the status is asked once they settle. */
 const REFRESH_DEBOUNCE_MS = 200;
 
-export type Page = 'inbox' | 'playbooks' | 'agents' | 'runs' | 'sessions' | 'settings';
+export type Page = 'inbox' | 'playbooks' | 'apply' | 'agents' | 'runs' | 'sessions' | 'settings';
 /** The sidebar, built at render time so it follows the language: what you review and keep, then what happened. */
 const nav = (): [Page, string, string][] => [
   ['inbox', t('Inbox'), 'inbox'],
   ['playbooks', t('Playbooks'), 'book'],
+  ['apply', t('Apply'), 'send'],
   ['agents', t('Agents'), 'terminal'],
   ['runs', t('Activity'), 'pulse'],
   ['sessions', t('Sessions'), 'layers'],
@@ -55,6 +57,7 @@ export function App() {
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   const setPage = useCallback((p: Page) => (p === 'settings' && setSettingsSection('general'), setPageState(p)), []);
   const openLearningSettings = useCallback(() => (setSettingsSection('learning'), setPageState('settings')), []);
+  const openApply = useCallback(() => setPageState('apply'), []);
   // Bumped when macOS has answered every folder prompt: the open page reloads what it showed with those projects missing.
   const [reload, setReload] = useState(0);
 
@@ -127,11 +130,15 @@ export function App() {
   const inboxHint = inboxCount === inboxTotal ? undefined
     : batch.quietAt !== null ? t('{n} new since your last batch · {total} waiting in all', { n: inboxCount, total: inboxTotal })
     : t('{n} in this batch · {total} waiting in all', { n: inboxCount, total: inboxTotal });
+  // Rules going into agents' files or coming out on the next apply: counted on Apply, Playbooks and the Inbox.
+  const { n: unapplied, words: unappliedWords } = waitingToApply(status.counts);
+  const unappliedHint = t('{changes} not applied yet', { changes: unappliedWords });
   const item = ([p, label, icon]: [Page, string, string]) => (
     <button key={p} className={page === p ? 'on' : ''} aria-current={page === p ? 'page' : undefined} onClick={() => setPage(p)} title={label}>
       <Icon name={icon} />
       <span className="label">{label}</span>
       {p === 'inbox' && inboxCount ? <><span className="count hot" title={inboxHint} aria-hidden="true">{inboxCount}</span><span className="sr-only">{`, ${inboxHint ?? inboxCount}`}</span></> : null}
+      {p === 'apply' && unapplied ? <><span className="count warn" title={unappliedHint} aria-hidden="true">{unapplied}</span><span className="sr-only">{`, ${unappliedHint}`}</span></> : null}
     </button>
   );
   return (
@@ -150,8 +157,9 @@ export function App() {
       </nav>
       <Fragment key={reload}>
       <Suspense fallback={pageLoading()}>
-      {page === 'inbox' ? <Inbox status={status} refreshStatus={refresh} onOpenPlaybooks={() => setPage('playbooks')} onOpenLearningSettings={openLearningSettings} /> : null}
-      {page === 'playbooks' ? <Playbooks refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} /> : null}
+      {page === 'inbox' ? <Inbox status={status} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
+      {page === 'playbooks' ? <Playbooks waiting={waitingToApply(status.counts)} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
+      {page === 'apply' ? <Apply waiting={waitingToApply(status.counts).n} /> : null}
       {page === 'agents' ? <Agents /> : null}
       {page === 'runs' ? <Runs status={status} refreshStatus={refresh} onOpenSettings={openLearningSettings} /> : null}
       {page === 'sessions' ? <Sessions /> : null}

@@ -30,7 +30,7 @@ describe('Inbox: ten at a time', () => {
   it('asks the ten most important of a long Inbox; what arrives meanwhile waits; then done, next, or done for now', async () => {
     let pending = many(13);
     serve(pending);
-    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    render(<Inbox status={null} refreshStatus={() => {}} />);
     await screen.findByRole('region', { name: 'Inbox items' });
     expect(rows()).toEqual(pending.slice(0, 10).map((x) => x.text));
     expect(screen.getByText('0 of 10 decided')).toBeTruthy();
@@ -68,9 +68,24 @@ describe('Inbox: ten at a time', () => {
     // Ten decisions, each a reload: longer than the usual limit on a busy machine.
   }, 60_000);
 
+  it('a finished batch with changes not applied leads with Apply, then Next; done for now too', async () => {
+    serve(many(3));
+    setBatch({ keys: ['decided-already'], left: 1 });
+    const status = { agents: { claude: { installed: true } }, jobs: [], counts: { evidence: 0, pending: 3, rules: 1, unapplied: 2 }, onboarded: true } as never;
+    render(<Inbox status={status} refreshStatus={() => {}} />);
+    expect(await screen.findByRole('heading', { name: 'Batch done' })).toBeTruthy();
+    expect(screen.getByText(/^2 rules not applied yet: your agents/)).toBeTruthy();
+    const actions = screen.getAllByRole('button').filter((b) => b.closest('.batch-done')).map((b) => b.textContent);
+    expect(actions).toEqual(['Apply 2 rules', 'Next 3', 'Done for now']);
+    // The bar above the list steps aside: the done screen carries it.
+    expect(screen.queryByRole('button', { name: 'Review and apply' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Done for now' }));
+    expect(screen.getAllByRole('button').filter((b) => b.closest('.batch-done')).map((b) => b.textContent)).toEqual(['Apply 2 rules', 'Review the next 3']);
+  });
+
   it('Show all lists everything and the badge counts it all; 10 at a time goes back', async () => {
     serve(many(12));
-    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    render(<Inbox status={null} refreshStatus={() => {}} />);
     await screen.findByRole('region', { name: 'Inbox items' });
     expect(rows()).toHaveLength(10);
     expect(badgeCount(currentBatch(), 12)).toBe(10);
@@ -88,7 +103,7 @@ describe('Inbox: ten at a time', () => {
     const combo = { ...c('combo', 0.5), combines: ['m1', 'm2'] };
     responses['/api/candidates'] = { pending: [c('solo', 0.9), { ...c('m1', 0.4), relatedTo: 'combo' }, { ...c('m2', 0.4), relatedTo: 'combo' }], waiting: [combo], conflicts: [] };
     responses['/api/playbook-suggestions'] = [];
-    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    render(<Inbox status={null} refreshStatus={() => {}} />);
     await screen.findByRole('region', { name: 'Inbox items' });
     expect(rows()).toEqual(['Rule solo']);
     expect(screen.getByText(/^1 decision/)).toBeTruthy();
@@ -96,7 +111,7 @@ describe('Inbox: ten at a time', () => {
 
   it('an Inbox of ten or fewer is not split', async () => {
     serve(many(7));
-    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    render(<Inbox status={null} refreshStatus={() => {}} />);
     await screen.findByRole('region', { name: 'Inbox items' });
     expect(rows()).toHaveLength(7);
     expect(screen.queryByRole('progressbar')).toBeNull();
@@ -122,7 +137,7 @@ describe('Inbox keys', () => {
   it('work as soon as the Inbox opens, before anything is clicked; A / R also decide a suggested playbook', async () => {
     responses['/api/candidates'] = { pending: [c('n1', 0.9)], waiting: [], conflicts: [] };
     responses['/api/playbook-suggestions'] = [pb];
-    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    render(<Inbox status={null} refreshStatus={() => {}} />);
     await screen.findByRole('region', { name: 'Inbox items' });
     expect(selected()).toBe('Desktop apps');
     expect(hint()).toBe('J/K move · A create · R no thanks');
@@ -137,7 +152,7 @@ describe('Inbox keys', () => {
   it('S sets a rule aside ("Not now"), not a rejection; the Skipped group brings it back', async () => {
     responses['/api/candidates'] = { pending: [c('n1', 0.9), c('n2', 0.8)], waiting: [], conflicts: [] };
     responses['/api/playbook-suggestions'] = [];
-    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    render(<Inbox status={null} refreshStatus={() => {}} />);
     await screen.findByRole('region', { name: 'Inbox items' });
     expect(selected()).toBe('Rule n1');
     responses['/api/candidates'] = { pending: [c('n2', 0.8)], waiting: [], conflicts: [], dismissed: [{ ...c('n1', 0.9), status: 'dismissed', dismissedAt: new Date().toISOString() }] };

@@ -27,6 +27,7 @@ const PATHS: Record<string, ReactNode> = {
   search: <><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></>,
   pencil: <><path d="M10.5 2.5 13.5 5.5 5.5 13.5H2.5V10.5Z" /><path d="M9 4l3 3" /></>,
   clock: <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3l2 1.5" /></>,
+  send: <><path d="M14 2 7 9" /><path d="M14 2 9.5 14 7 9 2 6.5 14 2Z" /></>,
   undo: <><path d="M5.5 4 2.5 7l3 3" /><path d="M2.5 7h7a3.5 3.5 0 0 1 0 7H7" /></>,
 };
 

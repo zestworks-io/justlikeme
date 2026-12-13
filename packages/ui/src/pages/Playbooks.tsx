@@ -1,17 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { rich } from '../rich';
 import { api } from '../api';
-import { ChangeList, type Change } from '../components/ChangeList';
 import { useAction } from '../hooks/useAction';
 import { ScopePicker } from '../components/ScopePicker';
-import { PlaybookPicker } from '../components/PlaybookPicker';
+import { HeldPill, holdWhy, RuleEditor, type RulePatch } from '../components/RuleEditor';
 import { EvidenceDrawer } from '../components/EvidenceDrawer';
 import { DeletePlaybook, PlaybookForm } from '../components/PlaybookForm';
 import { SectionEditor } from '../components/SectionEditor';
-import { Empty, Icon, InlineError, Meter, PageHead, Skeleton } from '../components/ui';
-import { plural, tildify, when } from '../format';
+import { Empty, Icon, InlineError, Meter, PageHead } from '../components/ui';
+import { plural } from '../format';
 import { list, t } from '../i18n';
-import { playbookTitle, TYPE_LABEL, noteProjectScopes, type DomainId, type Rule, type RuleHealth, type RuleType } from '../types';
+import { AGENT_NAMES, playbookTitle, TYPE_LABEL, noteProjectScopes, type ApplyAgent, type DomainId, type Rule, type RuleHealth, type RuleType } from '../types';
 
 interface Playbook {
   domain: DomainId;
@@ -26,6 +25,17 @@ const ORDER: RuleType[] = ['redline', 'rule', 'procedure', 'environment'];
 
 /** Rules the Inbox asks about (rule health), by id: shown as a pill on their row. */
 const HealthFlags = createContext<RuleHealth>({ notFollowed: [], stale: [] });
+
+/** Rules the next apply puts into agents' files (GET /api/apply/rules `going`), by id: the agents each one goes to. */
+const NotApplied = createContext<ReadonlyMap<string, ApplyAgent[]>>(new Map());
+
+/** "Not applied yet" on a rule's row while some agent's file lacks it in this form; the Apply page sends it. */
+function NotAppliedPill({ id }: { id: string }) {
+  const agents = useContext(NotApplied).get(id);
+  if (!agents) return null;
+  const why = t('Goes to {agents} on the next apply.', { agents: list(agents.map((a) => AGENT_NAMES[a] ?? a)) });
+  return <span className="pill amber" title={why}>{t('Not applied yet')}<span className="sr-only">: {why}</span></span>;
+}
 
 /** "Not followed" or "Stale" on a rule's row, with why, when the rule is flagged; the decision is in the Inbox. */
 function HealthPill({ id }: { id: string }) {
@@ -47,113 +57,6 @@ function groupLabel(type: RuleType, n: number): string {
   return t('Setups');
 }
 
-function ApplyPanel({ onClose }: { onClose: () => void }) {
-  const [changes, setChanges] = useState<Change[] | null>(null);
-  const [result, setResult] = useState<{ applyId: string; failed: { target: string; reason: string }[] } | null>(null);
-  const [history, setHistory] = useState<{ applyId: string; at: string; entries: number; undoneAt?: string }[]>([]);
-  /** The apply whose Undo was pressed: it asks first, as applying shows its changes first. */
-  const [askUndo, setAskUndo] = useState<string | null>(null);
-  /** Files the last undo left as they were: a later apply wrote them again, or they were edited since. */
-  const [undoSkipped, setUndoSkipped] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const loadHistory = () => api.get<typeof history>('/api/applies').then(setHistory, () => {});
-  useEffect(() => {
-    api.get<Change[]>('/api/apply/plan').then(setChanges, (e) => setError(e.message));
-    void loadHistory();
-  }, []);
-  const ok = changes?.filter((c) => !c.error) ?? [];
-  const apply = async () => {
-    setBusy(true);
-    try {
-      setResult(await api.post('/api/apply'));
-      void loadHistory();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <section className="panel apply-panel" aria-label={t('Apply to agents')}>
-      <header className="drawer-head">
-        <div>
-          <h2>{t('Apply to your agents')}</h2>
-          <p className="muted drawer-sub">{t('Accepted rules go into a marked section of these files. Your own text around it is never changed.')}</p>
-        </div>
-        <div className="actions">
-          {changes && ok.length > 0 && !result ? <button disabled={busy} onClick={() => void apply()}>{busy ? t('Applying…') : t('Apply {changes}', { changes: plural(ok.length, 'change') })}</button> : null}
-          <button className="ghost" onClick={onClose}>{result ? t('Done') : t('Close')}</button>
-        </div>
-      </header>
-      {error ? <InlineError>{error}</InlineError> : null}
-      {!changes && !error ? <Skeleton rows={3} label={t('Working out what would change…')} /> : null}
-      {changes && changes.length === 0 && !result ? <p className="muted">{t('Your agents already have the latest rules.')}</p> : null}
-      {changes && changes.length > 0 && !result ? (
-        <ChangeList changes={changes} />
-      ) : null}
-      {result ? (
-        <p role="status" className="callout plain">
-          {!result.applyId
-            ? t('Nothing was written: {files} could not be changed.', { files: list(result.failed.map((f) => tildify(f.target))) })
-            : result.failed?.length
-            ? t('Applied. Skipped {n}: {files}.', { n: result.failed.length, files: list(result.failed.map((f) => tildify(f.target))) })
-            : t('Applied. Your agents read these rules from their next session.')}
-        </p>
-      ) : null}
-      {undoSkipped ? (
-        <p role="status" className="callout plain">
-          {t('Undone, except {files}: a later apply wrote them again, or they were edited since. Undo the later apply first.', { files: list(undoSkipped.map(tildify)) })}
-        </p>
-      ) : null}
-      {history.length ? (
-        <>
-          <h3>{t('Earlier applies')}</h3>
-          <ul className="plain">
-            {history.map((h) => (
-              <li key={h.applyId}>
-                {t('{when}, {files}', { when: when(h.at), files: plural(h.entries, 'file') })}{' '}
-                {h.undoneAt ? (
-                  <span className="pill">{t('Undone')}</span>
-                ) : askUndo === h.applyId ? (
-                  <span className="undo-ask" role="group" aria-label={t('Undo this apply?')}>
-                    <span>{t('Put {files} back as they were before it?', { files: plural(h.entries, 'file') })}</span>{' '}
-                    <button
-                      className="sm danger"
-                      disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        setError(null);
-                        try {
-                          const r = await api.post<{ skipped?: string[] }>(`/api/apply/${h.applyId}/undo`);
-                          setResult(null);
-                          setAskUndo(null);
-                          setUndoSkipped(r?.skipped?.length ? r.skipped : null);
-                          setChanges(await api.get('/api/apply/plan'));
-                          await loadHistory();
-                        } catch (e) {
-                          setError((e as Error).message);
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
-                      {t('Undo')}
-                    </button>{' '}
-                    <button className="ghost sm" disabled={busy} onClick={() => setAskUndo(null)}>{t('Cancel')}</button>
-                  </span>
-                ) : (
-                  <button className="link" disabled={busy} onClick={() => { setAskUndo(h.applyId); setUndoSkipped(null); }}>{t('Undo')}</button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </>
-      ) : null}
-    </section>
-  );
-}
-
 /** Every accepted rule on one page, area by area; empty areas are left out. */
 function AllRules({ pbs, onWhy, onOpen, onChanged }: { pbs: Playbook[]; onWhy: (r: Rule) => void; onOpen: (d: DomainId) => void; onChanged: () => unknown }) {
   const withRules = pbs.filter((p) => p.rules.length);
@@ -173,61 +76,35 @@ function AllRules({ pbs, onWhy, onOpen, onChanged }: { pbs: Playbook[]; onWhy: (
   );
 }
 
-/** One accepted rule: edit its wording in place, change where it applies, or delete it (asked in place first). */
+/**
+ * One accepted rule: edit its wording in place, change where it applies, hold it back from the agents (or send it
+ * again), or delete it (asked in place first).
+ */
 function RuleRow({ r, onWhy, onChanged }: { r: Rule; onWhy: (r: Rule) => void; onChanged: () => unknown }) {
   const [editing, setEditing] = useState(false);
-  // While editing, text, scope and playbook are drafts, saved together.
-  const [text, setText] = useState(r.text);
-  const [scope, setScope] = useState(r.scope);
-  /** undefined: unchanged; null: cleared. */
-  const [paths, setPaths] = useState<string[] | null | undefined>(undefined);
-  const [domain, setDomain] = useState(r.domain);
   const [askDelete, setAskDelete] = useState(false);
   const { busy, error, run } = useAction();
-  const save = (patch: { text?: string; scope?: string; domain?: string; paths?: string[] | null }) =>
+  const save = (patch: RulePatch | { held: boolean }) =>
     run(async () => {
       await api.put(`/api/rules/${encodeURIComponent(r.id)}`, patch);
       setEditing(false);
       await onChanged();
     });
-  const startEdit = () => (setText(r.text), setScope(r.scope), setPaths(undefined), setDomain(r.domain), setEditing(true));
-  const changes = {
-    ...(text.trim() !== r.text ? { text: text.trim() } : {}),
-    ...(scope !== r.scope ? { scope } : {}),
-    ...(paths !== undefined ? { paths } : {}),
-    ...(domain !== r.domain ? { domain } : {}),
-  };
   const remove = () =>
     run(async () => {
       await api.post(`/api/rules/${encodeURIComponent(r.id)}/delete`);
       await onChanged();
     });
   return (
-    <li className={`rule-row ${r.type === 'redline' ? 'is-redline' : ''}`}>
+    <li className={`rule-row${r.type === 'redline' ? ' is-redline' : ''}${r.held ? ' is-held' : ''}`}>
       {editing ? (
-        // ⌘↵ saves and Escape cancels, as in the section editor; an open scope panel handles its own keys first.
-        <div className="edit" onKeyDown={(e) => {
-          if (e.defaultPrevented || busy) return;
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && text.trim() && Object.keys(changes).length) (e.preventDefault(), void save(changes));
-          else if (e.key === 'Escape') setEditing(false);
-        }}>
-          <textarea aria-label={t('Rule text')} autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={Math.min(8, text.split('\n').length + 1)} />
-          {/* Where it applies and which playbook it is in, then the decision: all saved together. */}
-          <div className="edit-fields">
-            <ScopePicker scope={scope} paths={paths === undefined ? r.paths : paths ?? undefined} evidenceIds={r.evidenceIds} domain={domain} disabled={busy} onChange={(s, p) => (setScope(s), p !== undefined && setPaths(p))} />
-            <PlaybookPicker value={domain} disabled={busy} onChange={setDomain} />
-          </div>
-          <div className="actions">
-            <button className="sm" disabled={busy || !text.trim() || !Object.keys(changes).length} onClick={() => void save(changes)}>{t('Save')}</button>
-            <button className="ghost sm" disabled={busy} onClick={() => setEditing(false)}>{t('Cancel')}</button>
-          </div>
-        </div>
+        <RuleEditor r={r} busy={busy} onSave={save} onCancel={() => setEditing(false)} />
       ) : (
         <span className="rule-text">{r.text}</span>
       )}
       {editing ? null : <span className="rule-meta">
         <ScopePicker scope={r.scope} paths={r.paths} evidenceIds={r.evidenceIds} domain={r.domain} disabled={busy} onChange={(scope, p) => void save({ ...(scope !== r.scope ? { scope } : {}), ...(p !== undefined ? { paths: p } : {}) })} />
-        <HealthPill id={r.id} />
+        {r.held ? <HeldPill /> : <><NotAppliedPill id={r.id} /><HealthPill id={r.id} /></>}
         <span className="confidence"><Meter value={r.confidence} />{Math.round(r.confidence * 100)}%</span>
         {r.evidenceIds.length ? (
           <button className="link" onClick={() => onWhy(r)}>{plural(r.evidenceIds.length, 'quote')}</button>
@@ -236,7 +113,8 @@ function RuleRow({ r, onWhy, onChanged }: { r: Rule; onWhy: (r: Rule) => void; o
         )}
         {!askDelete ? (
           <span className="rule-actions">
-            <button className="quiet sm" disabled={busy} onClick={startEdit}>{t('Edit')}</button>
+            <button className="quiet sm" disabled={busy} onClick={() => setEditing(true)}>{t('Edit')}</button>
+            <button className="quiet sm" disabled={busy} onClick={() => void save({ held: !r.held })} title={r.held ? undefined : holdWhy()}>{r.held ? t('Send to agents') : t('Hold back')}</button>
             <button className="quiet sm" disabled={busy} onClick={() => setAskDelete(true)}>{t('Delete')}</button>
           </span>
         ) : null}
@@ -323,37 +201,40 @@ function PlaybookSections({ pb, onWhy, onChanged, onEditFile }: { pb: Playbook; 
   );
 }
 
-export function Playbooks({ refreshStatus = () => {}, onOpenLearningSettings }: { refreshStatus?: () => void; onOpenLearningSettings?: () => void } = {}) {
+const noop = () => {};
+const NOTHING = { n: 0, words: '' };
+
+/** `waiting`: what an apply would change (the status's counts, format.ts waitingToApply), shown on the Apply button. */
+export function Playbooks({ waiting = NOTHING, refreshStatus = noop, onOpenLearningSettings, onOpenApply = noop }: { waiting?: { n: number; words: string }; refreshStatus?: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void } = {}) {
+  const unapplied = waiting.n;
   const [pbs, setPbs] = useState<Playbook[] | null>(null);
   const [health, setHealth] = useState<RuleHealth>({ notFollowed: [], stale: [] });
+  const [notApplied, setNotApplied] = useState<ReadonlyMap<string, ApplyAgent[]>>(new Map());
+  // Asked again whenever the status's count moves (an apply, an undo, a rule changed anywhere).
+  useEffect(() => {
+    void api.get<{ going: { rule: Rule; agents: ApplyAgent[] }[] }>('/api/apply/rules').then(
+      (r) => setNotApplied(new Map(r.going.map((g) => [g.rule.id, g.agents]))),
+      () => {},
+    );
+  }, [waiting.n, waiting.words]);
   const [domain, setDomain] = useState<DomainId | 'all'>('all');
   const [editing, setEditing] = useState<string | null>(null);
   /** The rule whose quotes the drawer shows, with its wording on top. */
   const [why, setWhy] = useState<Rule | null>(null);
-  const [apply, setApply] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   /** 'new' or 'edit' show the details form in place of the rules; 'delete' asks above them. */
   const [form, setForm] = useState<'new' | 'edit' | 'delete' | null>(null);
 
-  /** How many files an apply would change: edits are saved at once, but agents only see them after Apply. */
-  const [pending, setPending] = useState(0);
-  const pendingSeq = useRef(0);
   const healthSeq = useRef(0);
-  const countPending = useCallback(() => {
-    // Only the latest count is kept: edits in a row each ask, and an earlier answer can arrive last.
-    const seq = ++pendingSeq.current;
-    const set = (n: number) => seq === pendingSeq.current && setPending(n);
-    // While macOS is asking about a project folder the plan is refused (409): show no count rather than an error.
-    return api.get<Change[]>('/api/apply/plan').then((c) => set(c.filter((x) => !x.error).length)).catch(() => set(0));
-  }, []);
   const load = useCallback(() => {
-    void countPending();
+    // Edits are saved at once but reach the agents only on Apply: the status recounts what is not applied yet.
+    refreshStatus();
     // Flags are a hint on the rows: a failure to read them shows none rather than an error; only the latest answer counts.
     const seq = ++healthSeq.current;
     void api.get<RuleHealth>('/api/rule-health').then((h) => seq === healthSeq.current && setHealth({ notFollowed: h.notFollowed ?? [], stale: h.stale ?? [] }), () => {});
     return api.get<Playbook[]>('/api/playbooks').then(setPbs, (e) => setError(e.message));
-  }, [countPending]);
+  }, [refreshStatus]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -367,18 +248,18 @@ export function Playbooks({ refreshStatus = () => {}, onOpenLearningSettings }: 
   /** After a playbook is added, renamed or deleted: its list, and the names every page shows. */
   const reload = async (to?: DomainId | 'all') => {
     await load();
-    refreshStatus();
     if (to) open(to);
     else setForm(null);
   };
   noteProjectScopes(pbs?.flatMap((p) => p.rules.map((r) => r.scope)) ?? []);
   return (
     <HealthFlags.Provider value={health}>
+    <NotApplied.Provider value={notApplied}>
     <main className="page wide">
       <PageHead title={t('Playbooks')} sub={t('The rules you accepted, by area. Plain Markdown files you can edit or keep in git.')}>
-        <button onClick={() => setApply(true)} title={pending ? t('{changes} not applied yet', { changes: plural(pending, 'change') }) : undefined}>
+        <button onClick={onOpenApply} title={unapplied ? t('{changes} not applied yet', { changes: waiting.words }) : undefined}>
           {t('Apply to agents')}
-          {pending ? <><span className="count on-btn" aria-hidden="true">{pending}</span><span className="sr-only">, {t('{changes} not applied yet', { changes: plural(pending, 'change') })}</span></> : null}
+          {unapplied ? <><span className="count on-btn" aria-hidden="true">{unapplied}</span><span className="sr-only">, {t('{changes} not applied yet', { changes: waiting.words })}</span></> : null}
         </button>
         {onOpenLearningSettings ? (
           <button type="button" className="ghost" onClick={onOpenLearningSettings}>
@@ -388,7 +269,6 @@ export function Playbooks({ refreshStatus = () => {}, onOpenLearningSettings }: 
         ) : null}
       </PageHead>
       {error ? <InlineError>{error}</InlineError> : null}
-      {apply ? <ApplyPanel onClose={() => (setApply(false), void countPending())} /> : null}
       <div className="split">
         <nav className="domains" aria-label={t('Playbooks')}>
           {pbs ? (
@@ -477,6 +357,7 @@ export function Playbooks({ refreshStatus = () => {}, onOpenLearningSettings }: 
       </div>
       {why ? <EvidenceDrawer ids={why.evidenceIds} rule={why.text} onClose={() => setWhy(null)} /> : null}
     </main>
+    </NotApplied.Provider>
     </HealthFlags.Provider>
   );
 }

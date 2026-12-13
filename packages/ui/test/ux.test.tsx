@@ -5,6 +5,7 @@ import { EvidenceDrawer } from '../src/components/EvidenceDrawer';
 import { tildify } from '../src/format';
 import { Inbox } from '../src/pages/Inbox';
 import { AgentCheck } from '../src/pages/Onboarding';
+import { Apply } from '../src/pages/Apply';
 import { Playbooks } from '../src/pages/Playbooks';
 import { Runs } from '../src/pages/Runs';
 import { playbookTitle, type Status } from '../src/types';
@@ -17,19 +18,42 @@ const cand = (over: object = {}) => ({
   evidenceIds: ['e1'], confidence: 0.6, status: 'pending', createdAt: '2026-11-20', ...over,
 });
 
-const status = (jobs: Status['jobs'] = []) =>
+const status = (jobs: Status['jobs'] = [], unapplied?: number) =>
   ({
     agents: { claude: { installed: true, loggedIn: true }, codex: { installed: false }, gh: { installed: true, loggedIn: true } },
     jobs,
-    counts: { evidence: 0, pending: 0, rules: 0 },
+    counts: { evidence: 0, pending: 0, rules: 0, unapplied },
     onboarded: true,
   }) as Status;
 
-function inbox(o: { pending?: unknown[]; jobs?: Status['jobs'] } = {}) {
+function inbox(o: { pending?: unknown[]; jobs?: Status['jobs']; unapplied?: number; onOpenApply?: () => void } = {}) {
   responses['/api/candidates'] = { pending: o.pending ?? [], conflicts: [] };
   responses['/api/runs'] = [];
-  render(<Inbox status={status(o.jobs)} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+  render(<Inbox status={status(o.jobs, o.unapplied)} refreshStatus={() => {}} onOpenApply={o.onOpenApply} />);
 }
+
+describe('Inbox: the reminder to apply', () => {
+  it('while accepted rules are not applied, says so above the list and opens the Apply page', async () => {
+    const onOpenApply = vi.fn();
+    inbox({ pending: [cand()], unapplied: 3, onOpenApply });
+    const bar = (await screen.findByText('3 rules not applied yet')).closest('p')!;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Review and apply' }));
+    expect(onOpenApply).toHaveBeenCalled();
+  });
+
+  it('caught up with changes not applied: Apply leads the all-clear instead of the bar', async () => {
+    inbox({ unapplied: 2 });
+    expect(await screen.findByText("You're all caught up")).toBeTruthy();
+    expect(screen.getByText(/^2 rules not applied yet: your agents/)).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Review and apply' })).toHaveLength(1);
+  });
+
+  it('no reminder when everything is applied, or the count is unknown', async () => {
+    inbox({ pending: [cand()], unapplied: 0 });
+    await screen.findAllByText('Release notes are concise');
+    expect(screen.queryByRole('button', { name: 'Review and apply' })).toBeNull();
+  });
+});
 
 describe('Inbox: notices', () => {
   it('says learning is paused, and why, with Resume', async () => {
@@ -201,17 +225,15 @@ describe('Activity', () => {
   });
 });
 
-describe('Playbooks apply panel', () => {
+describe('Apply page', () => {
   it('puts Apply at the top and keeps each diff folded until opened', async () => {
-    responses['/api/playbooks'] = [];
     responses['/api/applies'] = [];
     responses['/api/apply/plan'] = [
       { target: '/Users/dana/.claude/CLAUDE.md', kind: 'block', before: 'mine\n', after: 'mine\n<!-- justlikeme:start -->\n- rule\n<!-- justlikeme:end -->\n' },
       { target: '/Users/dana/.claude/skills/jlm-release', kind: 'skill-link', before: null, after: '/Users/dana/.justlikeme/skills/jlm-release' },
     ];
     responses['POST /api/apply'] = { applyId: 'a1', failed: [] };
-    render(<Playbooks />);
-    fireEvent.click(screen.getByRole('button', { name: 'Apply to agents' }));
+    render(<Apply />);
     const apply = await screen.findByRole('button', { name: 'Apply 2 changes' });
     expect(screen.getByText('~/.claude/')).toBeTruthy();
     expect(screen.getByLabelText('3 lines added, 0 removed')).toBeTruthy();
@@ -222,27 +244,125 @@ describe('Playbooks apply panel', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url === '/api/apply')).toBe(true);
   });
 
-  it('counts the changes not applied yet on the button, and clears it once applied', async () => {
+  it('Playbooks counts what is not applied yet on its button (the status), which opens the Apply page', async () => {
     responses['/api/playbooks'] = [];
-    responses['/api/applies'] = [];
-    responses['/api/apply/plan'] = [
-      { target: '/Users/dana/.claude/CLAUDE.md', kind: 'block', before: 'a', after: 'b' },
-      { target: '/Users/dana/.claude/skills/jlm-x', kind: 'skill-link', before: null, after: '/s' },
-      { target: '/Users/dana/p/CLAUDE.md', kind: 'block', before: 'a', after: 'b', error: 'tracked by git' },
-    ];
-    responses['POST /api/apply'] = { applyId: 'a1', failed: [] };
-    render(<Playbooks />);
-    const button = screen.getByRole('button', { name: 'Apply to agents' });
-    await waitFor(() => expect(button.getAttribute('title')).toBe('2 changes not applied yet'));
-    expect(button.querySelector('.count')!.textContent).toBe('2');
-
+    const refreshStatus = vi.fn();
+    const onOpenApply = vi.fn();
+    const { rerender } = render(<Playbooks waiting={{ n: 2, words: '2 rules' }} refreshStatus={refreshStatus} onOpenApply={onOpenApply} />);
+    const button = screen.getByRole('button', { name: /^Apply to agents/ });
     fireEvent.click(button);
-    fireEvent.click(await screen.findByRole('button', { name: 'Apply 2 changes' }));
-    await screen.findByText(/Applied\./);
-    responses['/api/apply/plan'] = [];
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(button.querySelector('.count')).toBeNull());
+    expect(onOpenApply).toHaveBeenCalled();
+    expect(button.getAttribute('title')).toBe('2 rules not applied yet');
+    expect(button.querySelector('.count')!.textContent).toBe('2');
+    expect(refreshStatus).toHaveBeenCalled();
+    // Applied: the status's event brings the count down.
+    rerender(<Playbooks waiting={{ n: 0, words: '' }} refreshStatus={refreshStatus} onOpenApply={onOpenApply} />);
+    expect(button.querySelector('.count')).toBeNull();
     expect(button.getAttribute('title')).toBeNull();
+  });
+});
+
+describe('Apply page: what goes out', () => {
+  const rule = (id: string, text: string, type = 'rule') => ({ id, domain: 'workstyle', type, scope: 'global', text, evidenceIds: [], confidence: 0.9, updatedAt: 'x' });
+  const plan = [
+    { target: '/Users/dana/.claude/CLAUDE.md', kind: 'block', before: 'a', after: 'b', agent: 'claude' },
+    { target: '/Users/dana/.copilot/copilot-instructions.md', kind: 'block', before: 'a', after: 'b', agent: 'copilot' },
+    { target: '/Users/dana/.justlikeme/skills/jlm-workstyle', kind: 'file', before: 'a', after: 'b', agent: 'shared' },
+  ];
+  const going = (r: object, change: string, agents = ['claude', 'copilot']) => ({ rule: r, change, agents });
+  const out = (o: { going?: object[]; removing?: object[]; held?: object[] }) => ({ going: [], removing: [], held: [], ...o });
+  const setup = (outgoing: object = out({ going: [going(rule('r1', 'Ask before pushing', 'redline'), 'new'), going(rule('r2', 'Plan first'), 'changed', ['copilot'])] })) => {
+    responses['/api/applies'] = [];
+    responses['GET /api/apply/plan'] = plan;
+    responses['GET /api/apply/rules'] = outgoing;
+    responses['GET /api/config'] = { agents: { claude: { rules: true }, copilot: { rules: true }, codex: { rules: false } } };
+    render(<Apply />);
+  };
+
+  it('lists the rules going out, new or changed; Delete asks, then deletes the rule and asks what goes out again', async () => {
+    setup();
+    const rules = await screen.findByRole('heading', { name: /Rules going out/ });
+    expect(rules.textContent).toContain('2');
+    expect(screen.getByText('Ask before pushing').closest('li')!.className).toContain('is-redline');
+    expect(screen.getByText(/Changed since it reached your agents · To GitHub Copilot/)).toBeTruthy();
+    expect(screen.getByText(/New · To Claude Code, GitHub Copilot/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete: Ask before pushing' }));
+    expect(screen.getByRole('group', { name: 'Delete this rule?' })).toBeTruthy();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    const plans = calls.filter((c) => c.url === '/api/apply/rules').length;
+    responses['GET /api/apply/rules'] = out({ going: [going(rule('r2', 'Plan first'), 'changed')] });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/rules/r1/delete')).toBe(true));
+    await waitFor(() => expect(screen.queryByText('Ask before pushing')).toBeNull());
+    expect(calls.filter((c) => c.url === '/api/apply/rules').length).toBe(plans + 1);
+    // Cancel leaves the rule.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete: Plan first' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('button', { name: 'Delete: Plan first' })).toBeTruthy();
+  });
+
+  it('Edit rewords a rule in place and asks what goes out again', async () => {
+    setup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit: Plan first' }));
+    const box = screen.getByRole('textbox', { name: 'Rule text' });
+    fireEvent.change(box, { target: { value: 'Plan first, then build' } });
+    responses['GET /api/apply/rules'] = out({ going: [going(rule('r2', 'Plan first, then build'), 'changed')] });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/rules/r2')?.body).toEqual({ text: 'Plan first, then build' }));
+    expect(await screen.findByText('Plan first, then build')).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Rule text' })).toBeNull();
+  });
+
+  it('Hold back keeps a rule out of the apply, listed as held back; Send to agents puts it back', async () => {
+    setup();
+    responses['GET /api/apply/rules'] = out({ going: [going(rule('r2', 'Plan first'), 'changed')], held: [{ ...rule('r1', 'Ask before pushing', 'redline'), held: true }] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Hold back: Ask before pushing' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/rules/r1')?.body).toEqual({ held: true }));
+    const held = await screen.findByRole('heading', { name: /Held back/ });
+    expect(held.textContent).toContain('1');
+    expect(screen.getByRole('heading', { name: /Rules going out/ }).textContent).toContain('1');
+    expect(screen.getByText('Ask before pushing').closest('li')!.className).toContain('is-held');
+    responses['GET /api/apply/rules'] = out({ going: [going(rule('r1', 'Ask before pushing', 'redline'), 'new'), going(rule('r2', 'Plan first'), 'changed')] });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to agents: Ask before pushing' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT' && c.url === '/api/rules/r1').map((c) => c.body)).toEqual([{ held: true }, { held: false }]));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: /Held back/ })).toBeNull());
+  });
+
+  it('names the agents written for (not the shared skill source); stopping one asks, then turns its rules off', async () => {
+    setup();
+    await screen.findByText('Written for');
+    expect(screen.getByRole('button', { name: 'Stop giving Claude Code your rules' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Stop giving Codex your rules' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop giving GitHub Copilot your rules' }));
+    expect(screen.getByText('Stop giving GitHub Copilot your rules?')).toBeTruthy();
+    responses['GET /api/config'] = { agents: { claude: { rules: true }, copilot: { rules: false } } };
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/config')?.body).toEqual({ agents: { copilot: { rules: false } } }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop giving GitHub Copilot your rules' })).toBeNull());
+    expect(screen.getByRole('button', { name: 'Stop giving Claude Code your rules' })).toBeTruthy();
+  });
+
+  it('with no rule changes (only skills or files) the rules list is left out; the files are listed', async () => {
+    setup(out({}));
+    await screen.findByText('Written for');
+    expect(screen.queryByRole('heading', { name: /Rules going out/ })).toBeNull();
+    expect(screen.getByRole('heading', { name: /Files/ }).textContent).toContain('3');
+    expect(screen.getByRole('button', { name: 'Apply 3 changes' })).toBeTruthy();
+  });
+
+  it('counts the apply in rules, as the sidebar does, with a summary of what goes out, comes out and which files', async () => {
+    setup(out({ going: [going(rule('r1', 'Ask before pushing'), 'new')], removing: [{ text: 'Plan', agents: ['claude'] }] }));
+    expect(await screen.findByRole('button', { name: 'Apply 2 rules' })).toBeTruthy();
+    const summary = screen.getByLabelText('What this apply changes');
+    expect(summary.textContent).toBe('Going out: 1 rule · Coming out: 1 rule · 3 files');
+  });
+
+  it('lists what comes out of which agents: a held rule, or an old wording', async () => {
+    setup(out({ removing: [{ text: 'Ask before pushing', rule: { ...rule('r1', 'Ask before pushing'), held: true }, agents: ['copilot'] }, { text: 'Plan', agents: ['claude', 'copilot'] }] }));
+    const head = await screen.findByRole('heading', { name: /Coming out/ });
+    expect(head.textContent).toContain('2');
+    expect(screen.getByText('Held back · From GitHub Copilot')).toBeTruthy();
+    expect(screen.getByText('Old wording or a deleted rule · From Claude Code, GitHub Copilot')).toBeTruthy();
   });
 });
 
@@ -264,6 +384,21 @@ describe('Playbooks: All', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[1]);
     expect(await screen.findByRole('button', { name: 'Edit all Rules' })).toBeTruthy();
     expect(screen.queryByText('Release notes are concise')).toBeNull();
+  });
+});
+
+describe('Playbooks: holding a rule back', () => {
+  it('a held rule says so and can be sent again; any other can be held back', async () => {
+    const rule = (id: string, text: string, held?: true) => ({ id, domain: 'workstyle', type: 'rule', scope: 'global', text, evidenceIds: [], confidence: 0.8, updatedAt: 'x', ...(held ? { held } : {}) });
+    responses['/api/playbooks'] = [{ domain: 'workstyle', title: 'Work style', markdown: '', rules: [rule('r1', 'Ask before pushing', true), rule('r2', 'Plan first')] }];
+    render(<Playbooks />);
+    const row = (await screen.findByText('Ask before pushing')).closest('li')!;
+    expect(row.className).toContain('is-held');
+    expect(within(row).getByText('Held back')).toBeTruthy();
+    fireEvent.click(within(row).getByRole('button', { name: 'Send to agents' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/rules/r1')?.body).toEqual({ held: false }));
+    fireEvent.click(within(screen.getByText('Plan first').closest('li')!).getByRole('button', { name: 'Hold back' }));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/rules/r2')?.body).toEqual({ held: true }));
   });
 });
 
@@ -715,7 +850,7 @@ describe('Sessions: a timeline with search and filters', () => {
 });
 
 describe('Sidebar', () => {
-  it('has Inbox and Playbooks, then Activity and Sessions, with no group titles; no Updates, Done for you or task pages', async () => {
+  it('has Inbox, Playbooks and Apply, then Agents, Activity and Sessions, with no group titles; no Updates, Done for you or task pages', async () => {
     const { App } = await import('../src/App');
     responses['/api/status'] = status();
     responses['/api/config'] = { agent: 'claude', learnEveryHours: 4, catchUp: true };
@@ -723,7 +858,7 @@ describe('Sidebar', () => {
     render(<App />);
     const rail = await screen.findByRole('navigation', { name: 'Main' });
     const names = within(rail).getAllByRole('button').map((b) => b.getAttribute('title'));
-    expect(names).toEqual(['Inbox', 'Playbooks', 'Agents', 'Activity', 'Sessions', 'Settings']);
+    expect(names).toEqual(['Inbox', 'Playbooks', 'Apply', 'Agents', 'Activity', 'Sessions', 'Settings']);
   });
 
   it('Learning settings live in Settings; Playbooks links there, and the sidebar opens Settings at General', async () => {
@@ -741,6 +876,20 @@ describe('Sidebar', () => {
     expect(await screen.findByRole('radiogroup', { name: 'Review suggestions' })).toBeTruthy();
     fireEvent.click(within(rail).getByRole('button', { name: /Settings/ }));
     expect((await screen.findByRole('button', { name: 'General' })).getAttribute('aria-current')).toBe('page');
+  });
+  it('Apply carries the count of changes not applied yet and opens its page', async () => {
+    const { App } = await import('../src/App');
+    responses['/api/status'] = status([], 4);
+    responses['/api/config'] = { agent: 'claude', learnEveryHours: 4, catchUp: true };
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    responses['/api/apply/plan'] = [];
+    render(<App />);
+    const rail = await screen.findByRole('navigation', { name: 'Main' });
+    const apply = within(rail).getByRole('button', { name: /Apply/ });
+    expect(apply.querySelector('.count')?.textContent).toBe('4');
+    expect(within(rail).getByRole('button', { name: /Playbooks/ }).querySelector('.count')).toBeNull();
+    fireEvent.click(apply);
+    expect(await screen.findByRole('heading', { name: 'Apply to your agents' })).toBeTruthy();
   });
   it('the Inbox badge counts decisions: suggestions plus rules not followed (stale ones sit folded, like covered)', async () => {
     const { App } = await import('../src/App');

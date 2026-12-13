@@ -32,6 +32,16 @@ export const plural = (n: number, one: string, many = `${one}s`) => {
   return noun.includes('{n}') ? noun.replaceAll('{n}', String(n)) : `${n} ${noun}`;
 };
 
+/**
+ * What waits to be applied (the status's counts), as the sidebar, the Inbox and Playbooks say it: the rules going into
+ * agents' files or coming out, the Apply page's lists; with none, but files to change (a skill or layout change), those.
+ */
+export function waitingToApply(c: { unapplied?: number; unappliedFiles?: number } | undefined): { n: number; words: string } {
+  const rules = c?.unapplied ?? 0;
+  const files = c?.unappliedFiles ?? 0;
+  return rules ? { n: rules, words: plural(rules, 'rule') } : { n: files, words: plural(files, 'change') };
+}
+
 /** An amount in US dollars, written as the app's language writes numbers ($12.50, $12,50). */
 export const money = (n: number) => `$${n.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 

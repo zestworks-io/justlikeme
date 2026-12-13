@@ -1,0 +1,340 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api';
+import { useAction } from '../hooks/useAction';
+import { ChangeList, type Change } from '../components/ChangeList';
+import { holdWhy, RuleEditor, type RulePatch } from '../components/RuleEditor';
+import { Icon, InlineError, PageHead, Skeleton } from '../components/ui';
+import { plural, tildify, waitingToApply, when } from '../format';
+import { list, t } from '../i18n';
+import { AGENT_NAMES, playbookTitle, TYPE_LABEL, type ApplyAgent, type Rule } from '../types';
+
+/** GET /api/apply/rules (Core.applyRules): worked out from the files the next apply changes. */
+interface ApplyRules {
+  /** A rule going into agents' files: new, reworded since it reached them, or only a new place (`more`). */
+  going: { rule: Rule; change: 'new' | 'changed' | 'more'; agents: ApplyAgent[] }[];
+  /** A line coming out: a held rule, one for an agent turned off, an old wording. */
+  removing: { text: string; rule?: Rule; agents: ApplyAgent[] }[];
+  held: Rule[];
+}
+const NONE: ApplyRules = { going: [], removing: [], held: [] };
+/** Agents in the app's own order (as on the Agents page), wherever they are named together. */
+const ORDER = Object.keys(AGENT_NAMES);
+const byOrder = (a: string, b: string) => ORDER.indexOf(a) - ORDER.indexOf(b);
+const names = (agents: ApplyAgent[]) => list([...agents].sort(byOrder).map((a) => AGENT_NAMES[a] ?? a));
+
+/**
+ * One rule, managed in place: Edit (its wording, where it applies, its playbook), Hold back (kept in its playbook,
+ * not sent; a held one gets Send to agents instead) or Delete (asked first: neither sent nor suggested again).
+ */
+function RuleItem({ r, meta, held, onChanged }: { r: Rule; meta: string; held?: boolean; onChanged: () => unknown }) {
+  const [editing, setEditing] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const { busy, error, run } = useAction();
+  const put = (patch: RulePatch | { held: boolean }) => run(async () => {
+    await api.put(`/api/rules/${encodeURIComponent(r.id)}`, patch);
+    setEditing(false);
+    await onChanged();
+  });
+  const remove = () => run(async () => {
+    await api.post(`/api/rules/${encodeURIComponent(r.id)}/delete`);
+    await onChanged();
+  });
+  return (
+    <li className={`outgoing${r.type === 'redline' ? ' is-redline' : ''}${held ? ' is-held' : ''}`}>
+      <div className="outgoing-body">
+        {editing ? (
+          <RuleEditor r={r} busy={busy} onSave={put} onCancel={() => setEditing(false)} />
+        ) : (
+          <>
+            <span className="outgoing-text">{r.text}</span>
+            <span className="faint outgoing-meta"><span className={`tag tag-${r.type}`}>{TYPE_LABEL[r.type]}</span> · {meta}</span>
+          </>
+        )}
+        {ask ? (
+          <span className="undo-ask" role="group" aria-label={t('Delete this rule?')}>
+            <span><strong>{t('Delete this rule?')}</strong> <span className="muted">{t("Your agents stop getting it the next time you apply, and it won't be suggested again.")}</span></span>{' '}
+            <button className="sm danger" autoFocus disabled={busy} onClick={() => void remove()}>{t('Delete')}</button>{' '}
+            <button className="ghost sm" disabled={busy} onClick={() => setAsk(false)}>{t('Cancel')}</button>
+          </span>
+        ) : null}
+        {error ? <InlineError>{error}</InlineError> : null}
+      </div>
+      {!ask && !editing ? (
+        <span className="outgoing-actions">
+          {held ? (
+            <button className="ghost sm" disabled={busy} onClick={() => void put({ held: false })} aria-label={t('Send to agents: {rule}', { rule: r.text })}>{t('Send to agents')}</button>
+          ) : (
+            <>
+              <button className="quiet sm" disabled={busy} onClick={() => setEditing(true)} aria-label={t('Edit: {rule}', { rule: r.text })}>{t('Edit')}</button>
+              <button className="quiet sm" disabled={busy} onClick={() => void put({ held: true })} aria-label={t('Hold back: {rule}', { rule: r.text })} title={holdWhy()}>{t('Hold back')}</button>
+              <button className="quiet sm" disabled={busy} onClick={() => setAsk(true)} aria-label={t('Delete: {rule}', { rule: r.text })}>{t('Delete')}</button>
+            </>
+          )}
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * The agents this apply writes for, each with a way to stop giving it rules (asked in place first): the switch on the
+ * Agents page, so it holds for later applies too. Its rules then come out of its files on this apply.
+ */
+function Targets({ agents, onStopped }: { agents: ApplyAgent[]; onStopped: () => unknown }) {
+  const [ask, setAsk] = useState<ApplyAgent | null>(null);
+  const { busy, error, run } = useAction();
+  const stop = (a: ApplyAgent) => run(async () => {
+    await api.put('/api/config', { agents: { [a]: { rules: false } } });
+    setAsk(null);
+    await onStopped();
+  });
+  if (!agents.length) return null;
+  return (
+    <div className="apply-targets">
+      <span className="muted">{t('Written for')}</span>
+      {agents.map((a) => (
+        <span key={a} className={`pill target-pill${ask === a ? ' on' : ''}`}>
+          {AGENT_NAMES[a]}
+          <button type="button" className="target-x" disabled={busy} onClick={() => setAsk(a)} aria-label={t('Stop giving {agent} your rules', { agent: AGENT_NAMES[a] })} title={t('Stop giving {agent} your rules', { agent: AGENT_NAMES[a] })}>
+            <Icon name="close" size={12} />
+          </button>
+        </span>
+      ))}
+      {ask ? (
+        <span className="undo-ask apply-targets-ask" role="group" aria-label={t('Stop giving {agent} your rules', { agent: AGENT_NAMES[ask] })}>
+          <span><strong>{t('Stop giving {agent} your rules?', { agent: AGENT_NAMES[ask] })}</strong> <span className="muted">{t('They come out of its files on this apply. Turn it back on in Agents.')}</span></span>{' '}
+          <button className="sm danger" autoFocus disabled={busy} onClick={() => void stop(ask)}>{t('Stop')}</button>{' '}
+          <button className="ghost sm" disabled={busy} onClick={() => setAsk(null)}>{t('Cancel')}</button>
+        </span>
+      ) : null}
+      {error ? <InlineError>{error}</InlineError> : null}
+    </div>
+  );
+}
+
+/** Scrolls to one of the page's sections (the summary's links); the URL's hash is left alone, it holds the token. */
+const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+/** GET /api/applies/:id/rules: a rule line an earlier apply put in or took out; `rule` while it has that wording. */
+type AppliedLine = { text: string; rule?: Rule; agents: ApplyAgent[] };
+
+/** An earlier apply's rules, asked when first opened: what it put into agents' files and what it took out. */
+function AppliedRules({ applyId }: { applyId: string }) {
+  const [open, setOpen] = useState(false);
+  const [lines, setLines] = useState<{ added: AppliedLine[]; removed: AppliedLine[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = () => {
+    setOpen(!open);
+    if (!lines) api.get<{ added: AppliedLine[]; removed: AppliedLine[] }>(`/api/applies/${encodeURIComponent(applyId)}/rules`).then(setLines, (e) => setError(e.message));
+  };
+  const group = (title: string, xs: AppliedLine[]) => xs.length ? (
+    <div className="applied-group">
+      <p className="applied-head">{title} <span className="count">{xs.length}</span></p>
+      <ul className="plain applied-list">
+        {xs.map((x) => (
+          <li key={x.text}>
+            <span>{x.text}</span>
+            <span className="faint outgoing-meta">{x.rule ? <><span className={`tag tag-${x.rule.type}`}>{TYPE_LABEL[x.rule.type]}</span> · {playbookTitle(x.rule.domain)} · </> : null}{names(x.agents)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ) : null;
+  return (
+    <>
+      {' · '}
+      <button className="link" aria-expanded={open} onClick={toggle}>{open ? t('Hide rules') : t('Show rules')}</button>
+      {open ? (
+        <div className="applied-rules">
+          {error ? <InlineError>{error}</InlineError> : !lines ? <Skeleton rows={2} /> : !lines.added.length && !lines.removed.length ? (
+            <p className="muted">{t('No rule changed: it wrote skills or moved rules between files.')}</p>
+          ) : (
+            <>
+              {group(t('Put in'), lines.added)}
+              {group(t('Taken out'), lines.removed)}
+            </>
+          )}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** A section heading with its count. */
+const Head = ({ title, n }: { title: string; n: number }) => <h2 className="apply-sub">{title} <span className="count">{n}</span></h2>;
+
+/**
+ * Apply to your agents, a page of its own (opened from the sidebar, the Inbox's reminder and Playbooks): the rules
+ * going out, each one can be edited, held back or deleted, with the agents it goes to; the lines coming out; the agents
+ * written for (each one can be stopped) and the files, as diffs; then Apply. Below, the rules held back (each one can
+ * be sent again) and earlier applies, each one undoable. An apply or undo updates the status (its event), so the
+ * not-applied counts follow on their own; `waiting` is that count, and the page asks again when it moves.
+ */
+export function Apply({ waiting: counted }: { waiting?: number } = {}) {
+  const [changes, setChanges] = useState<Change[] | null>(null);
+  const [rules, setRules] = useState<ApplyRules>(NONE);
+  /** Which agents still get rules (config): a stopped one's files may still change, its rules coming out. */
+  const [giving, setGiving] = useState<Partial<Record<ApplyAgent, boolean>>>({});
+  const [result, setResult] = useState<{ applyId: string; failed: { target: string; reason: string }[] } | null>(null);
+  const [history, setHistory] = useState<{ applyId: string; at: string; entries: number; undoneAt?: string }[]>([]);
+  /** The apply whose Undo was pressed: it asks first, as applying shows its changes first. */
+  const [askUndo, setAskUndo] = useState<string | null>(null);
+  /** Files the last undo left as they were: a later apply wrote them again, or they were edited since. */
+  const [undoSkipped, setUndoSkipped] = useState<string[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const loadHistory = () => api.get<typeof history>('/api/applies').then(setHistory, () => {});
+  /** What would go out now: asked again after any change here (a rule edited, held, deleted, an agent stopped). */
+  const loadPlan = () =>
+    Promise.all([
+      api.get<Change[]>('/api/apply/plan').then(setChanges, (e) => setError(e.message)),
+      api.get<ApplyRules>('/api/apply/rules').then(setRules, () => setRules(NONE)),
+      api.get<{ agents?: Partial<Record<ApplyAgent, { rules?: boolean }>> }>('/api/config').then(
+        (c) => setGiving(Object.fromEntries(Object.entries(c.agents ?? {}).map(([k, v]) => [k, v?.rules !== false]))),
+        () => {},
+      ),
+    ]);
+  useEffect(() => {
+    void loadHistory();
+  }, []);
+  // Asked again when the status's count moves while the page is open (a rule accepted in another window, learning).
+  useEffect(() => {
+    void loadPlan();
+  }, [counted]);
+  /** After a change made here, an earlier result or undo note no longer describes the page. */
+  const changed = () => (setResult(null), setUndoSkipped(null), loadPlan());
+  const agents = [...new Set((changes ?? []).flatMap((c) => (c.agent && c.agent !== 'shared' && !c.error && giving[c.agent] ? [c.agent] : [])))].sort(byOrder);
+  const ok = changes?.filter((c) => !c.error) ?? [];
+  /** Counted as the sidebar counts it (format.ts waitingToApply): in rules, or in files when no rule changes. */
+  const waiting = waitingToApply({ unapplied: rules.going.length + rules.removing.length, unappliedFiles: ok.length });
+  const apply = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setResult(await api.post('/api/apply'));
+      setUndoSkipped(null);
+      await Promise.all([loadPlan(), loadHistory()]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const undo = async (applyId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.post<{ skipped?: string[] }>(`/api/apply/${applyId}/undo`);
+      setResult(null);
+      setAskUndo(null);
+      setUndoSkipped(r?.skipped?.length ? r.skipped : null);
+      await Promise.all([loadPlan(), loadHistory()]);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const why = (c: ApplyRules['going'][number]['change']) => (c === 'new' ? t('New') : c === 'changed' ? t('Changed since it reached your agents') : null);
+  return (
+    <main className="page wide apply-page">
+      <PageHead title={t('Apply to your agents')} sub={t('Accepted rules go into a marked section of these files. Your own text around it is never changed.')}>
+        {ok.length > 0 ? <button disabled={busy} onClick={() => void apply()}>{busy ? t('Applying…') : t('Apply {changes}', { changes: waiting.words })}</button> : null}
+      </PageHead>
+      {ok.length > 0 && !result ? (
+        <p className="apply-summary muted" aria-label={t('What this apply changes')}>
+          {[
+            rules.going.length ? <button type="button" key="g" className="link" onClick={() => jump('apply-going')}>{t('Going out: {rules}', { rules: plural(rules.going.length, 'rule') })}</button> : null,
+            rules.removing.length ? <button type="button" key="r" className="link" onClick={() => jump('apply-removing')}>{t('Coming out: {rules}', { rules: plural(rules.removing.length, 'rule') })}</button> : null,
+            <button type="button" key="f" className="link" onClick={() => jump('apply-files')}>{plural(ok.length, 'file')}</button>,
+          ].filter(Boolean).flatMap((x, i) => (i ? [<span key={`s${i}`} aria-hidden="true"> · </span>, x] : [x]))}
+        </p>
+      ) : null}
+      {error ? <InlineError>{error}</InlineError> : null}
+      {result ? (
+        <p role="status" className="callout plain">
+          {!result.applyId
+            ? t('Nothing was written: {files} could not be changed.', { files: list(result.failed.map((f) => tildify(f.target))) })
+            : result.failed?.length
+            ? t('Applied. Skipped {n}: {files}.', { n: result.failed.length, files: list(result.failed.map((f) => tildify(f.target))) })
+            : t('Applied. Your agents read these rules from their next session.')}
+        </p>
+      ) : null}
+      {undoSkipped ? (
+        <p role="status" className="callout plain">
+          {t('Undone, except {files}: a later apply wrote them again, or they were edited since. Undo the later apply first.', { files: list(undoSkipped.map(tildify)) })}
+        </p>
+      ) : null}
+      {!changes && !error ? <Skeleton rows={3} label={t('Working out what would change…')} /> : null}
+      {changes && changes.length === 0 && !result ? <p className="muted">{t('Your agents already have the latest rules.')}</p> : null}
+      {changes && rules.going.length ? (
+        <section id="apply-going" aria-label={t('Rules going out')}>
+          <Head title={t('Rules going out')} n={rules.going.length} />
+          <ul className="plain outgoing-list">
+            {rules.going.map((g) => (
+              <RuleItem key={`${g.rule.id}:${g.rule.text}`} r={g.rule} onChanged={changed}
+                meta={[playbookTitle(g.rule.domain), why(g.change), t('To {agents}', { agents: names(g.agents) })].filter(Boolean).join(' · ')} />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {changes && rules.removing.length ? (
+        <section id="apply-removing" aria-label={t('Coming out')}>
+          <Head title={t('Coming out')} n={rules.removing.length} />
+          <ul className="plain outgoing-list">
+            {rules.removing.map((x) => (
+              <li key={x.text} className="outgoing">
+                <div className="outgoing-body">
+                  <span className="outgoing-text">{x.text}</span>
+                  <span className="faint outgoing-meta">
+                    {[x.rule?.held ? t('Held back') : !x.rule ? t('Old wording or a deleted rule') : null, t('From {agents}', { agents: names(x.agents) })].filter(Boolean).join(' · ')}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+      {changes && changes.length > 0 ? (
+        <section id="apply-files" aria-label={t('Files')}>
+          <Head title={t('Files')} n={changes.length} />
+          <Targets agents={agents} onStopped={changed} />
+          <ChangeList changes={changes} />
+        </section>
+      ) : null}
+      {rules.held.length ? (
+        <section aria-label={t('Held back')}>
+          <Head title={t('Held back')} n={rules.held.length} />
+          <p className="muted apply-sub-help">{t("Kept in your playbooks, but your agents don't get them.")}</p>
+          <ul className="plain outgoing-list">
+            {rules.held.map((r) => <RuleItem key={r.id} r={r} held meta={playbookTitle(r.domain)} onChanged={changed} />)}
+          </ul>
+        </section>
+      ) : null}
+      {history.length ? (
+        <section aria-label={t('Earlier applies')}>
+          <h2 className="apply-sub">{t('Earlier applies')}</h2>
+          <ul className="plain">
+            {history.map((h) => (
+              <li key={h.applyId}>
+                {t('{when}, {files}', { when: when(h.at), files: plural(h.entries, 'file') })}{' '}
+                {h.undoneAt ? (
+                  <span className="pill">{t('Undone')}</span>
+                ) : askUndo === h.applyId ? (
+                  <span className="undo-ask" role="group" aria-label={t('Undo this apply?')}>
+                    <span>{t('Put {files} back as they were before it?', { files: plural(h.entries, 'file') })}</span>{' '}
+                    <button className="sm danger" disabled={busy} onClick={() => void undo(h.applyId)}>{t('Undo')}</button>{' '}
+                    <button className="ghost sm" disabled={busy} onClick={() => setAskUndo(null)}>{t('Cancel')}</button>
+                  </span>
+                ) : (
+                  <button className="link" disabled={busy} onClick={() => { setAskUndo(h.applyId); setUndoSkipped(null); }}>{t('Undo')}</button>
+                )}
+                <AppliedRules applyId={h.applyId} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+    </main>
+  );
+}

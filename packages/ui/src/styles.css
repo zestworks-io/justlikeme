@@ -395,8 +395,6 @@ details.change > summary::before { content: ''; width: 0.4rem; height: 0.4rem; b
 details.change[open] > summary::before { transform: rotate(45deg); }
 details.change > summary:hover { background: var(--sunken); }
 details.change > .diff { margin: 0 0.9rem 0.9rem; max-height: 24rem; overflow: auto; }
-.apply-panel .drawer-head { align-items: flex-start; }
-.apply-panel .drawer-head .actions { margin: 0; flex: none; }
 
 /* Onboarding */
 .onboarding { max-width: 50rem; margin: 0 auto; padding: 4.5rem 1.5rem 3rem; }
@@ -850,9 +848,9 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .rule-row .rule-actions { margin-left: auto; display: inline-flex; gap: 0.25rem; opacity: 0.55; transition: opacity 0.12s; }
 .rule-row:hover .rule-actions, .rule-row:focus-within .rule-actions { opacity: 1; }
 .rule-row .edit { margin: 0 0 0.4rem; }
-.rule-row .edit textarea { width: 100%; }
-.rule-row .edit .actions { margin: 0.4rem 0 0; }
-.rule-row .edit-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0.45rem 0 0; }
+.rule-row .edit textarea, .outgoing .edit textarea { width: 100%; }
+.rule-row .edit .actions, .outgoing .edit .actions { margin: 0.4rem 0 0; }
+.rule-row .edit-fields, .outgoing .edit-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0.45rem 0 0; }
 /* The playbook chip: a select that looks like the "Applies to" chip beside it. */
 .playbook-pick { display: inline-flex; min-width: 0; }
 .playbook-pick .select-field {
@@ -1128,3 +1126,37 @@ button.act-skip:hover:not(:disabled), button.act-restore:hover:not(:disabled) { 
 .inbox-keys dl > div { display: flex; align-items: baseline; gap: 0.6rem; }
 .inbox-keys dt { flex: none; width: 4.4rem; display: flex; gap: 0.2rem; }
 .inbox-keys dd { margin: 0; color: var(--ink-2); }
+
+/* The Inbox's reminder to apply: its button at the end of the line. */
+.apply-reminder { align-items: center; flex-wrap: nowrap; }
+.apply-reminder > span { flex: 1 1 auto; min-width: 0; }
+.apply-reminder > button { flex-shrink: 0; }
+
+/* Apply page: the rules going out (each one can be edited, held back or deleted), what comes out, the agents written for, earlier applies. */
+.apply-sub { display: flex; align-items: center; gap: 0.4rem; margin: 1rem 0 0.4rem; font-size: var(--fs-md, 1rem); }
+.outgoing-list { border: 1px solid var(--line); border-radius: var(--r); }
+.outgoing-list > .outgoing { position: relative; display: flex; align-items: center; gap: 0.75rem; padding: 0.6rem 0.9rem 0.6rem 1.1rem; }
+.outgoing + .outgoing { border-top: 1px solid var(--line); }
+.outgoing.is-redline::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--red); }
+.outgoing-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.outgoing-text { color: var(--ink); white-space: pre-line; }
+.outgoing-meta { font-size: var(--fs-sm); }
+.outgoing-meta .tag { font-size: inherit; }
+.outgoing .undo-ask { margin-top: 0.35rem; }
+.apply-targets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0.25rem 0 0.5rem; font-size: var(--fs-sm); }
+.target-pill { font-size: var(--fs-sm); padding: 0.1rem 0.25rem 0.1rem 0.6rem; color: var(--ink); }
+.target-pill.on { border-color: var(--red); }
+.target-x { display: inline-flex; padding: 0.15rem; border: 0; background: transparent; color: var(--ink-3); border-radius: 999px; min-height: 0; }
+.target-x:hover:not(:disabled) { color: var(--red); background: var(--red-soft); }
+.apply-targets-ask { flex-basis: 100%; }
+.outgoing-actions { flex: none; display: inline-flex; gap: 0.25rem; }
+.outgoing.is-held .outgoing-text, .rule-row.is-held .rule-text { color: var(--ink-3); }
+.apply-sub-help { margin: -0.2rem 0 0.4rem; font-size: var(--fs-sm); }
+.apply-summary { margin: -0.5rem 0 1rem; font-size: var(--fs-sm); }
+.apply-summary .link { color: inherit; }
+.apply-page section[id] { scroll-margin-top: 1rem; }
+.applied-rules { margin: 0.5rem 0 0.9rem; padding: 0.6rem 0.9rem; border: 1px solid var(--line); border-radius: var(--r); }
+.applied-group + .applied-group { margin-top: 0.75rem; }
+.applied-head { display: flex; align-items: center; gap: 0.4rem; margin: 0 0 0.3rem; font-weight: 600; font-size: var(--fs-sm); }
+.applied-list > li { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.35rem 0; }
+.applied-list > li + li { border-top: 1px solid var(--line); }

@@ -12,7 +12,7 @@ describe('Inbox: a list in groups beside the selected item', () => {
   const setup = (o: { pending?: object[]; waiting?: object[]; conflicts?: string[][]; suggestions?: object[] } = {}) => {
     responses['/api/candidates'] = { pending: o.pending ?? [], waiting: o.waiting ?? [], conflicts: o.conflicts ?? [] };
     responses['/api/playbook-suggestions'] = o.suggestions ?? [];
-    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={() => {}} />);
+    render(<Inbox status={null} refreshStatus={() => {}} />);
   };
   const list = () => screen.getByRole('region', { name: 'Inbox items' });
   const detail = () => screen.getByRole('complementary', { name: 'Selected item' });
@@ -313,12 +313,12 @@ describe('Inbox: a list in groups beside the selected item', () => {
 
 describe('Inbox: rules your agents do not follow, and rules gone stale', () => {
   const r = (id: string, o: object = {}) => ({ id, domain: 'testing-mobile', type: 'rule', scope: 'global', text: `Rule ${id}`, evidenceIds: ['e1'], confidence: 0.9, updatedAt: 'x', ...o });
-  const setup = (o: { notFollowed?: object[]; stale?: object[]; rules?: object[]; onOpenPlaybooks?: () => void } = {}) => {
+  const setup = (o: { notFollowed?: object[]; stale?: object[]; rules?: object[]; refreshStatus?: () => void } = {}) => {
     responses['/api/candidates'] = { pending: [], waiting: [], conflicts: [] };
     responses['/api/playbook-suggestions'] = [];
     responses['/api/rule-health'] = { notFollowed: o.notFollowed ?? [], stale: o.stale ?? [], rules: o.rules ?? [] };
     responses['/api/evidence/e9'] = { id: 'e9', kind: 'prompt', text: 'test it in the simulator first!!', project: '/w/app', ts: '2026-11-24T10:00:00Z', ref: 'r' };
-    render(<Inbox status={null} refreshStatus={() => {}} onOpenPlaybooks={o.onOpenPlaybooks ?? (() => {})} />);
+    render(<Inbox status={null} refreshStatus={o.refreshStatus ?? (() => {})} />);
   };
   const list = () => screen.getByRole('region', { name: 'Inbox items' });
   const detail = () => screen.getByRole('complementary', { name: 'Selected item' });
@@ -337,13 +337,12 @@ describe('Inbox: rules your agents do not follow, and rules gone stale', () => {
     expect(await within(detail()).findByText('test it in the simulator first!!')).toBeTruthy();
   });
 
-  it('each answer calls the service: wording, red line, edit, keep watching; a change says it reaches agents on the next apply', async () => {
-    const open = vi.fn();
-    setup({ notFollowed: [{ ...nf, stronger: 'Firmer rule' }], rules: [r('r1')], onOpenPlaybooks: open });
+  it('each answer calls the service: wording, red line, edit, keep watching; each one recounts what is not applied', async () => {
+    const refreshStatus = vi.fn();
+    setup({ notFollowed: [{ ...nf, stronger: 'Firmer rule' }], rules: [r('r1')], refreshStatus });
     fireEvent.click(await within(await screen.findByRole('complementary', { name: 'Selected item' })).findByRole('button', { name: 'Use this wording' }));
     await waitFor(() => expect(sent('PUT', '/api/rules/r1')?.body).toEqual({ text: 'Firmer rule' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open Playbooks' }));
-    expect(open).toHaveBeenCalled();
+    await waitFor(() => expect(refreshStatus).toHaveBeenCalled());
     // Each answer reloads the card: wait for it to show the next one.
     fireEvent.click(await within(detail()).findByRole('button', { name: 'Make it a red line' }));
     await waitFor(() => expect(calls.filter((x) => x.method === 'PUT').map((x) => x.body)).toContainEqual({ type: 'redline' }));
@@ -362,7 +361,7 @@ describe('Inbox: rules your agents do not follow, and rules gone stale', () => {
     expect(within(detail()).queryByRole('button', { name: 'Use this wording' })).toBeNull();
   });
 
-  it('possibly stale is folded with its reason; Remove deletes (needs an apply), Keep does not', async () => {
+  it('possibly stale is folded with its reason; Remove deletes, Keep keeps', async () => {
     setup({ stale: [{ ruleId: 'r2', reason: 'gone' }, { ruleId: 'r3', reason: 'quiet', lastWorkedAt: '2026-06-01T00:00:00Z' }], rules: [r('r2', { scope: 'project:/w/old' }), r('r3', { scope: 'has:android' })] });
     await screen.findByRole('region', { name: 'Inbox items' });
     const group = within(list()).getByRole('region', { name: 'Possibly stale' });
@@ -373,12 +372,10 @@ describe('Inbox: rules your agents do not follow, and rules gone stale', () => {
     fireEvent.click(within(group).getByRole('button', { name: 'Rule r3' }));
     fireEvent.click(within(detail()).getByRole('button', { name: 'Keep' }));
     await waitFor(() => expect(sent('POST', '/api/rules/r3/keep')).toBeTruthy());
-    expect(screen.queryByRole('button', { name: 'Open Playbooks' })).toBeNull();
     fireEvent.click(within(group).getByRole('button', { name: 'Rule r2' }));
     expect(within(detail()).getByText(/won't be suggested again/)).toBeTruthy();
     fireEvent.click(within(detail()).getByRole('button', { name: 'Remove rule' }));
     await waitFor(() => expect(sent('POST', '/api/rules/r2/delete')).toBeTruthy());
-    expect(await screen.findByRole('button', { name: 'Open Playbooks' })).toBeTruthy();
   });
 
   it('a flag for a rule deleted since is left out', async () => {

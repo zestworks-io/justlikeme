@@ -101,6 +101,8 @@ Accepted rules live in playbooks, one per area. Each rule shows:
 What you can do here:
 
 - **Edit** or **Delete** a rule, or change its scope from the dropdown.
+- **Hold back** a rule to keep it in its playbook without sending it to your agents; it shows *Held back* until you
+  choose **Send to agents**.
 - **Open** a playbook to edit it as a whole. *Edit all* edits a section as rows, and *Edit the whole file as text*
   is there for notes of your own.
 - **New playbook** adds your own area. Say what belongs in it, and learning files matching suggestions there.
@@ -110,8 +112,13 @@ they keep working without JustLikeMe.
 
 ## Apply: write the rules for your agents
 
-Accepted rules reach your agents only when you **apply**. **Apply to agents** shows how many changes are waiting, and
-opens a preview of every file it will write, with the exact diff:
+Accepted rules reach your agents only when you **apply**, on the **Apply** page in the sidebar. Until you do, its
+sidebar item and the **Apply to agents** button on Playbooks show how many rules are waiting (going into an agent's
+file or coming out of one), each such rule shows *Not applied yet* on Playbooks (hover it to see which agents it goes
+to), and the Inbox shows a
+reminder with **Review and apply**. When you finish a batch or reach "You're all caught up", **Apply** is the first
+button there. Each of these opens the Apply page: what goes out, rule by rule, then every file it will write, with the
+exact diff:
 
 ![Apply preview: CLAUDE.md gets a marked JustLikeMe section; project files and skills listed below](images/apply-preview.png)
 
@@ -122,7 +129,27 @@ opens a preview of every file it will write, with the exact diff:
   file; Cursor gets a rule file in the project's `.cursor/rules`.
 - Each playbook becomes a **skill** your agents load when it's relevant.
 
-The app lists every apply under **Earlier applies**. **Undo** asks first, then puts every file back as it was before
+A line under the title sums it up: how many rules go out, how many come out, and how many files change; each part
+jumps to its list.
+
+**Rules going out** lists each rule the apply puts into an agent's file, with where it goes ("To Claude Code,
+Codex"). A rule is marked *New*, or *Changed since it reached your agents*; one with no mark is already in some
+files and goes to a new place, such as an agent you just turned on or a project that now matches it. Each one can be
+managed right there:
+
+- **Edit** changes its wording, where it applies or its playbook before it goes out.
+- **Hold back** keeps it in its playbook but leaves it out of this apply and later ones. If your agents already had
+  it, the apply takes it out of their files. Held rules are listed under **Held back**, each with **Send to agents**.
+- **Delete** removes it for good (it asks first, and the rule won't be suggested again).
+
+**Coming out** lists the lines the apply takes out of agents' files, and from which: a rule held back, the rules of an
+agent you stopped, or the old wording of a rule you edited or deleted.
+
+Above the files, **Written for** names the agents getting rules; the **×** beside one stops giving it your rules (the same
+switch as on the Agents page), and its rules come out of its files on that apply.
+
+The app lists every apply under **Earlier applies**. **Show rules** opens what one did: the rules it put into agents'
+files and the ones it took out, each with the agents. **Undo** asks first, then puts every file back as it was before
 that apply. A file a later apply wrote again (or that you edited since) is left alone, and the app tells you which
 ones: undo the later apply first.
 

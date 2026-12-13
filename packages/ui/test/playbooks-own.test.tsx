@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { Playbooks } from '../src/pages/Playbooks';
+import { Apply } from '../src/pages/Apply';
 import { PlaybookSuggestion } from '../src/components/PlaybookSuggestion';
 import { playbookList, playbookTitle, setPlaybooks } from '../src/types';
 import { calls, choose, responses, useHarness } from './harness';
@@ -114,11 +115,20 @@ describe('Playbooks page: your own playbooks', () => {
     expect(await within(drawer).findByText('make them match')).toBeTruthy();
   });
 
-  it('the Apply button says how many changes wait, for screen readers too', async () => {
+  it('the Apply button says how many rules wait, for screen readers too', async () => {
     responses['GET /api/playbooks'] = [pb('workstyle', 'Work style')];
-    responses['/api/apply/plan'] = [{ target: '/a' }, { target: '/b' }, { target: '/c', error: 'x' }];
-    render(<Playbooks />);
-    expect(await screen.findByRole('button', { name: /^Apply to agents.*2 changes not applied yet$/ })).toBeTruthy();
+    render(<Playbooks waiting={{ n: 2, words: '2 rules' }} />);
+    expect(await screen.findByRole('button', { name: /^Apply to agents.*2 rules not applied yet$/ })).toBeTruthy();
+  });
+
+  it('marks each rule not applied yet, with the agents it goes to', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Plan before building'), rule('r2', 'workstyle', 'Ask before pushing')] })];
+    responses['GET /api/apply/rules'] = { going: [{ rule: rule('r1', 'workstyle', 'Plan before building'), change: 'more', agents: ['copilot', 'claude'] }], removing: [], held: [] };
+    render(<Playbooks waiting={{ n: 1, words: '1 rule' }} />);
+    const row = (await screen.findByText('Plan before building')).closest('li')!;
+    const pill = await within(row).findByText('Not applied yet');
+    expect(pill.getAttribute('title')).toBe('Goes to GitHub Copilot, Claude Code on the next apply.');
+    expect(within(screen.getByText('Ask before pushing').closest('li')!).queryByText('Not applied yet')).toBeNull();
   });
 
   it('deleting a playbook with only pending suggestions still asks where they go', async () => {
@@ -250,16 +260,14 @@ describe('Playbooks page: rule health', () => {
   });
 });
 
-describe('Playbooks page: undoing an apply', () => {
+describe('Apply page: undoing an apply', () => {
   it('asks first, then undoes; an undone apply says so and offers nothing', async () => {
-    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Plan before building')] })];
     responses['GET /api/apply/plan'] = [];
     responses['GET /api/applies'] = [
       { applyId: 'a2', at: '2026-12-08T10:00:00Z', entries: 3, failed: 0 },
       { applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 23, failed: 0, undoneAt: '2026-12-07T11:00:00Z' },
     ];
-    render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Apply to agents/ }));
+    render(<Apply />);
     expect(await screen.findByText('Undone')).toBeTruthy();
     const undos = screen.getAllByRole('button', { name: 'Undo' });
     expect(undos).toHaveLength(1);
@@ -270,13 +278,34 @@ describe('Playbooks page: undoing an apply', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/apply/a2/undo')).toBe(true));
   });
 
+  it('Show rules opens what an earlier apply put in and took out, asked once', async () => {
+    responses['GET /api/apply/plan'] = [];
+    responses['GET /api/applies'] = [{ applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 2, failed: 0 }];
+    responses['GET /api/applies/a1/rules'] = {
+      added: [{ text: 'Plan before building', rule: rule('r1', 'workstyle', 'Plan before building'), agents: ['copilot', 'claude'] }],
+      removed: [{ text: 'Old wording', agents: ['claude'] }],
+      files: 2,
+    };
+    render(<Apply />);
+    const show = await screen.findByRole('button', { name: 'Show rules' });
+    fireEvent.click(show);
+    expect(await screen.findByText('Plan before building')).toBeTruthy();
+    expect(screen.getByText(/Put in/).textContent).toContain('1');
+    expect(screen.getByText(/Work style · Claude Code, GitHub Copilot/)).toBeTruthy();
+    expect(screen.getByText('Old wording')).toBeTruthy();
+    expect(screen.getByText(/Taken out/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide rules' }));
+    expect(screen.queryByText('Plan before building')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show rules' }));
+    expect(screen.getByText('Plan before building')).toBeTruthy();
+    expect(calls.filter((c) => c.url === '/api/applies/a1/rules')).toHaveLength(1);
+  });
+
   it('says which files an undo left, and why', async () => {
-    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Plan before building')] })];
     responses['GET /api/apply/plan'] = [];
     responses['GET /api/applies'] = [{ applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 2, failed: 0 }];
     responses['POST /api/apply/a1/undo'] = { ok: true, skipped: ['/Users/me/.claude/CLAUDE.md'] };
-    render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Apply to agents/ }));
+    render(<Apply />);
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Undo this apply?' })).getByRole('button', { name: 'Undo' }));
     expect((await screen.findByText(/Undone, except/)).textContent).toMatch(/~\/\.claude\/CLAUDE\.md: a later apply wrote them again/);

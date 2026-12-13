@@ -4,7 +4,7 @@ import { CandidateCard, ConflictPair, CoveredRow, RelatedGroup } from '../compon
 import { PlaybookSuggestion, type PlaybookSuggestionData } from '../components/PlaybookSuggestion';
 import { NotFollowedCard, StaleCard, staleReason } from '../components/RuleHealthCard';
 import { ConfirmBox, Empty, Icon, PageHead, Segmented, Skeleton } from '../components/ui';
-import { ago, byDay, dayLabel, decidedSummary, money, plural, when } from '../format';
+import { ago, byDay, dayLabel, decidedSummary, money, plural, waitingToApply, when } from '../format';
 import { useConfig } from '../hooks/useConfig';
 import { BATCH, composeBatch, setBatch, setShowAll, startBatch, useBatch, type DecisionKind } from '../inboxBatch';
 import { locale, t } from '../i18n';
@@ -61,9 +61,10 @@ async function loadHealth(): Promise<{ unfollowed: { r: Rule; nf: NotFollowed }[
 /**
  * Everything waiting on you, as a list in groups (like a mail inbox): select a row to see it in full beside the list.
  * New rules can be decided from the list itself (tick several, hover, or A / R), so the short ones need no click.
- * Rules your agents don't follow, and rules gone stale, are decided here too (`onOpenPlaybooks`: to apply a change).
+ * Rules your agents don't follow, and rules gone stale, are decided here too. Accepted rules reach the agents only on
+ * Apply: while some have not, a reminder offers it here (the status's counts, in rules), and the done screens lead with it.
  */
-export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSettings }: { status: Status | null; refreshStatus: () => void; onOpenPlaybooks: () => void; onOpenLearningSettings?: () => void }) {
+export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApply = () => {} }: { status: Status | null; refreshStatus: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void }) {
   const [cands, setCands] = useState<{ pending: Candidate[]; waiting?: Candidate[]; conflicts: [string, string][]; dismissed?: Candidate[] } | null>(null);
   const { cfg, put } = useConfig();
   /** The "Decide for me" button: asking, then the outcome of the pass. */
@@ -76,8 +77,8 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
   }, [decided?.note]);
   const [suggested, setSuggested] = useState<PlaybookSuggestionData[]>([]);
   const [health, setHealth] = useState<Awaited<ReturnType<typeof loadHealth>>>({ unfollowed: [], stale: [] });
-  /** A health decision changed a rule: the agents get it on the next Apply to agents. */
-  const [needsApply, setNeedsApply] = useState(false);
+  /** What the next apply changes, in rules: the reminder and the done screens open the Apply page. */
+  const { n: unapplied, words: unappliedWords } = waitingToApply(status?.counts);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** The selected row, and on a narrow window whether its detail has the screen. */
   const [sel, setSel] = useState<string | null>(null);
@@ -357,11 +358,8 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
     await reload();
   }
 
-  /** After a health decision: the list reloads; a changed rule waits for the next apply to reach the agents. */
-  const healthChanged = (apply: boolean) => {
-    if (apply) setNeedsApply(true);
-    return load();
-  };
+  /** After a health decision: the list reloads, and the status recounts what is not applied yet. */
+  const healthChanged = () => (refreshStatus(), load());
 
   async function resume() {
     await api.post('/api/jobs/learn/resume');
@@ -551,6 +549,9 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
   };
 
   const nothing = cands && !groups.some((g) => g.section !== 'skipped') && !batchDone;
+  /** The done screens lead with Apply while accepted rules have not reached the agents (the reminder bar steps aside). */
+  const applyFirst = !!unapplied;
+  const notAppliedLine = t("{changes} not applied yet: your agents don't get accepted rules until you apply them.", { changes: unappliedWords });
   // What "Decide for me" can settle (core autoResolve): new rules, repeats, suggested playbooks, and rules not followed
   // that have firmer wording. Contradictions, stale rules and what waits for a second mention stay.
   const decidable = fresh.length + covered.length + suggested.length + health.unfollowed.filter((x) => x.nf.stronger).length;
@@ -609,14 +610,28 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
           {onOpenLearningSettings ? <button className="ghost sm" onClick={onOpenLearningSettings}>{t('Learning settings')}</button> : null}
         </p>
       ) : null}
-      {needsApply ? (
-        <p className="callout plain" role="status">
-          <span>{t('Saved. Your agents get the change the next time you apply.')}</span>{' '}
-          <button className="ghost sm" onClick={onOpenPlaybooks}>{t('Open Playbooks')}</button>
+      {unapplied && !nothing && !batchDone ? (
+        <p className="callout apply-reminder" role="status">
+          <span>
+            <strong>{t('{changes} not applied yet', { changes: unappliedWords })}</strong>{' '}
+            <span className="muted">{t("Your agents don't get accepted rules until you apply them.")}</span>
+          </span>
+          <button type="button" className="sm" onClick={onOpenApply}>{t('Review and apply')}</button>
         </p>
       ) : null}
       {!cands && loadError ? <p className="callout red" role="alert"><span>{loadError}</span></p> : !cands ? <Skeleton rows={4} /> : null}
-      {nothing ? <Empty title={t("You're all caught up")}>{t('New rules show up here as you keep working with your agents.')}</Empty> : null}
+      {nothing ? (
+        <Empty title={t("You're all caught up")}>
+          {applyFirst ? (
+            <>
+              <p>{notAppliedLine}</p>
+              <button type="button" onClick={onOpenApply}>{t('Review and apply')}</button>
+            </>
+          ) : (
+            t('New rules show up here as you keep working with your agents.')
+          )}
+        </Empty>
+      ) : null}
       {/* Nothing waits, but some were set aside: only their group, under the all-clear, without the list's chrome. */}
       {nothing ? groups.filter((g) => g.section === 'skipped').map((g) => (
         <section key={g.id} className="inbox-list inbox-skipped-only" aria-label={g.title}>
@@ -631,8 +646,10 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
             <>
               <h2>{t('Batch done')}</h2>
               <p className="muted">{t('{n} more are waiting, the most important first.', { n: queued })}</p>
+              {applyFirst ? <p>{notAppliedLine}</p> : null}
               <div className="actions">
-                <button type="button" autoFocus onClick={() => startBatch(composeBatch(decisionList))}>{t('Next {n}', { n: Math.min(BATCH, queued) })}</button>
+                {applyFirst ? <button type="button" autoFocus onClick={onOpenApply}>{t('Apply {changes}', { changes: unappliedWords })}</button> : null}
+                <button type="button" className={applyFirst ? 'ghost' : undefined} autoFocus={!applyFirst} onClick={() => startBatch(composeBatch(decisionList))}>{t('Next {n}', { n: Math.min(BATCH, queued) })}</button>
                 <button type="button" className="ghost" onClick={() => setBatch({ resting: true, quietAt: Math.min(batch.quietAt ?? decisions, decisions) })}>{t('Done for now')}</button>
               </div>
             </>
@@ -640,8 +657,10 @@ export function Inbox({ status, refreshStatus, onOpenPlaybooks, onOpenLearningSe
             <>
               <h2>{t('Done for now')}</h2>
               <p className="muted">{t('{n} decisions wait for your next batch. Until then the sidebar counts only what is new.', { n: decisions })}</p>
+              {applyFirst ? <p>{notAppliedLine}</p> : null}
               <div className="actions">
-                <button type="button" onClick={() => startBatch(composeBatch(decisionList))}>{t('Review the next {n}', { n: Math.min(BATCH, decisions) })}</button>
+                {applyFirst ? <button type="button" onClick={onOpenApply}>{t('Apply {changes}', { changes: unappliedWords })}</button> : null}
+                <button type="button" className={applyFirst ? 'ghost' : undefined} onClick={() => startBatch(composeBatch(decisionList))}>{t('Review the next {n}', { n: Math.min(BATCH, decisions) })}</button>
               </div>
             </>
           )}

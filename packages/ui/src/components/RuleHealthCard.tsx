@@ -6,8 +6,8 @@ import { t } from '../i18n';
 import { playbookTitle, scopeLabel, TYPE_LABEL, type NotFollowed, type Rule, type StaleRule } from '../types';
 import { QuoteList } from './EvidenceDrawer';
 
-/** Called after a change; `needsApply`: the agents only get it (or stop getting it) on the next Apply to agents. */
-type OnChanged = (needsApply: boolean) => unknown;
+/** Called after a change: a changed or removed rule reaches the agents on the next Apply to agents. */
+type OnChanged = () => unknown;
 
 const ruleUrl = (r: Rule, action = '') => `/api/rules/${encodeURIComponent(r.id)}${action}`;
 
@@ -40,11 +40,11 @@ export function NotFollowedCard({ r, nf, onChanged }: { r: Rule; nf: NotFollowed
   const put = (patch: { text?: string; type?: 'redline' }) => run(async () => {
     await api.put(ruleUrl(r), patch);
     setEditing(false);
-    await onChanged(true);
+    await onChanged();
   });
   const keepWatching = () => run(async () => {
     await api.post(ruleUrl(r, '/keep-watching'));
-    await onChanged(false);
+    await onChanged();
   });
   return (
     <article className={`entry review-row ${r.type === 'redline' ? 'is-redline' : ''}`} aria-label={`${TYPE_LABEL[r.type]}: ${r.text}`}>
@@ -89,9 +89,9 @@ export function NotFollowedCard({ r, nf, onChanged }: { r: Rule; nf: NotFollowed
 /** A rule nobody said lately whose projects went quiet or are gone, or a global one unsaid for 120 days: remove it, or keep it. */
 export function StaleCard({ r, s, onChanged }: { r: Rule; s: StaleRule; onChanged: OnChanged }) {
   const { busy, error, run } = useAction();
-  const act = (action: '/delete' | '/keep', needsApply: boolean) => run(async () => {
+  const act = (action: '/delete' | '/keep') => run(async () => {
     await api.post(ruleUrl(r, action));
-    await onChanged(needsApply);
+    await onChanged();
   });
   const why =
     s.reason === 'unsaid'
@@ -113,8 +113,8 @@ export function StaleCard({ r, s, onChanged }: { r: Rule; s: StaleRule; onChange
         {error ? <p className="error" role="status">{error}</p> : null}
       </div>
       <div className="review-actions">
-        <button className="ghost sm review-reject" disabled={busy} onClick={() => void act('/delete', true)}>{t('Remove rule')}</button>
-        <button className="ghost sm" disabled={busy} onClick={() => void act('/keep', false)} title={t('Not offered again for 90 days')}>{t('Keep')}</button>
+        <button className="ghost sm review-reject" disabled={busy} onClick={() => void act('/delete')}>{t('Remove rule')}</button>
+        <button className="ghost sm" disabled={busy} onClick={() => void act('/keep')} title={t('Not offered again for 90 days')}>{t('Keep')}</button>
       </div>
     </article>
   );
