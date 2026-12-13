@@ -256,8 +256,14 @@ describe('Apply page', () => {
     expect(button.querySelector('.count')!.textContent).toBe('2');
     expect(refreshStatus).toHaveBeenCalled();
     // Applied: the status's event brings the count down.
-    rerender(<Playbooks waiting={{ n: 0, words: '' }} refreshStatus={refreshStatus} onOpenApply={onOpenApply} />);
+    rerender(<Playbooks waiting={{ n: 0, words: '', known: true }} refreshStatus={refreshStatus} onOpenApply={onOpenApply} />);
     expect(button.querySelector('.count')).toBeNull();
+    // Nothing to apply: disabled, saying why.
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(button.getAttribute('title')).toBe('Your agents already have the latest rules.');
+    // Not known yet (the status leaves the count out): left on.
+    rerender(<Playbooks waiting={{ n: 0, words: '', known: false }} refreshStatus={refreshStatus} onOpenApply={onOpenApply} />);
+    expect((button as HTMLButtonElement).disabled).toBe(false);
     expect(button.getAttribute('title')).toBeNull();
   });
 });

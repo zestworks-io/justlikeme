@@ -202,10 +202,10 @@ function PlaybookSections({ pb, onWhy, onChanged, onEditFile }: { pb: Playbook; 
 }
 
 const noop = () => {};
-const NOTHING = { n: 0, words: '' };
+const NOTHING = { n: 0, words: '', known: false };
 
 /** `waiting`: what an apply would change (the status's counts, format.ts waitingToApply), shown on the Apply button. */
-export function Playbooks({ waiting = NOTHING, refreshStatus = noop, onOpenLearningSettings, onOpenApply = noop }: { waiting?: { n: number; words: string }; refreshStatus?: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void } = {}) {
+export function Playbooks({ waiting = NOTHING, refreshStatus = noop, onOpenLearningSettings, onOpenApply = noop }: { waiting?: { n: number; words: string; known?: boolean }; refreshStatus?: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void } = {}) {
   const unapplied = waiting.n;
   const [pbs, setPbs] = useState<Playbook[] | null>(null);
   const [health, setHealth] = useState<RuleHealth>({ notFollowed: [], stale: [] });
@@ -257,7 +257,8 @@ export function Playbooks({ waiting = NOTHING, refreshStatus = noop, onOpenLearn
     <NotApplied.Provider value={notApplied}>
     <main className="page wide">
       <PageHead title={t('Playbooks')} sub={t('The rules you accepted, by area. Plain Markdown files you can edit or keep in git.')}>
-        <button onClick={onOpenApply} title={unapplied ? t('{changes} not applied yet', { changes: waiting.words }) : undefined}>
+        {/* Nothing to apply (known): disabled; the Apply page stays in the sidebar for earlier applies. */}
+        <button onClick={onOpenApply} disabled={!!waiting.known && !unapplied} title={unapplied ? t('{changes} not applied yet', { changes: waiting.words }) : waiting.known ? t('Your agents already have the latest rules.') : undefined}>
           {t('Apply to agents')}
           {unapplied ? <><span className="count on-btn" aria-hidden="true">{unapplied}</span><span className="sr-only">, {t('{changes} not applied yet', { changes: waiting.words })}</span></> : null}
         </button>

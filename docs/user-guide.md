@@ -114,7 +114,7 @@ they keep working without JustLikeMe.
 
 Accepted rules reach your agents only when you **apply**, on the **Apply** page in the sidebar. Until you do, its
 sidebar item and the **Apply to agents** button on Playbooks show how many rules are waiting (going into an agent's
-file or coming out of one), each such rule shows *Not applied yet* on Playbooks (hover it to see which agents it goes
+file or coming out of one; with nothing waiting the button is off), each such rule shows *Not applied yet* on Playbooks (hover it to see which agents it goes
 to), and the Inbox shows a
 reminder with **Review and apply**. When you finish a batch or reach "You're all caught up", **Apply** is the first
 button there. Each of these opens the Apply page: what goes out, rule by rule, then every file it will write, with the
