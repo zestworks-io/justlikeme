@@ -172,7 +172,8 @@ export function ScopePicker({ scope, paths, evidenceIds, domain, disabled, onCha
     return () => {
       live = false;
     };
-    // The scope matters only for what patterns match.
+    // The scope matters only for what patterns match: without patterns, a scope change asks nothing again.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [open, pathKey ? draftScope : '', pathKey, evidenceKey]);
   const addPath = (p: string) => {
     const x = p.trim();

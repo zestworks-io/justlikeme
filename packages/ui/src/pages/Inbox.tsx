@@ -250,6 +250,9 @@ export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApp
   // The selection follows the list: a decided row is replaced by the one now in its place; the first decision is
   // selected to start with.
   const current = order.find((i) => i.key === sel) ?? order[Math.min(lastAt.current, order.length - 1)] ?? null;
+  // After every render, on purpose (no dependency list): the list can change under the selection at any time. It
+  // settles, as it sets the selection only when it differs.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     // Only when nothing chose another row since this render: a click can land before this effect runs.
     if (current && current.key !== sel) setSel((s) => (s === sel ? current.key : s));

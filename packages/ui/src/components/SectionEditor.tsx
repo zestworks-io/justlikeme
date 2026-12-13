@@ -101,8 +101,10 @@ export function SectionEditor({ domain, type, name, rules, onSaved, onCancel }: 
     <div className="section-edit" role="group" aria-label={t('Editing {section}', { section: name })} onKeyDown={(e) => {
       // A scope panel handles its own Escape and ⌘↵ (it is portaled, but its key events still reach here).
       if (e.defaultPrevented || busy) return;
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (e.preventDefault(), void save());
-      else if (e.key === 'Escape') onCancel();
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        void save();
+      } else if (e.key === 'Escape') onCancel();
     }}>
       <p className={`rule-group tag tag-${type}`}>{name}</p>
       <ol className="section-rows" ref={listRef}>

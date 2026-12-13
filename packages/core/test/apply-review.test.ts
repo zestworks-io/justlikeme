@@ -6,7 +6,6 @@ import { execFileSync } from 'node:child_process';
 import { openDb } from '../src/db.js';
 import { PlaybookStore } from '../src/playbooks/store.js';
 import { plan, applyChanges, excludeLine } from '../src/apply/apply.js';
-import { START } from '../src/apply/blocks.js';
 import { acquireLock, withApplyLock } from '../src/apply/lock.js';
 import { isDataFolder } from '../src/apply/uninstall.js';
 import { ensureJlmHome, JLM_MARKER } from '../src/paths.js';

@@ -9,8 +9,10 @@ function diff(before: string, after: string): { t: ' ' | '+' | '-'; s: string }[
   let i = 0;
   let j = 0;
   while (i < n && j < m) {
-    if (a[i] === b[j]) out.push({ t: ' ', s: a[i++] }), j++;
-    else if (L[i + 1][j] >= L[i][j + 1]) out.push({ t: '-', s: a[i++] });
+    if (a[i] === b[j]) {
+      out.push({ t: ' ', s: a[i++] });
+      j++;
+    } else if (L[i + 1][j] >= L[i][j + 1]) out.push({ t: '-', s: a[i++] });
     else out.push({ t: '+', s: b[j++] });
   }
   while (i < n) out.push({ t: '-', s: a[i++] });

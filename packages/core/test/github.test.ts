@@ -55,7 +55,7 @@ describe('fetchMyReviewComments', () => {
     const calls: string[][] = [];
     const prs = [1, 2, 3, 4, 5].map((n) => ({ number: n, repository: { nameWithOwner: 'o/r' }, updatedAt: `2026-11-0${n}T00:00:00Z` }));
     const comment = (n: number) => line({ login: 'me', body: `comment ${n}`, url: `https://github.com/o/r/pull/${n}#c`, ts: '2026-11-01T00:00:00Z', path: 'src/a.ts', hunk: '@@ -1 +1 @@\n-old\n+new' });
-    setExec(async (cmd, args) => {
+    setExec(async (_cmd, args) => {
       calls.push(args);
       const a = args.join(' ');
       if (a.includes('api user')) return { code: 0, stdout: 'me\n', stderr: '' };

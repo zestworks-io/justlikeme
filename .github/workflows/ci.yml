@@ -25,6 +25,8 @@ jobs:
           cache: pnpm
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
       - run: pnpm -r test

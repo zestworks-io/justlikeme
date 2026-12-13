@@ -64,7 +64,11 @@ function groupTargets(xs: readonly AgentTarget[]): (AgentTarget | { name: string
       continue;
     }
     let g = groups.get(name);
-    if (!g) groups.set(name, (g = { name, rows: [] })), out.push(g);
+    if (!g) {
+      g = { name, rows: [] };
+      groups.set(name, g);
+      out.push(g);
+    }
     g.rows.push(x);
   }
   return out;
@@ -121,6 +125,8 @@ function ReviewChanges({ a, busy, onApply, onCancel }: { a: AgentInfo; busy: boo
       (r) => setTexts(Object.fromEntries(pending.map((x) => [x.path, r?.[x.path] ?? t('This file has no changes waiting now.')]))),
       (e) => setTexts(Object.fromEntries(pending.map((x) => [x.path, (e as Error).message]))),
     );
+    // Once per review, on purpose: `pending` is worked out anew each render, and the review is opened for one agent.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
     <div className="agent-review">

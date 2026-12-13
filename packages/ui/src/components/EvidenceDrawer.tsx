@@ -72,6 +72,8 @@ export function QuoteList({ ids }: { ids: string[] }) {
     return () => {
       live = false;
     };
+    // Keyed by the ids themselves: a new array with the same quotes (every render of the opener) asks nothing again.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [ids.join(',')]);
   if (error) return <InlineError>{error}</InlineError>;
   if (!items) return <Skeleton rows={2} label={t('Loading quotes…')} />;

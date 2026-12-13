@@ -27,8 +27,10 @@ export function RuleEditor({ r, busy, onSave, onCancel }: { r: Rule; busy: boole
   return (
     <div className="edit" onKeyDown={(e) => {
       if (e.defaultPrevented || busy) return;
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready) (e.preventDefault(), void onSave(changes));
-      else if (e.key === 'Escape') onCancel();
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready) {
+        e.preventDefault();
+        void onSave(changes);
+      } else if (e.key === 'Escape') onCancel();
     }}>
       <textarea aria-label={t('Rule text')} autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={Math.min(8, text.split('\n').length + 1)} />
       <div className="edit-fields">

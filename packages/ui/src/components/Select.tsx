@@ -45,7 +45,7 @@ export function Select<T extends string>({ id, value, options, onChange, label, 
       window.removeEventListener('scroll', moved, true);
       window.removeEventListener('resize', moved);
     };
-  }, [open]);
+  }, [open, id]);
   useLayoutEffect(() => {
     if (!open || !field.current) return;
     const r = field.current.getBoundingClientRect();

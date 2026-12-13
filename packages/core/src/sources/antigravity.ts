@@ -16,7 +16,7 @@
  *     <gemini>/antigravity-cli/history.jsonl ({workspace, conversationId, …} per prompt), else from the `Cwd` a
  *     run_command call was given. Tool arg values may themselves be JSON-encoded strings.
  */
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { readJsonl } from '../jsonl.js';
 import { geminiHome } from '../paths.js';

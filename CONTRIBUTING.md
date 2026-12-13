@@ -9,7 +9,8 @@ You need Node.js (the version in `.node-version`; the tests need 22.22.2 or a la
 Rust (stable) with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```
-pnpm install
+pnpm install                                   # also turns on the pre-commit hook (.githooks)
+pnpm lint                                      # oxlint (.oxlintrc.json)
 pnpm typecheck                                 # tsc --noEmit for every package
 pnpm test                                      # all tests (vitest)
 pnpm --filter @justlikeme/core exec vitest run test/db.test.ts   # one file
@@ -20,6 +21,10 @@ pnpm --filter @justlikeme/desktop tauri dev    # desktop app
 node apps/desktop/scripts/smoke.mjs            # desktop smoke test
 ```
 
+The pre-commit hook lints the staged files and type-checks every package (about two seconds); the tests are left
+to you and to CI. `git commit --no-verify` skips it once. Unused variables and imports fail the type check. An
+intended exception to a lint rule gets an `oxlint-disable-next-line` comment that says why.
+
 Set `JLM_HOME` to a scratch folder to keep a development daemon away from your real data in `~/.justlikeme`.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) first: it shows where each step (sources, indexer, distill, inbox, apply) lives.
@@ -27,7 +32,8 @@ Read [ARCHITECTURE.md](ARCHITECTURE.md) first: it shows where each step (sources
 ## Tests
 
 - Every change comes with a test, next to the existing ones in `packages/<pkg>/test/`.
-- Tests never touch your real agent folders or call a real model: use a temporary `JLM_HOME`, fixtures in
+- Tests never touch your real agent folders or call a real model. Every core test file already runs against a home
+  of its own (`packages/core/test/setup-home.ts`); on top of that use a temporary `JLM_HOME`, fixtures in
   `packages/core/test/fixtures`, and `setExec` / a fake runner for agent CLIs.
 - Results must not depend on what is installed on your computer (CI has no agent CLIs): stub detection.
 - CI runs the tests on macOS, Windows and Linux. Before pushing a change to paths, processes or git, run
@@ -64,6 +70,6 @@ If an agent changes its format, open an issue with the *An agent changed its for
 - Code style: follow the file you are in. Comments are short and say why, not what.
 - Anything that writes into a user's files goes through apply (diff, backup, undo). Anything that sends data
   anywhere new needs an update to PRIVACY.md.
-- `pnpm typecheck` and `pnpm test` must pass. CI also runs `cargo check` on the desktop app.
+- `pnpm lint`, `pnpm typecheck` and `pnpm test` must pass. CI also runs `cargo check` on the desktop app.
 - Database schema changes: add a nullable column to `COLUMNS` or an index to `INDEXES` in `packages/core/src/db.ts`;
   anything else is a new entry at the end of `MIGRATIONS`, with a test.

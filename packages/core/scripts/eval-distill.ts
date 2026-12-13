@@ -13,7 +13,7 @@
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb, type Db } from '../src/db.js';
+import { openDb } from '../src/db.js';
 import { batches, clip, CONTEXT_SEND, type ContextPolicy, type EvidenceBatch } from '../src/distill/batch.js';
 import { extract, listCandidates } from '../src/distill/extract.js';
 import { buildExtractionPrompt } from '../src/distill/prompt.js';
@@ -98,7 +98,8 @@ function oldBatches(ids?: Set<string>): EvidenceBatch[] {
     const item = text.length + ctx.length;
     if (size + item > 60_000 && cur.evidence.length) {
       out.push(cur);
-      (cur = { evidence: [], context: {} }), (size = 0);
+      cur = { evidence: [], context: {} };
+      size = 0;
     }
     cur.evidence.push({ id: r.id, kind: r.kind, text, project: r.project, ts: r.ts, ref: r.ref });
     if (ctx) cur.context[r.id] = ctx;

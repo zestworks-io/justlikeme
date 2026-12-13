@@ -20,7 +20,7 @@ import { CoreError } from './errors.js';
 import { folderAccess, folderReady, foldersSettled, needFolders, onFolderChange } from './folders.js';
 import { estimate, getEvidence } from './evidence.js';
 import { meter, type RunUsage } from './runner/meter.js';
-import { isDir, realOr } from './fsutil.js';
+import { isDir } from './fsutil.js';
 import { projectOf } from './projects.js';
 import { formatScope, normalizePaths, parseScope, redundantScope } from './playbooks/scope.js';
 import { hasAny, traitsOf } from './traits.js';
@@ -234,7 +234,7 @@ export class Core extends EventEmitter {
         notFollowed: this.notFollowedNow(rules, c).length,
         // What an apply would change: `unapplied` rules going in or coming out (the Apply page's lists), and the files.
         // Left out when unknown.
-        ...(unapplied ?? {}),
+        ...unapplied,
       },
       playbooks: playbookDefs(this.db).map(({ id, title, ownTitle }) => ({ id, title, ownTitle })),
       leftOut: this.leftOutRepos(),

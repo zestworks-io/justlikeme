@@ -1,0 +1,17 @@
+#!/bin/sh
+# Before each commit: lint the staged source files, then type-check every package. Tests run in CI (too slow here).
+# Turned on by `pnpm install` (package.json "prepare" sets core.hooksPath); skip once with `git commit --no-verify`.
+set -e
+root=$(git rev-parse --show-toplevel)
+bin="$root/node_modules/.bin"
+if [ ! -x "$bin/oxlint" ] || [ ! -x "$bin/tsc" ]; then
+  echo "pre-commit: run pnpm install first (oxlint or tsc is missing)" >&2
+  exit 1
+fi
+staged=$(git diff --cached --name-only --diff-filter=ACMR -z -- '*.ts' '*.tsx' '*.mts' '*.cts' '*.js' '*.mjs' '*.cjs' | tr '\0' '\n')
+[ -z "$staged" ] && exit 0
+cd "$root"
+printf '%s\n' "$staged" | tr '\n' '\0' | xargs -0 "$bin/oxlint" --deny-warnings
+for p in packages/core packages/cli packages/ui; do
+  "$bin/tsc" --noEmit -p "$p"
+done

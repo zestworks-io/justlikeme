@@ -7,7 +7,7 @@ import { Select } from '../components/Select';
 import { Row, Switch } from '../components/settings';
 import { InlineError, PageHead, Skeleton } from '../components/ui';
 import { useConfig } from '../hooks/useConfig';
-import type { Config, Status } from '../types';
+import type { Status } from '../types';
 
 export type SettingsSection = 'general' | 'learning' | 'about';
 
@@ -31,7 +31,6 @@ export function Settings({ section: initial = 'general', status = null, refreshS
 
   const theme: Theme = cfg.ui?.theme ?? 'system';
   const language: LangSetting = cfg.ui?.language ?? 'system';
-  const set = (patch: Partial<Config>) => void put(patch as Record<string, unknown>, (c) => ({ ...c, ...patch }));
   const sections: { id: SettingsSection; title: string; sub: string }[] = [
     { id: 'general', title: t('General'), sub: t('How the app looks and when it runs.') },
     { id: 'learning', title: t('Learning'), sub: t('What JustLikeMe reads, how often it learns, and whether you review what it finds.') },

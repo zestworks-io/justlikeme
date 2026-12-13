@@ -17,7 +17,7 @@ let base: string;
 let root: string;
 
 const api = (path: string, init: RequestInit = {}, token: string | null = srv.token) =>
-  fetch(base + path, { ...init, headers: { 'content-type': 'application/json', ...(token ? { 'x-jlm-token': token } : {}), ...(init.headers ?? {}) } });
+  fetch(base + path, { ...init, headers: { 'content-type': 'application/json', ...(token ? { 'x-jlm-token': token } : {}), ...init.headers } });
 
 beforeEach(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'jlm-srv-')));

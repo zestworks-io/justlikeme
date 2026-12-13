@@ -5,7 +5,7 @@ import type { FolderAccess } from '../types';
 
 /** The folder's name as Finder shows it: Documents, Desktop, Downloads, iCloud Drive, or a volume's name. */
 function folderName(path: string): string {
-  if (/\/Library\/Mobile Documents$/.test(path)) return t('iCloud Drive');
+  if (path.endsWith('/Library/Mobile Documents')) return t('iCloud Drive');
   const base = path.split('/').filter(Boolean).pop() ?? path;
   return base === 'Documents' || base === 'Desktop' || base === 'Downloads' ? t(base) : base;
 }

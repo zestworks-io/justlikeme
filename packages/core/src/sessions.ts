@@ -78,7 +78,10 @@ export function groupProjects(folders: readonly { project: string; sessions: num
     g.sessions += f.sessions;
     if (f.lastAt > g.lastAt) g.lastAt = f.lastAt;
     // A gone group is shown at its newest folder; a live one at its repo root.
-    if (!keepDisplay && f.lastAt >= g.shownAt) (g.project = display), (g.shownAt = f.lastAt);
+    if (!keepDisplay && f.lastAt >= g.shownAt) {
+      g.project = display;
+      g.shownAt = f.lastAt;
+    }
     groups.set(key, g);
   };
   const nameOf = (p: string) => basename(p.replace(/[\\/]+$/, '')).toLowerCase();
@@ -131,8 +134,10 @@ export function listSessions(db: Db, query: SessionQuery = {}): SessionPage {
   const outFolders = [...coveredBy.keys()];
   const inOut = outFolders.length ? `s.project IN (${outFolders.map(() => '?').join(',')})` : '0';
   const out = `(EXISTS (SELECT 1 FROM exclusions x WHERE x.kind = 'session' AND x.value = s.id) OR ${inOut})`;
-  if (query.status === 'left-out') (where.push(out), args.push(...outFolders));
-  if (query.status === 'learning') (where.push(`NOT ${out}`), args.push(...outFolders));
+  if (query.status === 'left-out' || query.status === 'learning') {
+    where.push(query.status === 'left-out' ? out : `NOT ${out}`);
+    args.push(...outFolders);
+  }
   const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = Number((db.prepare(`SELECT COUNT(*) AS n FROM sessions s ${filter}`).get(...args) as { n: number }).n);
   const limit = Math.min(Math.max(1, Math.floor(query.limit ?? PAGE_SIZE)), MAX_PAGE);

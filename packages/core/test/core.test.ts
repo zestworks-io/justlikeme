@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { resetExec, setExec } from '../src/exec.js';
 import type { Rule, Scope } from '../src/types.js';
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb, type Db } from '../src/db.js';
 import { PlaybookStore } from '../src/playbooks/store.js';

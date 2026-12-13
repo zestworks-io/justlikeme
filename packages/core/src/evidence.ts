@@ -45,7 +45,10 @@ export function pruneRuleEvidence(db: Db): number {
     for (const r of db.prepare('SELECT id, evidence_ids FROM rules_meta').all() as { id: string; evidence_ids: string }[]) {
       const ev = JSON.parse(r.evidence_ids) as string[];
       const keep = ev.filter((e) => alive.get(e));
-      if (keep.length !== ev.length) (upd.run(JSON.stringify(keep), r.id), (n += ev.length - keep.length));
+      if (keep.length !== ev.length) {
+        upd.run(JSON.stringify(keep), r.id);
+        n += ev.length - keep.length;
+      }
     }
   });
   return n;

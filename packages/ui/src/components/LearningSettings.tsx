@@ -1,7 +1,7 @@
 /** Settings → Learning: how rules are learned, whether you review them, which are used, and where they are written. */
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { locale, sentences, t } from '../i18n';
+import { sentences, t } from '../i18n';
 import { Select } from './Select';
 import { AGENT_NAMES, LEARNERS, type Config, type Spending, type Status } from '../types';
 import { LearningExtras } from './LearningExtras';

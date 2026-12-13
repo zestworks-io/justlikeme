@@ -6,7 +6,7 @@ import { PlaybookStore } from '../src/playbooks/store.js';
 import { Core } from '../src/core.js';
 import { defaultConfig } from '../src/config.js';
 import { meter } from '../src/runner/meter.js';
-import { startRun, finishRun, listRuns } from '../src/runs.js';
+import { listRuns } from '../src/runs.js';
 import type { RunRequest, RunResult } from '../src/runner/run.js';
 import { useTempHome } from './helpers/home.js';
 
