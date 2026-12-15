@@ -971,8 +971,30 @@ export function applyRecord(applyId: string): Manifest | undefined {
   return readManifestsAll().manifests.find((m) => m.applyId === applyId);
 }
 
-export function listApplies(): { applyId: string; at: string; entries: number; failed: number; undoneAt?: string }[] {
+/** The rule lines an apply put into agents' files and took out, each with the agents (our own skill source left out). */
+export function appliedLines(m: Pick<Manifest, 'entries'>): { added: Map<string, AgentChoice[]>; removed: Map<string, AgentChoice[]> } {
+  const added = new Map<string, AgentChoice[]>();
+  const removed = new Map<string, AgentChoice[]>();
+  const note = (into: Map<string, AgentChoice[]>, l: string, agent: AgentChoice) => {
+    const agents = into.get(l) ?? [];
+    if (!agents.includes(agent)) into.set(l, [...agents, agent]);
+  };
+  for (const e of m.entries) {
+    const agent = agentOf(e.target);
+    if (agent === 'shared') continue;
+    const lines = ruleLines(e);
+    for (const l of lines.added) note(added, l, agent);
+    for (const l of lines.removed) note(removed, l, agent);
+  }
+  return { added, removed };
+}
+
+/** Every apply, newest first: when, how many files it wrote, and how many rules it put in and took out. */
+export function listApplies(): { applyId: string; at: string; entries: number; failed: number; added: number; removed: number; undoneAt?: string }[] {
   return readManifestsAll()
-    .manifests.map((m) => ({ applyId: m.applyId, at: m.at, entries: m.entries.length, failed: m.failed.length, ...(m.undoneAt ? { undoneAt: m.undoneAt } : {}) }))
+    .manifests.map((m) => {
+      const { added, removed } = appliedLines(m);
+      return { applyId: m.applyId, at: m.at, entries: m.entries.length, failed: m.failed.length, added: added.size, removed: removed.size, ...(m.undoneAt ? { undoneAt: m.undoneAt } : {}) };
+    })
     .reverse();
 }

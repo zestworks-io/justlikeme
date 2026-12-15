@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { basename, isAbsolute, join } from 'node:path';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { agentOf, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, plan, ruleLine, ruleLines, skillUnlinks, undo, type AgentChoice, type ApplyChange } from './apply/apply.js';
+import { agentOf, appliedLines, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, plan, ruleLine, ruleLines, skillUnlinks, undo, type AgentChoice, type ApplyChange } from './apply/apply.js';
 import { AGENTS, agentByKey, type AgentKey } from './agents/index.js';
 import { agentProblems, ownSkillCopies, SKILL_KINDS, targetsFor, type ProblemId } from './agents/problems.js';
 import { AGENT_KEYS, type Config, learnCron, mergeConfig, resolveSince, saveConfig } from './config.js';
@@ -1003,22 +1003,13 @@ export class Core extends EventEmitter {
     const m = applyRecord(applyId);
     if (!m) throw new CoreError(404, 'unknown apply');
     const byLine = new Map(this.store.list().map((r) => [ruleLine(r), r]));
-    const added = new Map<string, AppliedLine>();
-    const removed = new Map<string, AppliedLine>();
-    const note = (into: Map<string, AppliedLine>, l: string, agent: AgentChoice) => {
-      const rule = byLine.get(l);
-      if (!into.has(l)) into.set(l, { text: rule?.text ?? l.slice(2).replace(/^(Red line|Procedure): /, ''), ...(rule ? { rule } : {}), agents: [] });
-      const x = into.get(l)!;
-      if (!x.agents.includes(agent)) x.agents.push(agent);
-    };
-    for (const e of m.entries) {
-      const agent = agentOf(e.target);
-      if (agent === 'shared') continue;
-      const { added: a, removed: r } = ruleLines(e);
-      for (const l of a) note(added, l, agent);
-      for (const l of r) note(removed, l, agent);
-    }
-    return { added: [...added.values()], removed: [...removed.values()], files: m.entries.length };
+    const { added, removed } = appliedLines(m);
+    const lines = (xs: Map<string, AgentChoice[]>): AppliedLine[] =>
+      [...xs].map(([l, agents]) => {
+        const rule = byLine.get(l);
+        return { text: rule?.text ?? l.slice(2).replace(/^(Red line|Procedure): /, ''), ...(rule ? { rule } : {}), agents };
+      });
+    return { added: lines(added), removed: lines(removed), files: m.entries.length };
   }
 
   /** Holds a rule back from the agents (it stays in its playbook), or sends it again: either on the next apply. */

@@ -118,18 +118,32 @@ const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behav
 /** GET /api/applies/:id/rules: a rule line an earlier apply put in or took out; `rule` while it has that wording. */
 type AppliedLine = { text: string; rule?: Rule; agents: ApplyAgent[] };
 
-/** An earlier apply's rules, asked when first opened: what it put into agents' files and what it took out. */
-function AppliedRules({ applyId }: { applyId: string }) {
+/** Earlier applies listed at first, and how many more each press of Show more adds. */
+const RECENT = 8;
+const MORE = 20;
+
+/** GET /api/applies: one earlier apply, with how many rules it put in and took out. */
+interface Applied { applyId: string; at: string; entries: number; added: number; removed: number; undoneAt?: string }
+
+/**
+ * An earlier apply, one row: when, what it did, and Undo (asked first, on a line of its own, so the row stays put). The
+ * row opens to the rules it put into agents' files and the ones it took out, asked when first opened.
+ */
+function AppliedItem({ h, busy, asking, onAsk, onUndo }: { h: Applied; busy: boolean; asking: boolean; onAsk: (on: boolean) => void; onUndo: () => void }) {
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<{ added: AppliedLine[]; removed: AppliedLine[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const files = plural(h.entries, 'file');
   const toggle = () => {
     setOpen(!open);
-    if (!lines) api.get<{ added: AppliedLine[]; removed: AppliedLine[] }>(`/api/applies/${encodeURIComponent(applyId)}/rules`).then(setLines, (e) => setError(e.message));
+    if (!lines) {
+      setError(null);
+      api.get<{ added: AppliedLine[]; removed: AppliedLine[] }>(`/api/applies/${encodeURIComponent(h.applyId)}/rules`).then(setLines, (e) => setError(e.message));
+    }
   };
   const group = (title: string, xs: AppliedLine[]) => xs.length ? (
     <div className="applied-group">
-      <p className="applied-head">{title} <span className="count">{xs.length}</span></p>
+      {h.added && h.removed ? <p className="applied-head">{title} <span className="count">{xs.length}</span></p> : null}
       <ul className="plain applied-list">
         {xs.map((x) => (
           <li key={x.text}>
@@ -140,10 +154,29 @@ function AppliedRules({ applyId }: { applyId: string }) {
       </ul>
     </div>
   ) : null;
+  const did = [
+    h.added ? t('Put in {rules}', { rules: plural(h.added, 'rule') }) : null,
+    h.removed ? t('Took out {rules}', { rules: plural(h.removed, 'rule') }) : null,
+  ].filter(Boolean).join(' · ');
   return (
-    <>
-      {' · '}
-      <button className="link" aria-expanded={open} onClick={toggle}>{open ? t('Hide rules') : t('Show rules')}</button>
+    <li className={`applied${h.undoneAt ? ' is-undone' : ''}`}>
+      <div className="applied-row">
+        <button type="button" className="applied-toggle" aria-expanded={open} onClick={toggle}>
+          <span className="applied-when">{when(h.at)}</span>
+          <span className="applied-did">{did || t('No rule changed')}</span>
+          <span className="applied-files">{files}</span>
+        </button>
+        <span className="applied-action">
+          {h.undoneAt ? <span className="pill">{t('Undone')}</span> : <button className="ghost sm" disabled={busy || asking} onClick={() => onAsk(true)}>{t('Undo')}</button>}
+        </span>
+      </div>
+      {asking && !h.undoneAt ? (
+        <div className="undo-ask" role="group" aria-label={t('Undo this apply?')}>
+          <span>{t('Put {files} back as they were before it?', { files })}</span>{' '}
+          <button className="sm danger" autoFocus disabled={busy} onClick={onUndo}>{t('Undo')}</button>{' '}
+          <button className="ghost sm" disabled={busy} onClick={() => onAsk(false)}>{t('Cancel')}</button>
+        </div>
+      ) : null}
       {open ? (
         <div className="applied-rules">
           {error ? <InlineError>{error}</InlineError> : !lines ? <Skeleton rows={2} /> : !lines.added.length && !lines.removed.length ? (
@@ -156,7 +189,7 @@ function AppliedRules({ applyId }: { applyId: string }) {
           )}
         </div>
       ) : null}
-    </>
+    </li>
   );
 }
 
@@ -176,14 +209,15 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
   /** Which agents still get rules (config): a stopped one's files may still change, its rules coming out. */
   const [giving, setGiving] = useState<Partial<Record<ApplyAgent, boolean>>>({});
   const [result, setResult] = useState<{ applyId: string; failed: { target: string; reason: string }[] } | null>(null);
-  const [history, setHistory] = useState<{ applyId: string; at: string; entries: number; undoneAt?: string }[]>([]);
+  const [history, setHistory] = useState<Applied[]>([]);
+  const [shown, setShown] = useState(RECENT);
   /** The apply whose Undo was pressed: it asks first, as applying shows its changes first. */
   const [askUndo, setAskUndo] = useState<string | null>(null);
   /** Files the last undo left as they were: a later apply wrote them again, or they were edited since. */
   const [undoSkipped, setUndoSkipped] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const loadHistory = () => api.get<typeof history>('/api/applies').then(setHistory, () => {});
+  const loadHistory = () => api.get<Applied[]>('/api/applies').then(setHistory, () => {});
   /** What would go out now: asked again after any change here (a rule edited, held, deleted, an agent stopped). */
   const loadPlan = () =>
     Promise.all([
@@ -313,25 +347,17 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
       ) : null}
       {history.length ? (
         <section aria-label={t('Earlier applies')}>
-          <h2 className="apply-sub">{t('Earlier applies')}</h2>
-          <ul className="plain">
-            {history.map((h) => (
-              <li key={h.applyId}>
-                {t('{when}, {files}', { when: when(h.at), files: plural(h.entries, 'file') })}{' '}
-                {h.undoneAt ? (
-                  <span className="pill">{t('Undone')}</span>
-                ) : askUndo === h.applyId ? (
-                  <span className="undo-ask" role="group" aria-label={t('Undo this apply?')}>
-                    <span>{t('Put {files} back as they were before it?', { files: plural(h.entries, 'file') })}</span>{' '}
-                    <button className="sm danger" disabled={busy} onClick={() => void undo(h.applyId)}>{t('Undo')}</button>{' '}
-                    <button className="ghost sm" disabled={busy} onClick={() => setAskUndo(null)}>{t('Cancel')}</button>
-                  </span>
-                ) : (
-                  <button className="link" disabled={busy} onClick={() => { setAskUndo(h.applyId); setUndoSkipped(null); }}>{t('Undo')}</button>
-                )}
-                <AppliedRules applyId={h.applyId} />
-              </li>
+          <Head title={t('Earlier applies')} n={history.length} />
+          <ul className="plain applied-history">
+            {history.slice(0, shown).map((h) => (
+              <AppliedItem key={h.applyId} h={h} busy={busy} asking={askUndo === h.applyId} onUndo={() => void undo(h.applyId)}
+                onAsk={(on) => { setAskUndo(on ? h.applyId : null); if (on) setUndoSkipped(null); }} />
             ))}
+            {history.length > shown ? (
+              <li className="applied applied-more">
+                <button type="button" className="quiet sm" onClick={() => setShown(shown + MORE)}>{t('Show {n} more', { n: Math.min(MORE, history.length - shown) })}</button>
+              </li>
+            ) : null}
           </ul>
         </section>
       ) : null}

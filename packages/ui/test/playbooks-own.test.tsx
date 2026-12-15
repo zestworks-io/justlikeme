@@ -264,11 +264,13 @@ describe('Apply page: undoing an apply', () => {
   it('asks first, then undoes; an undone apply says so and offers nothing', async () => {
     responses['GET /api/apply/plan'] = [];
     responses['GET /api/applies'] = [
-      { applyId: 'a2', at: '2026-12-08T10:00:00Z', entries: 3, failed: 0 },
-      { applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 23, failed: 0, undoneAt: '2026-12-07T11:00:00Z' },
+      { applyId: 'a2', at: '2026-12-08T10:00:00Z', entries: 3, failed: 0, added: 2, removed: 1 },
+      { applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 23, failed: 0, added: 0, removed: 0, undoneAt: '2026-12-07T11:00:00Z' },
     ];
     render(<Apply />);
     expect(await screen.findByText('Undone')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Put in 2 rules · Took out 1 rule/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /No rule changed/ })).toBeTruthy();
     const undos = screen.getAllByRole('button', { name: 'Undo' });
     expect(undos).toHaveLength(1);
     fireEvent.click(undos[0]);
@@ -278,32 +280,43 @@ describe('Apply page: undoing an apply', () => {
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/apply/a2/undo')).toBe(true));
   });
 
-  it('Show rules opens what an earlier apply put in and took out, asked once', async () => {
+  it('a row opens to what an earlier apply put in and took out, asked once', async () => {
     responses['GET /api/apply/plan'] = [];
-    responses['GET /api/applies'] = [{ applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 2, failed: 0 }];
+    responses['GET /api/applies'] = [{ applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 2, failed: 0, added: 1, removed: 1 }];
     responses['GET /api/applies/a1/rules'] = {
       added: [{ text: 'Plan before building', rule: rule('r1', 'workstyle', 'Plan before building'), agents: ['copilot', 'claude'] }],
       removed: [{ text: 'Old wording', agents: ['claude'] }],
       files: 2,
     };
     render(<Apply />);
-    const show = await screen.findByRole('button', { name: 'Show rules' });
-    fireEvent.click(show);
+    const row = await screen.findByRole('button', { expanded: false });
+    fireEvent.click(row);
     expect(await screen.findByText('Plan before building')).toBeTruthy();
-    expect(screen.getByText(/Put in/).textContent).toContain('1');
+    expect(screen.getByText(/^Put in/, { selector: '.applied-head' }).textContent).toContain('1');
     expect(screen.getByText(/Work style · Claude Code, GitHub Copilot/)).toBeTruthy();
     expect(screen.getByText('Old wording')).toBeTruthy();
-    expect(screen.getByText(/Taken out/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide rules' }));
+    expect(screen.getByText(/^Taken out/, { selector: '.applied-head' })).toBeTruthy();
+    fireEvent.click(row);
     expect(screen.queryByText('Plan before building')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Show rules' }));
+    fireEvent.click(row);
     expect(screen.getByText('Plan before building')).toBeTruthy();
     expect(calls.filter((c) => c.url === '/api/applies/a1/rules')).toHaveLength(1);
   });
 
+  it('lists the newest applies first, and more when asked', async () => {
+    responses['GET /api/apply/plan'] = [];
+    responses['GET /api/applies'] = Array.from({ length: 31 }, (_, i) => ({ applyId: `a${i}`, at: '2026-12-07T10:00:00Z', entries: i + 1, failed: 0, added: 1, removed: 0 }));
+    render(<Apply />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show 20 more' }));
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(28);
+    fireEvent.click(screen.getByRole('button', { name: 'Show 3 more' }));
+    expect(screen.getAllByRole('button', { name: 'Undo' })).toHaveLength(31);
+    expect(screen.queryByRole('button', { name: /more$/ })).toBeNull();
+  });
+
   it('says which files an undo left, and why', async () => {
     responses['GET /api/apply/plan'] = [];
-    responses['GET /api/applies'] = [{ applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 2, failed: 0 }];
+    responses['GET /api/applies'] = [{ applyId: 'a1', at: '2026-12-07T10:00:00Z', entries: 2, failed: 0, added: 1, removed: 1 }];
     responses['POST /api/apply/a1/undo'] = { ok: true, skipped: ['/Users/me/.claude/CLAUDE.md'] };
     render(<Apply />);
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));

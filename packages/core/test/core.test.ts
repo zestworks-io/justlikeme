@@ -669,6 +669,7 @@ describe('what is kept between requests', () => {
     expect(core.appliedRules(first.applyId)).toMatchObject({ added: [{ text: rule.text, rule: { id: rule.id }, agents: ['claude'] }], removed: [] });
     core.deleteRule(rule.id);
     const second = await core.apply();
+    expect(core.applies()).toMatchObject([{ applyId: second.applyId, added: 0, removed: 1 }, { applyId: first.applyId, added: 1, removed: 0 }]);
     // Deleted since: given as written, without a rule.
     expect(core.appliedRules(second.applyId)).toMatchObject({ added: [], removed: [{ text: 'Name branches after the ticket', agents: ['claude'] }] });
     expect(core.appliedRules(first.applyId).added[0].rule).toBeUndefined();

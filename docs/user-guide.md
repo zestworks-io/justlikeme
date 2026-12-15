@@ -148,7 +148,7 @@ agent you stopped, or the old wording of a rule you edited or deleted.
 Above the files, **Written for** names the agents getting rules; the **×** beside one stops giving it your rules (the same
 switch as on the Agents page), and its rules come out of its files on that apply.
 
-The app lists every apply under **Earlier applies**. **Show rules** opens what one did: the rules it put into agents'
+The app lists every apply under **Earlier applies** (the newest 8, then **Show more**), with how many rules it put in and took out. Click one to see them: the rules it put into agents'
 files and the ones it took out, each with the agents. **Undo** asks first, then puts every file back as it was before
 that apply. A file a later apply wrote again (or that you edited since) is left alone, and the app tells you which
 ones: undo the later apply first.
