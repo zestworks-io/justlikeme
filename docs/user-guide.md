@@ -2,7 +2,7 @@
 
 JustLikeMe reads what you say to your coding agents, notices the standards you keep repeating, and, once you agree,
 writes them where every agent reads them. This guide walks through the app page by page and lists every `jlm`
-command. For how each step works underneath, see [How it works](../README.md#how-it-works) in the README; for what is
+command. For how each step works underneath, see [How it works, in detail](how-it-works.md); for what is
 read and sent, see [PRIVACY.md](../PRIVACY.md).
 
 The screenshots use made-up projects (`storefront`, `orders-api`, `field-app`).

@@ -17,10 +17,11 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), 'jlm-demo-')));
 Object.assign(process.env, {
   // Windows reads the home folder from USERPROFILE and app data from APPDATA / LOCALAPPDATA, not HOME.
   USERPROFILE: join(root, 'home'), APPDATA: join(root, 'appdata'), LOCALAPPDATA: join(root, 'localappdata'),
-  JLM_HOME: join(root, 'jlm'), HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'claude'), CODEX_HOME: join(root, 'codex'),
-  GEMINI_CLI_HOME: join(root, 'gemini'), COPILOT_HOME: join(root, 'copilot'), XDG_CONFIG_HOME: join(root, 'xdg'), XDG_DATA_HOME: join(root, 'data'),
+  HOME: join(root, 'home'), JLM_HOME: join(root, 'home', '.justlikeme'), CLAUDE_CONFIG_DIR: join(root, 'home', '.claude'), CODEX_HOME: join(root, 'home', '.codex'),
+  GEMINI_CLI_HOME: join(root, 'home'), COPILOT_HOME: join(root, 'home', '.copilot'), XDG_CONFIG_HOME: join(root, 'home', '.config'), XDG_DATA_HOME: join(root, 'home', '.local', 'share'),
 });
-mkdirSync(join(root, 'home'), { recursive: true });
+// An agent counts as installed when its folder exists, so Apply writes for these (Gemini CLI's is the tmp folder).
+for (const dir of ['.claude', '.codex', '.gemini/tmp', '.cursor', '.copilot']) mkdirSync(join(root, 'home', dir), { recursive: true });
 
 // Imported after the environment is set: paths are read from it.
 const { openDb } = await import('../src/db.js');
@@ -45,15 +46,24 @@ const EVIDENCE: [string, string, number, string, string?][] = [
   ['e9', app, 1, 'test it on my iPhone before you call it done, the simulator has no camera'],
   ['e10', shop, 7, 'match the spacing of the settings page, we use the same 8px grid everywhere'],
   ['e11', shop, 2, 'this card looks different from the others again. reuse the existing component'],
+  ['e12', shop, 1, 'stop telling me it works. run the tests, show me the output'],
+  ['e13', api, 1, 'still pushed straight to main. branch, PR, wait for CI'],
+  ['e14', shop, 10, 'open a pull request, do not commit on main'],
+  ['e15', app, 11, 'simulator is not enough for the scanner, run it on the connected iPhone'],
+  ['e16', app, 13, 'install it on my phone and try the camera there'],
+  ['e17', app, 3, 'nobody outside knows what SYNC-212 is, say what changed for the user'],
+  ['e18', shop, 1, 'shorter. what can people do now that they could not do before?'],
+  ['e19', shop, 5, 'use the Card we already have, do not make a new one'],
+  ['e20', shop, 8, 'padding is off again, everything sits on the 8px grid'],
 ];
 
-/** Suggestions waiting in the Inbox: [id, playbook, type, scope, text, evidence, confidence, days ago]. */
+/** Suggestions waiting in the Inbox, each said at least 4 times (fewer would wait under "Waiting for more evidence"): [id, playbook, type, scope, text, evidence, confidence, days ago]. */
 const SUGGESTIONS: [string, string, string, string, string, string[], number, number][] = [
-  ['c1', 'workstyle', 'rule', 'global', 'Run the affected tests before saying a change is done, and show the command you ran with its output.', ['e1', 'e2', 'e3'], 0.88, 1],
-  ['c2', 'review', 'redline', 'global', 'Never push to main directly, force or not: every change goes through a pull request so CI runs.', ['e6', 'e7'], 0.91, 2],
-  ['c3', 'testing-mobile', 'rule', 'has:ios', 'Check camera and other hardware flows on a connected iPhone, not only the simulator, before calling them done.', ['e8', 'e9'], 0.76, 1],
-  ['c4', 'release', 'rule', 'global', 'Release notes are at most three bullets in plain words about what changed for users, with no ticket numbers, and thank whoever reported the problem.', ['e4', 'e5'], 0.69, 3],
-  ['c5', 'design', 'rule', `project:${shop}`, 'Build new screens from the existing components and the 8px spacing grid, so they match the rest of the app.', ['e10', 'e11'], 0.64, 2],
+  ['c1', 'workstyle', 'rule', 'global', 'Run the affected tests before saying a change is done, and show the command you ran with its output.', ['e1', 'e2', 'e3', 'e12'], 0.88, 1],
+  ['c2', 'review', 'redline', 'global', 'Never push to main directly, force or not: every change goes through a pull request so CI runs.', ['e6', 'e7', 'e13', 'e14'], 0.91, 2],
+  ['c3', 'testing-mobile', 'rule', 'has:ios', 'Check camera and other hardware flows on a connected iPhone, not only the simulator, before calling them done.', ['e8', 'e9', 'e15', 'e16'], 0.76, 1],
+  ['c4', 'release', 'rule', 'global', 'Release notes are at most three bullets in plain words about what changed for users, with no ticket numbers, and thank whoever reported the problem.', ['e4', 'e5', 'e17', 'e18'], 0.69, 3],
+  ['c5', 'design', 'rule', `project:${shop}`, 'Build new screens from the existing components and the 8px spacing grid, so they match the rest of the app.', ['e10', 'e11', 'e19', 'e20'], 0.64, 2],
 ];
 
 /** Rules already accepted, so the playbooks are not empty. */
