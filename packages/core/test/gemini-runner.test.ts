@@ -111,6 +111,15 @@ describe('Gemini CLI sign-in and detection', () => {
     // Used here (read, given rules), but with no command it cannot run learning: never counted as signed in.
     expect((await detectAgents({ env })).gemini).toEqual({ installed: true, noCli: true, hint: 'npm install -g @google/gemini-cli' });
   });
+
+  it('Claude Code and Codex used through an IDE extension only, with no CLI, count as used here', async () => {
+    setExec(async () => ({ code: 127, stdout: '', stderr: '' }));
+    const env = { CLAUDE_CONFIG_DIR: join(home.root(), 'ide-claude'), CODEX_HOME: join(home.root(), 'ide-codex') };
+    expect(await detectAgents({ env })).toMatchObject({ claude: { installed: false }, codex: { installed: false } });
+    mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
+    mkdirSync(env.CODEX_HOME, { recursive: true });
+    expect(await detectAgents({ env })).toMatchObject({ claude: { installed: true, noCli: true }, codex: { installed: true, noCli: true } });
+  });
 });
 
 describe('the Gemini session reader and JustLikeMe runs', () => {

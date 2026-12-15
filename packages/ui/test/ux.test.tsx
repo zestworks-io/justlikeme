@@ -307,6 +307,17 @@ describe('Apply page: what goes out', () => {
     expect(screen.getByRole('button', { name: 'Delete: Plan first' })).toBeTruthy();
   });
 
+  it('an error working out the changes goes away once they are worked out', async () => {
+    responses['/api/applies'] = [];
+    responses['GET /api/apply/plan'] = { __status: 409, error: 'macOS is asking about a folder' };
+    const { rerender } = render(<Apply waiting={0} />);
+    await screen.findByText('macOS is asking about a folder');
+    responses['GET /api/apply/plan'] = plan;
+    rerender(<Apply waiting={1} />);
+    await waitFor(() => expect(screen.queryByText('macOS is asking about a folder')).toBeNull());
+    expect(screen.getByRole('heading', { name: /Files/ })).toBeTruthy();
+  });
+
   it('Edit rewords a rule in place and asks what goes out again', async () => {
     setup();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit: Plan first' }));

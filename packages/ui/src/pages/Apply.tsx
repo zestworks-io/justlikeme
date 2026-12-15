@@ -136,7 +136,7 @@ function AppliedItem({ h, busy, asking, onAsk, onUndo }: { h: Applied; busy: boo
   const files = plural(h.entries, 'file');
   const toggle = () => {
     setOpen(!open);
-    if (!lines) {
+    if (!open && !lines) {
       setError(null);
       api.get<{ added: AppliedLine[]; removed: AppliedLine[] }>(`/api/applies/${encodeURIComponent(h.applyId)}/rules`).then(setLines, (e) => setError(e.message));
     }
@@ -216,12 +216,14 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
   /** Files the last undo left as they were: a later apply wrote them again, or they were edited since. */
   const [undoSkipped, setUndoSkipped] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Why the changes could not be worked out: gone once they are, unlike a failed apply or undo. */
+  const [planError, setPlanError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const loadHistory = () => api.get<Applied[]>('/api/applies').then(setHistory, () => {});
   /** What would go out now: asked again after any change here (a rule edited, held, deleted, an agent stopped). */
   const loadPlan = () =>
     Promise.all([
-      api.get<Change[]>('/api/apply/plan').then(setChanges, (e) => setError(e.message)),
+      api.get<Change[]>('/api/apply/plan').then((c) => (setChanges(c), setPlanError(null)), (e) => setPlanError(e.message)),
       api.get<ApplyRules>('/api/apply/rules').then(setRules, () => setRules(NONE)),
       api.get<{ agents?: Partial<Record<ApplyAgent, { rules?: boolean }>> }>('/api/config').then(
         (c) => setGiving(Object.fromEntries(Object.entries(c.agents ?? {}).map(([k, v]) => [k, v?.rules !== false]))),
@@ -236,7 +238,7 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
     void loadPlan();
   }, [counted]);
   /** After a change made here, an earlier result or undo note no longer describes the page. */
-  const changed = () => (setResult(null), setUndoSkipped(null), loadPlan());
+  const changed = () => (setError(null), setResult(null), setUndoSkipped(null), loadPlan());
   const agents = [...new Set((changes ?? []).flatMap((c) => (c.agent && c.agent !== 'shared' && !c.error && giving[c.agent] ? [c.agent] : [])))].sort(byOrder);
   const ok = changes?.filter((c) => !c.error) ?? [];
   /** Counted as the sidebar counts it (format.ts waitingToApply): in rules, or in files when no rule changes. */
@@ -285,6 +287,7 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
         </p>
       ) : null}
       {error ? <InlineError>{error}</InlineError> : null}
+      {planError ? <InlineError>{planError}</InlineError> : null}
       {result ? (
         <p role="status" className="callout plain">
           {!result.applyId
@@ -299,7 +302,7 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
           {t('Undone, except {files}: a later apply wrote them again, or they were edited since. Undo the later apply first.', { files: list(undoSkipped.map(tildify)) })}
         </p>
       ) : null}
-      {!changes && !error ? <Skeleton rows={3} label={t('Working out what would change…')} /> : null}
+      {!changes && !planError ? <Skeleton rows={3} label={t('Working out what would change…')} /> : null}
       {changes && changes.length === 0 && !result ? <p className="muted">{t('Your agents already have the latest rules.')}</p> : null}
       {changes && rules.going.length ? (
         <section id="apply-going" aria-label={t('Rules going out')}>

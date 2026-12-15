@@ -137,14 +137,21 @@ function bullet(r: Rule): string {
 }
 
 /**
- * Which rules a change puts into its file and which it takes out, by their lines ("- …", first line only), counted: a
- * rule written into one more project section of a file it was already in counts as going in.
+ * Which rules a change puts into its file and which it takes out, as written there ("- …" with the indented
+ * lines under it), counted: a rule written into one more project section of a file it was already in counts as going in.
  */
 export function ruleLines(c: Pick<ApplyChange, 'kind' | 'before' | 'after'>): { added: string[]; removed: string[] } {
   if (c.kind.startsWith('skill-') || c.kind === 'gitignore') return { added: [], removed: [] };
   const count = (text: string | null) => {
+    const bullets: string[] = [];
+    let open = false;
+    for (const l of (text ?? '').split('\n')) {
+      if (l.startsWith('- ')) bullets.push(l);
+      else if (open && l.startsWith('  ')) bullets[bullets.length - 1] += `\n${l}`;
+      open = l.startsWith('- ') || (open && l.startsWith('  '));
+    }
     const m = new Map<string, number>();
-    for (const l of (text ?? '').split('\n')) if (l.startsWith('- ')) m.set(l, (m.get(l) ?? 0) + 1);
+    for (const b of bullets) m.set(b, (m.get(b) ?? 0) + 1);
     return m;
   };
   const before = count(c.before);
@@ -155,8 +162,11 @@ export function ruleLines(c: Pick<ApplyChange, 'kind' | 'before' | 'after'>): { 
   };
 }
 
-/** A rule's line as ruleLines sees it. */
-export const ruleLine = (r: Rule): string => bullet(r).split('\n')[0];
+/** A rule as ruleLines gives it. */
+export const ruleLine = bullet;
+
+/** The rule's text in what ruleLines gives: without the bullet, the type's prefix and the indent. */
+export const lineText = (l: string): string => l.slice(2).replace(/^(Red line|Procedure): /, '').replaceAll('\n  ', '\n');
 
 /**
  * Rules under their playbook headings. Path-limited rules follow their playbook's other rules, under a

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { exec } from '../exec.js';
 import { isDir } from '../fsutil.js';
 import { pathReady } from '../shellpath.js';
-import { clineHome, copilotHome, cursorHome, geminiHome, kiloConfigHome, kiloDataHome, opencodeConfigHome, opencodeDataHome } from '../paths.js';
+import { claudeHome, clineHome, codexHome, copilotHome, cursorHome, geminiHome, kiloConfigHome, kiloDataHome, opencodeConfigHome, opencodeDataHome } from '../paths.js';
 import { ANTIGRAVITY_ROOTS } from '../sources/antigravity.js';
 
 /** Something works but probably not the way the user expects. Never contains secret values. */
@@ -96,10 +96,16 @@ async function tryExec(cmd: string, args: string[]) {
 
 const VERSION = /(\d+\.\d+\.\d+)/;
 
+/**
+ * An agent whose CLI does not answer, so learning cannot run through it: with its folder there it is still used here (an
+ * IDE extension, or an app's PATH without the CLI), so it is read and gets rules, as apply decides (descriptors.ts).
+ */
+const withoutCli = (used: boolean, hint: string): AgentStatus => (used ? { installed: true, noCli: true, hint } : { installed: false, hint });
+
 async function claude(env: NodeJS.ProcessEnv): Promise<AgentStatus> {
   // Both at once: each starts Node, and one after the other they were most of the wait on the Agents page.
   const [v, s] = await Promise.all([tryExec('claude', ['--version']), tryExec('claude', ['auth', 'status', '--json'])]);
-  if (!v || v.code !== 0) return { installed: false, hint: 'npm install -g @anthropic-ai/claude-code' };
+  if (!v || v.code !== 0) return withoutCli(isDir(claudeHome(env)), 'npm install -g @anthropic-ai/claude-code');
   let auth: { loggedIn?: unknown; authMethod?: unknown; apiKeySource?: unknown } = {};
   try {
     auth = JSON.parse(s?.stdout ?? '{}') ?? {};
@@ -114,9 +120,9 @@ async function claude(env: NodeJS.ProcessEnv): Promise<AgentStatus> {
   return st;
 }
 
-async function codex(): Promise<AgentStatus> {
+async function codex(env: NodeJS.ProcessEnv): Promise<AgentStatus> {
   const v = await tryExec('codex', ['--version']);
-  if (!v || v.code !== 0) return { installed: false, hint: 'npm install -g @openai/codex  (or: brew install codex)' };
+  if (!v || v.code !== 0) return withoutCli(isDir(codexHome(env)), 'npm install -g @openai/codex  (or: brew install codex)');
   const s = await tryExec('codex', ['login', 'status']);
   const loggedIn = !!s && s.code === 0;
   const st: AgentStatus = { installed: true, version: v.stdout.match(VERSION)?.[1], loggedIn };
@@ -157,10 +163,8 @@ export function geminiSignedIn(env: NodeJS.ProcessEnv = process.env, home: strin
 /** Gemini CLI runs learning too: installed when its CLI answers, signed in by geminiSignedIn. */
 async function gemini(env: NodeJS.ProcessEnv): Promise<AgentStatus> {
   const v = await tryExec('gemini', ['--version']);
-  const hint = 'npm install -g @google/gemini-cli';
-  // No CLI on PATH (an app's PATH can lack npm's folder): its sessions folder still means it is used here, so it is
-  // read and gets rules. Antigravity shares ~/.gemini, so the folder alone does not count.
-  if (!v || v.code !== 0) return isDir(join(geminiHome(env), 'tmp')) ? { installed: true, noCli: true, hint } : { installed: false, hint };
+  // Its sessions folder: Antigravity shares ~/.gemini, so that alone does not count.
+  if (!v || v.code !== 0) return withoutCli(isDir(join(geminiHome(env), 'tmp')), 'npm install -g @google/gemini-cli');
   const loggedIn = geminiSignedIn(env);
   const st: AgentStatus = { installed: true, version: v.stdout.match(VERSION)?.[1], loggedIn };
   // Its first interactive run chooses how to sign in.
@@ -208,7 +212,7 @@ export async function detectLocalAgents(opts: DetectOptions = {}): Promise<Agent
   await pathReady;
   const [c, x, gm, cu, cp, oc, kc, cl, ag] = await Promise.all([
     claude(opts.env ?? process.env),
-    codex(),
+    codex(opts.env ?? process.env),
     gemini(opts.env ?? process.env),
     readOnlyAgent('cursor-agent', cursorHome(), 'https://cursor.com/download'),
     folderAgent('copilot', [copilotHome()], 'npm install -g @github/copilot'),

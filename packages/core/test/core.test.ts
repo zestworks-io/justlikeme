@@ -660,6 +660,21 @@ describe('what is kept between requests', () => {
     expect(r.removing.map((x) => x.text)).toEqual(['Keep commits small and focused']);
   });
 
+  it('a rule of several lines counts as a whole: a change below its first line goes out', async () => {
+    mkdirSync(join(home.root(), 'claude'), { recursive: true });
+    pending('k1', 'Release in order:\n1. run the tests\n2. tag it');
+    core.review('k1', { kind: 'accept' });
+    const id = core.store.list().find((r) => r.text.startsWith('Release in order'))!.id;
+    await core.apply();
+    core.editRule(id, { text: 'Release in order:\n1. run the tests\n2. tag it and push' });
+    const r = await core.applyRules();
+    expect(r.going.map((x) => [x.rule.id, x.change])).toEqual([[id, 'changed']]);
+    expect(r.removing).toEqual([{ text: 'Release in order:\n1. run the tests\n2. tag it', agents: ['claude'] }]);
+    const second = await core.apply();
+    expect(core.applies()[0]).toMatchObject({ applyId: second.applyId, added: 1, removed: 1 });
+    expect(core.appliedRules(second.applyId).removed).toEqual(r.removing);
+  });
+
   it('an earlier apply says which rules it put in and took out, and for which agents', async () => {
     mkdirSync(join(home.root(), 'claude'), { recursive: true });
     pending('a1', 'Name branches after the ticket');

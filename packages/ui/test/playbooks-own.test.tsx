@@ -131,6 +131,18 @@ describe('Playbooks page: your own playbooks', () => {
     expect(within(screen.getByText('Ask before pushing').closest('li')!).queryByText('Not applied yet')).toBeNull();
   });
 
+  it('asks again where rules go after an edit here, though as many wait as before', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Plan before building')] })];
+    responses['GET /api/apply/rules'] = { going: [{ rule: rule('r1', 'workstyle', 'Plan before building'), change: 'new', agents: ['claude', 'codex'] }], removing: [], held: [] };
+    render(<Playbooks waiting={{ n: 1, words: '1 rule' }} />);
+    expect((await screen.findByText('Not applied yet')).getAttribute('title')).toContain('Codex');
+    responses['GET /api/apply/rules'] = { going: [{ rule: rule('r1', 'workstyle', 'Plan first'), change: 'new', agents: ['claude'] }], removing: [], held: [] };
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Rule text'), { target: { value: 'Plan first' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByText('Not applied yet').getAttribute('title')).not.toContain('Codex'));
+  });
+
   it('deleting a playbook with only pending suggestions still asks where they go', async () => {
     setPlaybooks([{ id: 'design', title: 'Design & UX', ownTitle: false }, { id: 'workstyle', title: 'Work style', ownTitle: false }]);
     responses['GET /api/playbooks'] = [pb('design', 'Design & UX'), pb('workstyle', 'Work style', { core: true })];

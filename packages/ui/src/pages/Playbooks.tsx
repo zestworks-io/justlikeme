@@ -210,13 +210,14 @@ export function Playbooks({ waiting = NOTHING, refreshStatus = noop, onOpenLearn
   const [pbs, setPbs] = useState<Playbook[] | null>(null);
   const [health, setHealth] = useState<RuleHealth>({ notFollowed: [], stale: [] });
   const [notApplied, setNotApplied] = useState<ReadonlyMap<string, ApplyAgent[]>>(new Map());
-  // Asked again whenever the status's count moves (an apply, an undo, a rule changed anywhere).
+  // Asked again whenever the status's count moves (an apply, an undo, a rule changed anywhere), and when the rules are
+  // loaded again: an edit here can change where a rule goes with the count as it was.
   useEffect(() => {
     void api.get<{ going: { rule: Rule; agents: ApplyAgent[] }[] }>('/api/apply/rules').then(
       (r) => setNotApplied(new Map(r.going.map((g) => [g.rule.id, g.agents]))),
       () => {},
     );
-  }, [waiting.n, waiting.words]);
+  }, [waiting.n, waiting.words, pbs]);
   const [domain, setDomain] = useState<DomainId | 'all'>('all');
   const [editing, setEditing] = useState<string | null>(null);
   /** The rule whose quotes the drawer shows, with its wording on top. */

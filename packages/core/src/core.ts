@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { basename, isAbsolute, join } from 'node:path';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { agentOf, appliedLines, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, plan, ruleLine, ruleLines, skillUnlinks, undo, type AgentChoice, type ApplyChange } from './apply/apply.js';
+import { agentOf, appliedLines, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, lineText, plan, ruleLine, ruleLines, skillUnlinks, undo, type AgentChoice, type ApplyChange } from './apply/apply.js';
 import { AGENTS, agentByKey, type AgentKey } from './agents/index.js';
 import { agentProblems, ownSkillCopies, SKILL_KINDS, targetsFor, type ProblemId } from './agents/problems.js';
 import { AGENT_KEYS, type Config, learnCron, mergeConfig, resolveSince, saveConfig } from './config.js';
@@ -982,7 +982,7 @@ export class Core extends EventEmitter {
       }
       for (const l of removed) {
         const rule = byLine.get(l);
-        if (!removing.has(l)) removing.set(l, { text: rule?.text ?? l.slice(2).replace(/^(Red line|Procedure): /, ''), ...(rule ? { rule: held.has(rule.id) ? { ...rule, held: true as const } : rule } : {}), agents: new Set() });
+        if (!removing.has(l)) removing.set(l, { text: rule?.text ?? lineText(l), ...(rule ? { rule: held.has(rule.id) ? { ...rule, held: true as const } : rule } : {}), agents: new Set() });
         removing.get(l)!.agents.add(agent);
       }
     }
@@ -996,10 +996,10 @@ export class Core extends EventEmitter {
 
   /**
    * What an earlier apply did, rule by rule, from its record (each file's content before and after): the rules it put
-   * into agents' files and the ones it took out, each with the agents, and how many files it wrote. A line is matched
+   * into agents' files and the ones it took out, each with the agents. A line is matched
    * to a rule by its current wording; one since reworded or deleted is given as written.
    */
-  appliedRules(applyId: string): { added: AppliedLine[]; removed: AppliedLine[]; files: number } {
+  appliedRules(applyId: string): { added: AppliedLine[]; removed: AppliedLine[] } {
     const m = applyRecord(applyId);
     if (!m) throw new CoreError(404, 'unknown apply');
     const byLine = new Map(this.store.list().map((r) => [ruleLine(r), r]));
@@ -1007,9 +1007,9 @@ export class Core extends EventEmitter {
     const lines = (xs: Map<string, AgentChoice[]>): AppliedLine[] =>
       [...xs].map(([l, agents]) => {
         const rule = byLine.get(l);
-        return { text: rule?.text ?? l.slice(2).replace(/^(Red line|Procedure): /, ''), ...(rule ? { rule } : {}), agents };
+        return { text: rule?.text ?? lineText(l), ...(rule ? { rule } : {}), agents };
       });
-    return { added: lines(added), removed: lines(removed), files: m.entries.length };
+    return { added: lines(added), removed: lines(removed) };
   }
 
   /** Holds a rule back from the agents (it stays in its playbook), or sends it again: either on the next apply. */
