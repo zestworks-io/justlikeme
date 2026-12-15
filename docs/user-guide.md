@@ -240,25 +240,32 @@ The `jlm` command comes with `npm install -g justlikeme`. It uses the same data 
 | `jlm learn` | Read new sessions and learn from them now (like *Run now*) |
 | `jlm apply --dry-run` | Show what would be written, as a diff |
 | `jlm apply` | Write it; prints an id for `jlm undo` |
-| `jlm undo <applyId>` | Put an apply's files back |
-| `jlm uninstall [--keep-data]` | Remove everything JustLikeMe wrote; see [Uninstall](#uninstall) |
+| `jlm undo <applyId>` | Put an apply's files back; without an id, lists the recent applies |
+| `jlm uninstall [--keep-data]` | Remove everything JustLikeMe wrote; asks first (`--yes` skips that); see [Uninstall](#uninstall) |
 
-Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`. Exit codes: `0`
-on success, `1` when something failed or was skipped (an apply with files it couldn't write, an undo that left files,
-a learning run that failed, or `doctor` finding no agent ready to learn with), `2` for a usage error.
+Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`; `jlm --version`
+prints the version. An option or argument a command doesn't know stops it before it does anything. With `--json`, a
+command that can't run prints `{"error": "…"}`.
+
+Exit codes: `0` on success, `1` when something failed or was skipped (an apply with files it couldn't write, an undo
+that left files, a learning run that failed, or `doctor` finding no agent ready to learn with), `2` for a usage error.
 
 ```sh
 $ jlm status
-evidence 22 · pending 1 · rules 15
-service: port 65272
+Rules    15 (2 not applied yet: jlm apply)
+Inbox    1 suggestion to review (jlm ui)
+Quotes   22 from your sessions
+Service  running on port 65272
 
 $ jlm apply --dry-run
-=== /Users/you/.claude/CLAUDE.md (block)
---- before
-+++ after
- <!-- justlikeme:start -->
- ## How I work (managed by JustLikeMe — edit in the app; changes here are overwritten)
-…
+/Users/you/.claude/CLAUDE.md (rules section) +1
+  … 12 unchanged lines
+  ### Work style
+  - Plan before building.
++ - Red line: Ask before deleting files you did not create.
+  <!-- justlikeme:end -->
+
+1 file would change. Nothing was written: run jlm apply to write it.
 ```
 
 ## Troubleshooting
@@ -282,6 +289,7 @@ jlm uninstall              # remove what it wrote, stop it opening at login, del
 jlm uninstall --keep-data  # the same, but keep your rules, playbooks and history
 ```
 
-Quit the app first. Uninstall takes out every section, rule file, skill link and ignore line an apply wrote, but only
-where JustLikeMe's marker is still there: a file you have since made your own is listed as left behind, not touched.
+Quit the app first. In a terminal it asks before it removes anything; `--yes` skips that, and a script needs it.
+Uninstall takes out every section, rule file, skill link and ignore line an apply wrote, but only where JustLikeMe's
+marker is still there: a file you have since made your own is listed as left behind, not touched.
 Then move the app itself to the Trash.

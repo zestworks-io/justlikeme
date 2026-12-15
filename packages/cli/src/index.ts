@@ -3,34 +3,44 @@ import { existsSync } from 'node:fs';
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { createInterface } from 'node:readline';
 import {
-  Core, LEARNERS, PlaybookStore, detectAgents, installQuitHandlers, loadConfig, openDb, readDaemonInfo, runningDaemon, startDaemon, uninstall,
-  type ApplyChange, type RunRecord, type UninstallResult,
+  AGENTS, Core, LEARNERS, PlaybookStore, alive, detectAgents, getSetting, installQuitHandlers, listApplies, loadConfig, openDb, readDaemonInfo, runningDaemon, startDaemon, uninstall,
+  type ApplyChange, type RunRecord,
   jlmHome,
 } from '@justlikeme/core';
+import { parse, UsageError } from './args.js';
+import { bold, describeChange, describeUninstall, dim, green, learnSummary, plural, reasonWords, red, yellow } from './format.js';
+
+/** Set by build.mjs from package.json. */
+declare const JLM_VERSION: string;
 
 const USAGE = `Usage: jlm <command> [options]
 
-Commands:
-  ui                  Start the background service if needed and open the app in your browser
-  daemon              Run the background service in the foreground
-  status              Show what was learned and whether the background service is running
-  doctor              Check your agents (Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Kilo Code, Cline, Antigravity) and the GitHub CLI
-  learn               Read new sessions and learn from them now (uses your agent, like Run now in the app)
-  apply [--dry-run]   Write accepted rules into CLAUDE.md / AGENTS.md / skills
-  undo <applyId>      Revert an apply
-  uninstall [--keep-data]
-                      Remove everything JustLikeMe wrote for your agents, stop it opening at login, and delete its
-                      data (~/.justlikeme) unless --keep-data
+Learn and apply:
+  ui                  Open the app in your browser (starts the background service if needed)
+  learn               Read new sessions and learn from them now, through your agent
+  apply [--dry-run]   Write accepted rules for your agents; --dry-run only shows the changes
+  undo <applyId>      Put back the files an apply changed (without an id: lists recent applies)
+
+Check:
+  status              What was learned, what waits for you, and whether the service runs
+  doctor              Check your agents and the GitHub CLI, and how to fix what is missing
+
+Manage:
+  daemon              Run the background service in this terminal
+  uninstall [--keep-data] [--yes]
+                      Remove everything JustLikeMe wrote for your agents and delete its data
+                      (--keep-data keeps it; --yes skips the question, and is needed in scripts)
 
 Options:
-  --json              Machine-readable output
+  --json              Machine-readable output (every command but daemon)
   -h, --help          Show this help
+  -v, --version       Show the version
 `;
 
 function print(v: unknown, json: boolean): void {
-  process.stdout.write(json ? JSON.stringify(v, null, 2) + '\n' : (typeof v === 'string' ? v : JSON.stringify(v, null, 2)) + '\n');
+  process.stdout.write(`${json ? JSON.stringify(v, null, 2) : String(v)}\n`);
 }
 
 /** Why learning would not run, in words (the scheduler's refusal codes). */
@@ -88,70 +98,61 @@ async function viaDaemon<T>(daemon: { port: number; token: string }, path: strin
   return r.body as T;
 }
 
-function describeUninstall(r: UninstallResult): string {
-  const out: string[] = [];
-  out.push(r.removed.length ? `Removed:\n${r.removed.map((x) => `  ${x.target} (${x.what})`).join('\n')}` : 'Nothing written for your agents was left to remove.');
-  if (r.autostart.removed) out.push(`Turned off opening at login: removed ${r.autostart.removed}`);
-  if (r.autostart.instructions) out.push(`Opening at login: ${r.autostart.instructions}`);
-  if (r.data.deleted) out.push(`Deleted ${r.data.path}`);
-  const left = [...r.left, { target: 'The JustLikeMe app, if installed', reason: 'move it to the Trash yourself' }];
-  out.push(`Left behind:\n${left.map((x) => `  ${x.target}: ${x.reason}`).join('\n')}`);
-  return out.join('\n\n');
-}
-
-/** Settings of the agents' and JustLikeMe's folders (paths.ts) that a running service does not take from this shell. */
-const AGENT_ENV = ['JLM_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'COPILOT_HOME'] as const;
-
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
+/** Settings of the agents' folders (paths.ts) that a running service does not take from this shell. JLM_HOME is how it was found. */
+const AGENT_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'COPILOT_HOME'] as const;
 
 function localCore(): Core {
   const db = openDb();
   return new Core({ db, store: new PlaybookStore(db), config: loadConfig() });
 }
 
-/** Minimal line diff: unchanged lines prefixed with a space, removed with -, added with +. */
-function lineDiff(before: string | null, after: string): string {
-  const a = (before ?? '').split('\n');
-  const b = after.split('\n');
-  const n = a.length;
-  const m = b.length;
-  const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-  const out: string[] = [];
-  let i = 0;
-  let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      out.push(' ' + a[i]);
-      i++;
-      j++;
-    } else if (lcs[i + 1][j] >= lcs[i][j + 1]) out.push('-' + a[i++]);
-    else out.push('+' + b[j++]);
-  }
-  while (i < n) out.push('-' + a[i++]);
-  while (j < m) out.push('+' + b[j++]);
-  return out.join('\n');
-}
-
-function describeChange(c: ApplyChange): string {
-  const head = `=== ${c.target} (${c.kind})${c.error ? ` — SKIPPED: ${c.error}` : ''}`;
-  if (c.error) return head;
-  if (c.kind === 'skill-link' || c.kind === 'skill-copy') return `${head}\n  link → ${c.after}${c.before ? ` (replaces ${c.before.slice(0, 60)})` : ''}`;
-  return `${head}\n--- before\n+++ after\n${lineDiff(c.before, c.after)}`;
-}
-
-function openUrl(url: string): void {
+/** Opens a link in the browser; false when there is nothing to open it with (a server, a container). */
+function openUrl(url: string): Promise<boolean> {
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : ['xdg-open', [url]];
-  spawn(cmd, args as string[], { detached: true, stdio: 'ignore' }).unref();
+  return new Promise((resolve) => {
+    const child = spawn(cmd as string, args as string[], { detached: true, stdio: 'ignore' });
+    child.once('error', () => resolve(false));
+    child.once('spawn', () => resolve(true));
+    child.unref();
+  });
 }
+
+/** Asks in the terminal; anything but yes (Enter, Ctrl-C, Ctrl-D too) is no. */
+function confirm(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  return new Promise((resolve) => {
+    rl.once('close', () => resolve(false));
+    rl.question(`${question} [y/N] `, (a) => {
+      resolve(/^y(es)?$/i.test(a.trim()));
+      rl.close();
+    });
+  });
+}
+
+/** Whether setup was finished in the app. Never makes the data folder: before the first start there is none. */
+function isSetUp(): boolean {
+  if (!existsSync(join(jlmHome(), 'jlm.db'))) return false;
+  const db = openDb();
+  try {
+    return getSetting(db, 'onboarded') === '1';
+  } finally {
+    db.close();
+  }
+}
+
+/** Uninstalling under a running service would not last: it applies again, and keeps its data folder open. */
+async function refuseWhileRunning(): Promise<void> {
+  // One too busy to answer in time still has its process.
+  const daemon = (await runningDaemon()) ?? readDaemonInfo();
+  if (daemon && alive(daemon.pid))
+    throw new Error(
+      `JustLikeMe is running (pid ${daemon.pid}, port ${daemon.port}): quit the app or stop \`jlm daemon\` first, then run \`jlm uninstall\` again` +
+        ` (if it is not running, delete ${join(jlmHome(), 'daemon.json')})`,
+    );
+}
+
+/** Label and value lines, values aligned. */
+const table = (rows: [string, string][]) => rows.map(([k, v]) => `${dim(k.padEnd(Math.max(...rows.map(([x]) => x.length))))}  ${v}`).join('\n');
 
 function uiDir(): string | undefined {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -173,26 +174,18 @@ async function ensureDaemon(): Promise<{ port: number; token: string }> {
 }
 
 async function main(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args: argv,
-    allowPositionals: true,
-    strict: false,
-    options: {
-      json: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, 'keep-data': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
-    },
-  });
-  const json = !!values.json;
-  const cmd = positionals[0];
-
-  if (!cmd || values.help) {
+  const { command, args, has, help, version } = parse(argv);
+  const json = has('json');
+  if (version) return print(JLM_VERSION, false), 0;
+  if (help || !command) {
     process.stdout.write(USAGE);
-    return cmd || values.help ? 0 : 2;
+    return help ? 0 : 2;
   }
 
-  switch (cmd) {
+  switch (command) {
     case 'daemon': {
       const d = await startDaemon({ uiDir: uiDir() });
-      process.stderr.write(`JustLikeMe service on http://127.0.0.1:${d.port}\n`);
+      process.stderr.write(`JustLikeMe service on http://127.0.0.1:${d.port} (Ctrl-C stops it)\n`);
       // Ctrl-C stops gracefully; a second Ctrl-C exits at once.
       installQuitHandlers(d);
       await new Promise(() => {});
@@ -201,32 +194,64 @@ async function main(argv: string[]): Promise<number> {
     case 'ui': {
       const info = await ensureDaemon();
       const url = `http://127.0.0.1:${info.port}/#token=${info.token}`;
-      openUrl(url);
-      print(json ? { url } : `Opened ${url}`, json);
+      const opened = await openUrl(url);
+      print(json ? { url, opened } : opened ? `Opened JustLikeMe in your browser: ${url}` : `No browser could be opened here. Open this link yourself: ${url}`, json);
       return 0;
     }
     case 'doctor': {
       const d = await detectAgents();
-      if (json) print(d, true);
-      else
-        for (const [name, s] of Object.entries(d)) {
-          print(`${s.installed && !s.noCli && s.loggedIn !== false ? '✓' : '✗'} ${name}${s.version ? ' ' + s.version : ''}${s.hint ? `  →  ${s.hint}` : ''}`, false);
-          for (const w of s.warnings ?? []) print(`  ! ${w.message}\n    →  ${w.hint}`, false);
-        }
+      const ready = (k: (typeof LEARNERS)[number]) => d[k].installed && !d[k].noCli && d[k].loggedIn !== false;
       // Fine when learning can run: one of the agents that learn is installed and signed in.
-      return LEARNERS.some((k) => d[k].installed && !d[k].noCli && d[k].loggedIn !== false) ? 0 : 1;
+      const code = LEARNERS.some(ready) ? 0 : 1;
+      if (json) return print(d, true), code;
+      const name = (k: string) => (k === 'gh' ? 'GitHub CLI' : (AGENTS.find((a) => a.key === k)?.name ?? k));
+      const width = Math.max(...Object.keys(d).map((k) => name(k).length));
+      for (const [k, s] of Object.entries(d)) {
+        const [mark, state] = !s.installed ? [dim('–'), 'not installed'] : s.noCli ? [yellow('!'), 'used here, but its command is not found'] : s.loggedIn === false ? [red('✗'), 'not signed in'] : [green('✓'), s.version ?? 'installed'];
+        print(`${mark} ${name(k).padEnd(width)}  ${state}${s.hint ? `  ${dim('→')}  ${s.hint}` : ''}`, false);
+        for (const w of s.warnings ?? []) print(`  ${yellow('!')} ${w.message}\n    ${dim('→')}  ${w.hint}`, false);
+      }
+      const chosen = loadConfig().agent;
+      print(
+        `\n${
+          code !== 0
+            ? `Not ready: learning needs one of ${LEARNERS.map(name).join(', ')}, installed and signed in.`
+            : !isSetUp()
+              ? `Ready: learning can run through ${LEARNERS.filter(ready).map(name).join(' or ')}. Finish setup in the app: jlm ui`
+              : ready(chosen)
+                ? `Ready: learning runs through ${name(chosen)}.`
+                : `Learning is set to run through ${name(chosen)}, which is not ready. Fix it above, or choose ${LEARNERS.filter(ready).map(name).join(' or ')} in Settings → Learning (jlm ui).`
+        }`,
+        false,
+      );
+      return code;
     }
     case 'status': {
-      const core = localCore();
-      const s = await core.status();
-      const daemon = readDaemonInfo();
-      print(json ? { ...s, daemon } : `evidence ${s.counts.evidence} · pending ${s.counts.pending} · rules ${s.counts.rules}\nservice: ${daemon ? `port ${daemon.port}` : 'not running'}`, json);
+      const s = await localCore().status();
+      // A service that was killed leaves its file behind: only one that answers is running. Its token stays out of the output.
+      const info = await runningDaemon();
+      const daemon = info && { pid: info.pid, port: info.port };
+      const stuck = info ? null : readDaemonInfo();
+      if (json) return print({ ...s, daemon }, true), 0;
+      const c = s.counts;
+      print(
+        table([
+          ['Rules', `${c.rules}${c.unapplied ? ` (${c.unapplied} not applied yet: jlm apply)` : ''}`],
+          ['Inbox', c.pending ? `${plural(c.pending, 'suggestion')} to review (jlm ui)` : 'nothing to review'],
+          ['Quotes', `${c.evidence} from your sessions`],
+          ['Service', daemon ? `running on port ${daemon.port}` : stuck && alive(stuck.pid) ? `not answering (pid ${stuck.pid})` : 'not running'],
+          ...(s.onboarded ? [] : [['Setup', 'not finished: jlm ui'] as [string, string]]),
+        ]),
+        false,
+      );
       return 0;
     }
     case 'learn': {
       // The running service owns learning (one run at a time): hand it over; otherwise run the same job here.
       const daemon = await runningDaemon();
       let run: RunRecord;
+      // It can take minutes: say so where someone is watching.
+      if (!json && process.stderr.isTTY) process.stderr.write(dim('Reading new sessions and learning from them. This can take a few minutes…') + '\n');
       if (daemon) {
         const r = await callAndWait(daemon, '/api/jobs/learn/run');
         if (r.status !== 200) throw new Error(refusal((r.body as { error?: string }).error ?? `HTTP ${r.status}`));
@@ -236,7 +261,9 @@ async function main(argv: string[]): Promise<number> {
         if (!r.ok) throw new Error(refusal(r.reason));
         run = r.run;
       }
-      print(json ? run : run.error ? learnFailure(run.error) : (run.output ?? '').trim(), json);
+      if (json) print(run, true);
+      else if (run.error) process.stderr.write(`jlm: ${learnFailure(run.error)}\n`);
+      else print(learnSummary(run.output ?? ''), false);
       return run.status === 'failed' ? 1 : 0;
     }
     case 'apply': {
@@ -244,16 +271,19 @@ async function main(argv: string[]): Promise<number> {
       const daemon = await runningDaemon();
       const envSet = daemon ? AGENT_ENV.filter((k) => process.env[k]) : [];
       if (envSet.length)
-        process.stderr.write(`jlm: applying through the running JustLikeMe service, which uses its own settings: ${envSet.join(', ')} set here are not used\n`);
-      if (values['dry-run']) {
+        process.stderr.write(`jlm: applying through the running JustLikeMe service, which uses its own settings: ${envSet.join(', ')} set here ${envSet.length === 1 ? 'is' : 'are'} not used\n`);
+      if (has('dry-run')) {
         const changes = daemon ? await viaDaemon<ApplyChange[]>(daemon, '/api/apply/plan', 'GET') : await localCore().applyPlan();
-        print(json ? changes : changes.length ? changes.map(describeChange).join('\n\n') : 'Nothing to apply.', json);
+        if (json) return print(changes, true), 0;
+        const ok = changes.filter((c) => !c.error).length;
+        if (changes.length) print(`${changes.map(describeChange).join('\n\n')}\n`, false);
+        print(ok ? `${plural(ok, 'file')} would change. Nothing was written: run jlm apply to write ${ok === 1 ? 'it' : 'them'}.` : 'Nothing to apply.', false);
         return 0;
       }
       type Applied = { applyId: string; failed: { target: string; reason: string }[]; changed: number };
       // Both also record what reached the agents (rule health).
       const r = daemon ? await viaDaemon<Applied>(daemon, '/api/apply', 'POST', {}) : await localCore().apply();
-      const skipped = r.failed.length ? `Skipped:\n${r.failed.map((f) => `  ${f.target}: ${f.reason}`).join('\n')}` : '';
+      const skipped = r.failed.length ? `Skipped:\n${r.failed.map((f) => `  ${f.target}: ${reasonWords(f.reason)}`).join('\n')}` : '';
       // No apply made (only changes that cannot be written, or none): nothing to undo, and nothing failed now.
       if (!r.applyId) {
         if (json) print(r, true);
@@ -265,13 +295,19 @@ async function main(argv: string[]): Promise<number> {
       }
       // Changes that could not be written count as skipped, not applied (the service counts every chosen change).
       const applied = Math.max(0, r.changed - r.failed.length);
-      print(json ? r : `Applied ${applied} change(s) as ${r.applyId}${skipped ? `\n${skipped}` : ''}\nUndo with: jlm undo ${r.applyId}`, json);
+      print(json ? r : `Applied: ${plural(applied, 'file')} changed. Your agents read the rules from their next session.${skipped ? `\n${skipped}` : ''}\nUndo with: jlm undo ${r.applyId}`, json);
       return r.failed.length ? 1 : 0;
     }
     case 'undo': {
-      const id = positionals[1];
+      const id = args[0];
       if (!id) {
-        process.stderr.write('Usage: jlm undo <applyId>\n');
+        const recent = listApplies().slice(0, 10);
+        if (json) return print({ error: 'undo needs an apply id', applies: recent }, true), 2;
+        process.stderr.write(
+          recent.length
+            ? `Which apply? Run jlm undo <applyId>. Recent ones, newest first:\n${recent.map((a) => `  ${a.applyId}  ${new Date(a.at).toLocaleString()}  ${plural(a.entries, 'file')}${a.undoneAt ? '  (undone)' : ''}`).join('\n')}\n`
+            : 'Usage: jlm undo <applyId> (nothing was applied yet)\n',
+        );
         return 2;
       }
       const daemon = await runningDaemon();
@@ -283,21 +319,26 @@ async function main(argv: string[]): Promise<number> {
         json
           ? { ok: true, skipped }
           : skipped.length
-            ? `Reverted ${id}, except ${skipped.length} file(s) changed since (undo any later apply first):\n${skipped.map((f) => `  ${f}`).join('\n')}`
+            ? `Reverted ${id}, except ${plural(skipped.length, 'file')} changed since (undo any later apply first):\n${skipped.map((f) => `  ${f}`).join('\n')}`
             : `Reverted ${id}`,
         json,
       );
       return skipped.length ? 1 : 0;
     }
     case 'uninstall': {
-      // A running service would apply again (and keeps its data folder open): it must be quit first. One too busy to
-      // answer in time still has its process.
-      const daemon = (await runningDaemon()) ?? readDaemonInfo();
-      if (daemon && alive(daemon.pid))
-        throw new Error(
-          `JustLikeMe is running (pid ${daemon.pid}, port ${daemon.port}): quit the app or stop \`jlm daemon\` first, then run \`jlm uninstall\` again` +
-            ` (if it is not running, delete ${join(jlmHome(), 'daemon.json')})`,
-        );
+      await refuseWhileRunning();
+      const keepData = has('keep-data');
+      // Never without a yes: from a script or an agent there is nobody to ask, so it must be said with --yes.
+      if (!has('yes')) {
+        if (json || !process.stdin.isTTY || !process.stderr.isTTY) throw new UsageError('uninstall asks first, and cannot here: add --yes to go ahead');
+        const what = `This takes JustLikeMe's rules and skills out of your agents' files${keepData ? `. Your data in ${jlmHome()} stays.` : `\nand deletes your rules, playbooks and history in ${jlmHome()} (--keep-data keeps them).`}`;
+        if (!(await confirm(`${bold('Uninstall JustLikeMe?')}\n${what}\nContinue?`))) {
+          process.stderr.write('\nNothing was removed.\n');
+          return 1;
+        }
+        // The question can stay open for long: the app may have been opened since.
+        await refuseWhileRunning();
+      }
       // The current plan finds targets of applies whose manifest is gone. Never made here: a database created now would
       // make a folder JLM_HOME points at look like JustLikeMe's.
       let planned: ApplyChange[] = [];
@@ -313,22 +354,29 @@ async function main(argv: string[]): Promise<number> {
           process.stderr.write(`jlm: could not read the current rules (${(e as Error).message}); removing what the apply records list\n`);
         }
       }
-      const r = uninstall({ planned, keepData: !!values['keep-data'] });
+      const r = uninstall({ planned, keepData });
       print(json ? r : describeUninstall(r), json);
       return 0;
     }
-    default:
-      process.stderr.write(`Unknown command: ${cmd}\n\n${USAGE}`);
-      return 2;
   }
 }
 
-main(process.argv.slice(2)).then(
+// A reader that stops early (`jlm apply --dry-run | head`) is not an error.
+process.stdout.on('error', (e: NodeJS.ErrnoException) => {
+  if (e.code === 'EPIPE') process.exit();
+  throw e;
+});
+
+const argv = process.argv.slice(2);
+main(argv).then(
   (code) => {
-    if (code !== 0 || !['daemon'].includes(process.argv[2] ?? '')) process.exitCode = code;
+    process.exitCode = code;
   },
-  (e) => {
-    process.stderr.write(`jlm: ${(e as Error).message}\n`);
-    process.exitCode = 1;
+  (e: Error) => {
+    const usage = e instanceof UsageError;
+    // Asked for JSON, a failure is JSON too.
+    if (argv.includes('--json')) print({ error: e.message }, true);
+    else process.stderr.write(`jlm: ${e.message}\n${usage ? 'Run jlm --help for the commands and their options.\n' : ''}`);
+    process.exitCode = usage ? 2 : 1;
   },
 );

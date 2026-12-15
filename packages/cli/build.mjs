@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { readFileSync } from 'node:fs';
 await build({
   entryPoints: ['src/index.ts'],
   outfile: 'dist/jlm.mjs',
@@ -6,6 +7,7 @@ await build({
   platform: 'node',
   format: 'esm',
   target: 'node22',
+  define: { JLM_VERSION: JSON.stringify(JSON.parse(readFileSync(new URL('package.json', import.meta.url), 'utf8')).version) },
   banner: { js: "#!/usr/bin/env node\nimport { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url); { const ew = process.emitWarning; process.emitWarning = function (w, ...a) { if (String(w?.message ?? w).includes('SQLite')) return; return ew.call(process, w, ...a); }; }" },
   logLevel: 'warning',
 });
@@ -20,7 +22,7 @@ else console.warn('warning: packages/ui/dist not built; `jlm ui` will have no in
 
 // npm shows the package's README and ships its LICENSE only from the package folder; both live at the repository root.
 // The notices cover the npm packages bundled into jlm.mjs and the web UI, and sit with the UI so Settings can show them.
-import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 const repo = new URL('../../', import.meta.url);

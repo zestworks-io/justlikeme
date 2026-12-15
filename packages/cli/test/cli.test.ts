@@ -43,6 +43,13 @@ describe('jlm', () => {
     expect(d.gh.hint).toBeTruthy();
   });
 
+  it.skipIf(process.platform === 'win32')('doctor ends with whether learning can run, and makes no data folder', () => {
+    const r = jlm('doctor');
+    expect(r.out).toMatch(/✓ Claude Code +2\.1\.330\n– Codex +not installed/);
+    expect(r.out).toMatch(/Ready: learning can run through Claude Code\. Finish setup in the app: jlm ui\n$/);
+    expect(existsSync(env.JLM_HOME)).toBe(false);
+  });
+
   it.skipIf(process.platform === 'win32')('doctor warns when ANTHROPIC_API_KEY is set, without printing it', () => {
     env.ANTHROPIC_API_KEY = 'sk-ant-do-not-print';
     const text = jlm('doctor');
@@ -67,7 +74,7 @@ describe('jlm', () => {
     const r = jlm('apply', '--dry-run');
     expect(r.code).toBe(0);
     expect(r.out).toContain(join(root, 'claude', 'CLAUDE.md'));
-    expect(r.out).toContain('+- Release notes thank users');
+    expect(r.out).toContain('+ - Release notes thank users');
     expect(existsSync(join(root, 'claude', 'CLAUDE.md'))).toBe(false);
   });
 
@@ -85,13 +92,13 @@ describe('jlm', () => {
     expect(jlm('apply').code).toBe(0);
     expect(readFileSync(join(root, 'claude', 'CLAUDE.md'), 'utf8')).toContain('Release notes thank users');
 
-    const kept = jlm('uninstall', '--keep-data', '--json');
+    const kept = jlm('uninstall', '--yes', '--keep-data', '--json');
     expect(kept.code).toBe(0);
     expect(readFileSync(join(root, 'claude', 'CLAUDE.md'), 'utf8')).toBe(user);
     expect(existsSync(join(root, 'claude', 'skills', 'jlm-release'))).toBe(false);
     expect(existsSync(env.JLM_HOME)).toBe(true);
 
-    const r = jlm('uninstall');
+    const r = jlm('uninstall', '--yes');
     expect(r.code).toBe(0);
     expect(r.out).toContain('Left behind');
     expect(existsSync(env.JLM_HOME)).toBe(false);
@@ -101,17 +108,19 @@ describe('jlm', () => {
     expect(readFileSync(join(__dirname, '..', 'dist', 'ui', 'index.html'), 'utf8')).toContain('<title>JustLikeMe</title>');
   });
 
-  it('exits 2 with usage for an unknown command', () => {
+  it('exits 2 and points to the help for an unknown command', () => {
     const r = jlm('explode');
     expect(r.code).toBe(2);
-    expect(r.err).toContain('Usage: jlm');
+    expect(r.err).toContain('unknown command: explode\nRun jlm --help');
   });
 
   it('help lists exactly the commands it has; others are unknown', { timeout: 30_000 }, () => {
     const help = jlm('--help').out;
     const cmds = [...help.matchAll(/^  ([a-z]+)\b/gm)].map((m) => m[1]);
-    expect(cmds).toEqual(['ui', 'daemon', 'status', 'doctor', 'learn', 'apply', 'undo', 'uninstall']);
+    expect(cmds).toEqual(['ui', 'learn', 'apply', 'undo', 'status', 'doctor', 'daemon', 'uninstall']);
+    expect(jlm('help').out).toBe(help);
     expect(jlm('nope').code).toBe(2);
+    expect(jlm('--version').out.trim()).toBe(JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')).version);
   });
 
   it.skipIf(process.platform === 'win32')('learn before onboarding reads sessions but never calls the agent', () => {
@@ -134,7 +143,7 @@ describe('jlm', () => {
     mkdirSync(precious);
     writeFileSync(join(precious, 'thesis.txt'), 'years of work');
     env.JLM_HOME = precious;
-    const r = jlm('uninstall', '--json');
+    const r = jlm('uninstall', '--yes', '--json');
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out).data).toEqual({ path: precious, deleted: false });
     expect(readFileSync(join(precious, 'thesis.txt'), 'utf8')).toBe('years of work');
@@ -145,7 +154,7 @@ describe('jlm', () => {
     const claude = join(root, 'claude');
     for (const f of ['jlm.db', 'config.json', '.justlikeme', 'settings.json']) writeFileSync(join(claude, f), '');
     env.JLM_HOME = claude;
-    const r = jlm('uninstall', '--json');
+    const r = jlm('uninstall', '--yes', '--json');
     expect(r.code).toBe(0);
     expect(JSON.parse(r.out).data.deleted).toBe(false);
     expect(existsSync(join(claude, 'settings.json'))).toBe(true);
@@ -155,7 +164,7 @@ describe('jlm', () => {
     mkdirSync(env.JLM_HOME, { recursive: true });
     writeFileSync(join(env.JLM_HOME, 'jlm.db'), '');
     writeFileSync(join(env.JLM_HOME, 'daemon.json'), JSON.stringify({ pid: process.pid, port: 1, token: 'x' }));
-    const r = jlm('uninstall');
+    const r = jlm('uninstall', '--yes');
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/JustLikeMe is running \(pid \d+/);
     expect(existsSync(join(env.JLM_HOME, 'jlm.db'))).toBe(true);
@@ -174,7 +183,7 @@ describe('jlm', () => {
     process.env.JLM_HOME = prev;
     const r = jlm('apply');
     expect(r.out).toContain('Nothing to apply.');
-    expect(r.err).toMatch(/warning: Skipped:\n.*elsewhere.*unknown-project/);
+    expect(r.err).toMatch(/warning: Skipped:\n.*elsewhere.*seen no session in this project/);
     expect(r.code).toBe(0);
     const applies = join(env.JLM_HOME, 'apply');
     expect(existsSync(applies) ? readdirSync(applies).filter((n) => n !== 'apply.lock') : []).toEqual([]);
@@ -193,7 +202,7 @@ describe('jlm', () => {
         c.on('close', (code) => resolve({ code, err }));
       });
       expect(r.code).toBe(0);
-      expect(r.err).toMatch(/running JustLikeMe service.*JLM_HOME, CLAUDE_CONFIG_DIR, CODEX_HOME/);
+      expect(r.err).toMatch(/running JustLikeMe service.*: CLAUDE_CONFIG_DIR, CODEX_HOME set here are not used/);
     } finally {
       d.kill();
     }

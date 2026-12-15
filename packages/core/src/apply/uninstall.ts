@@ -118,7 +118,7 @@ function strip(target: string, t: Target): { removed?: string; left?: string } |
   if (t.kind === 'project-file' || t.kind === 'rule-file') {
     if (!text.includes(OURS)) return { left: 'edited: our marker is gone' };
     rmSync(target, { force: true });
-    return { removed: 'file' };
+    return { removed: 'rule file' };
   }
   if (t.kind === 'gitignore') {
     const lines = text.split('\n');
@@ -135,7 +135,7 @@ function strip(target: string, t: Target): { removed?: string; left?: string } |
   if (!r.ok) return { left: r.reason };
   if (!r.text.trim() && t.created) rmSync(target, { force: true });
   else writeFileAtomic(target, r.text.trim() ? r.text : '');
-  return { removed: 'block' };
+  return { removed: 'rules section' };
 }
 
 /**

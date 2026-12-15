@@ -110,7 +110,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  if (daemon && daemon.exitCode === null) {
+  if (daemon && daemon.exitCode === null && daemon.signalCode === null) {
     const gone = new Promise((r) => daemon!.once('exit', r));
     daemon.kill();
     await gone;
@@ -122,7 +122,7 @@ afterEach(async () => {
 describe('jlm end to end', () => {
   it('apply, a partial undo while a later apply holds the file, then a full undo back to your own text', { timeout: 60_000 }, () => {
     seedRules();
-    expect(jlm('status').out).toMatch(/rules 2/);
+    expect(jlm('status').out).toMatch(/Rules +2 \(\d+ not applied yet: jlm apply\)/);
 
     const dry = jlm('apply', '--dry-run');
     expect(dry.code).toBe(0);
@@ -147,7 +147,7 @@ describe('jlm end to end', () => {
     // Apply 2 rewrote CLAUDE.md: undoing 1 leaves it, says so, and exits 1. The project file is undone.
     const partial = jlm('undo', id1);
     expect(partial.code).toBe(1);
-    expect(partial.out).toMatch(/except 1 file\(s\) changed since \(undo any later apply first\)/);
+    expect(partial.out).toMatch(/except 1 file changed since \(undo any later apply first\)/);
     expect(partial.out).toContain('CLAUDE.md');
     expect(read(claudeMd())).toContain('thank whoever reported');
     expect(existsSync(localMd())).toBe(false);
@@ -172,7 +172,7 @@ describe('jlm end to end', () => {
   it('apply and undo through the running service answer the same way', { timeout: 60_000 }, async () => {
     seedRules();
     await startDaemon();
-    expect((await jlmAsync('status')).out).toMatch(/service: port \d+/);
+    expect((await jlmAsync('status')).out).toMatch(/Service +running on port \d+/);
 
     const a = await jlmAsync('apply', '--json');
     expect(a.code).toBe(0);
@@ -192,7 +192,7 @@ describe('jlm end to end', () => {
   it('learn says what to do: before setup, without gh, and without an agent', { timeout: 60_000 }, () => {
     const early = jlm('learn');
     expect(early.code).toBe(0);
-    expect(early.out).toMatch(/distill skipped until setup is finished in the app \(jlm ui\)/);
+    expect(early.out).toBe('Read 0 new sessions\nNothing was learned yet: finish setup in the app first (jlm ui)\n');
 
     seedRules(); // onboarded, nothing new to learn: no agent needed
     const quiet = jlm('learn');
@@ -203,8 +203,92 @@ describe('jlm end to end', () => {
     seed((db, _s, now) => void quote(db, 'e9', 'run the tests before you say done', now, false));
     const failed = jlm('learn');
     expect(failed.code).toBe(1);
-    expect(failed.all).toMatch(/learning failed: claude is not installed\n.*jlm doctor shows how/);
+    expect(failed.out).toBe('');
+    expect(failed.err).toMatch(/^jlm: learning failed: claude is not installed\n.*jlm doctor shows how/);
     expect(failed.all).not.toMatch(/not-installed:/);
+  });
+
+  it('a mistyped option or argument stops the command before it does anything', { timeout: 60_000 }, () => {
+    seedRules();
+    const typo = jlm('apply', '--dryrun');
+    expect(typo.code).toBe(2);
+    expect(typo.err).toContain('apply has no option --dryrun (did you mean --dry-run?)');
+    expect(read(claudeMd())).toBe(MINE);
+    expect(jlm('apply').code).toBe(0);
+    expect(jlm('uninstall', '--keepdata').err).toContain('did you mean --keep-data?');
+    expect(existsSync(join(env.JLM_HOME, 'jlm.db'))).toBe(true);
+    expect(read(claudeMd())).toContain('justlikeme:start');
+    // Nobody to ask here: it needs --yes.
+    const bare = jlm('uninstall');
+    expect(bare.code).toBe(2);
+    expect(bare.err).toContain('add --yes');
+    expect(existsSync(join(env.JLM_HOME, 'jlm.db'))).toBe(true);
+    expect(jlm('undo', 'a', 'b').code).toBe(2);
+    expect(jlm('status', '--json=1').code).toBe(2);
+    expect(jlm('statsu').err).toContain('did you mean status?');
+  });
+
+  it('with --json a failure is JSON too', { timeout: 60_000 }, () => {
+    const unknown = jlm('undo', 'nope', '--json');
+    expect(unknown.code).toBe(1);
+    expect(json(unknown.out)).toEqual({ error: 'unknown apply nope' });
+    expect(unknown.err).toBe('');
+    const typo = jlm('apply', '--dryrun', '--json');
+    expect(typo.code).toBe(2);
+    expect(json<{ error: string }>(typo.out).error).toContain('--dry-run');
+  });
+
+  it('undo without an id lists the applies there are', { timeout: 60_000 }, () => {
+    expect(jlm('undo').err).toContain('nothing was applied yet');
+    seedRules();
+    const { applyId } = json<{ applyId: string }>(jlm('apply', '--json').out);
+    const r = jlm('undo');
+    expect(r.code).toBe(2);
+    expect(r.err).toContain(applyId);
+    expect(read(claudeMd())).toContain('justlikeme:start');
+  });
+
+  it('the dry run shows each change with a few lines around it, and says how to write it', { timeout: 60_000 }, () => {
+    writeFileSync(claudeMd(), Array.from({ length: 40 }, (_, i) => `Note ${i + 1}`).join('\n') + '\n');
+    seedRules();
+    const { out } = jlm('apply', '--dry-run');
+    expect(out).toContain('CLAUDE.md (rules section) +');
+    expect(out).toContain('… 37 unchanged lines');
+    expect(out).not.toContain('Note 37\n');
+    expect(out).toMatch(/\d+ files would change\. Nothing was written: run jlm apply to write them\.\n$/);
+    expect(out).not.toContain('\x1b['); // no colors outside a terminal
+  });
+
+  it('status says a killed service is not running, and never prints its token', { timeout: 60_000 }, async () => {
+    seedRules();
+    await startDaemon();
+    const { token } = json<{ token: string }>(read(join(env.JLM_HOME, 'daemon.json'))!);
+    const s = await jlmAsync('status', '--json');
+    expect(json<{ daemon: object }>(s.out).daemon).toEqual({ pid: daemon!.pid, port: expect.any(Number) });
+    expect(s.all).not.toContain(token);
+    expect((await jlmAsync('daemon')).err).toMatch(/already running on port \d+/);
+    // Alive but stuck: neither running nor gone.
+    if (process.platform !== 'win32') {
+      daemon!.kill('SIGSTOP');
+      expect(jlm('status').out).toContain(`not answering (pid ${daemon!.pid})`);
+    }
+    const gone = new Promise((r) => daemon!.once('exit', r));
+    daemon!.kill('SIGKILL');
+    await gone;
+    expect(jlm('status').out).toMatch(/Service +not running/);
+  });
+
+  it.skipIf(process.platform === 'win32')('learn through an agent says what it found', { timeout: 60_000 }, () => {
+    seedRules();
+    seed((db, _s, now) => void quote(db, 'e9', 'never push to main without asking me first', now, false));
+    const answer = JSON.stringify({ structured_output: { candidates: [{ domain: 'workstyle', type: 'redline', scope: 'global', text: 'Never push to main without asking first.', evidenceIds: ['e9'] }] } });
+    writeFileSync(join(env.PATH, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo "2.1.330 (Claude Code)";; auth) echo '{"loggedIn":true}';; *) /bin/cat >/dev/null; echo '${answer}';; esac\n`, { mode: 0o755 });
+    const r = jlm('learn');
+    expect(r.all).toContain('1 new suggestion\n');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('in the Inbox: jlm ui');
+    expect(r.out).not.toMatch(/distill|candidates/);
+    expect(jlm('status').out).toMatch(/Inbox +1 suggestion to review/);
   });
 
   it('uninstall takes out what apply wrote and keeps your own text, before and after its section', { timeout: 60_000 }, () => {
@@ -212,7 +296,7 @@ describe('jlm end to end', () => {
     expect(jlm('apply').code).toBe(0);
     writeFileSync(claudeMd(), `${read(claudeMd())}\nMine, added later.\n`);
 
-    const keep = jlm('uninstall', '--keep-data');
+    const keep = jlm('uninstall', '--yes', '--keep-data');
     expect(keep.code).toBe(0);
     const left = read(claudeMd())!;
     expect(left).not.toContain('justlikeme:start');
@@ -222,7 +306,7 @@ describe('jlm end to end', () => {
     expect(read(join(project, '.git', 'info', 'exclude')) ?? '').not.toContain('CLAUDE.local.md');
     expect(existsSync(env.JLM_HOME)).toBe(true);
 
-    expect(jlm('uninstall').code).toBe(0);
+    expect(jlm('uninstall', '--yes').code).toBe(0);
     expect(existsSync(env.JLM_HOME)).toBe(false);
   });
 });

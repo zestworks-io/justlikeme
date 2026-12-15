@@ -27,7 +27,8 @@ export function readDaemonInfo(): DaemonInfo | null {
   }
 }
 
-function alive(pid: number): boolean {
+/** Whether a process is there (one of another user's counts). */
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -49,7 +50,9 @@ export async function runningDaemon(): Promise<DaemonInfo | null> {
 }
 
 export async function startDaemon(opts: { port?: number; uiDir?: string; tickMs?: number } = {}) {
-  if (await runningDaemon()) throw new Error('JustLikeMe daemon is already running');
+  const running = await runningDaemon();
+  // "already running": the sidecar looks for these words.
+  if (running) throw new Error(`JustLikeMe is already running on port ${running.port} (jlm ui opens it)`);
   mkdirSync(jlmHome(), { recursive: true });
   // Agent process trees a crashed daemon left running are killed before anything new starts.
   reapLeftoverGroups();

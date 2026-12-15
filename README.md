@@ -106,7 +106,7 @@ jlm uninstall          Remove everything JustLikeMe wrote, stop it opening at lo
 jlm uninstall --keep-data   The same, but keep ~/.justlikeme (rules, playbooks, history)
 ```
 
-Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`.
+Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`. `jlm undo` without an id lists recent applies, and `jlm uninstall` asks first in a terminal (`--yes` skips that, and scripts need it).
 
 While the app or `jlm daemon` runs, `jlm apply` and `jlm undo` go through it. `jlm uninstall` needs it quit first. It takes out every block, rule file, project file, skill link and ignore line an apply recorded (and anything of ours the current rules would write), but only where our marker is still there: a file you have since made your own is listed as left behind, not touched. On macOS and Linux it removes the app's login item; on Windows it tells you where to turn that off. Then it prints what it removed and what it left, and the app itself you move to the Trash.
 
