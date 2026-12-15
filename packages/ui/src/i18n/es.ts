@@ -412,7 +412,7 @@ export const DICT: Record<string, string> = {
   "Which version you have, its license, and where to get help.": "Qué versión tienes, su licencia y dónde pedir ayuda.",
   "Version": "Versión",
   "New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.": "Las versiones nuevas se descargan solas; elige Actualización lista en el menú de JustLikeMe para instalar una.",
-  "To update, run npm install -g justlikeme@latest.": "Para actualizar, ejecuta npm install -g justlikeme@latest.",
+  "To update, run jlm upgrade.": "Para actualizar, ejecuta jlm upgrade.",
   "What's new": "Novedades",
   "Source code": "Código fuente",
   "JustLikeMe is open source.": "JustLikeMe es de código abierto.",

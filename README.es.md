@@ -102,6 +102,7 @@ jlm learn              Lee las sesiones nuevas y aprende de ellas ahora (usa tu 
 jlm apply --dry-run    Muestra lo que se escribiría para tus agentes
 jlm apply              Lo escribe (imprime un id para `jlm undo <id>`)
 jlm undo <id>          Revierte una aplicación
+jlm upgrade            Actualiza jlm y su interfaz web, y la app de escritorio si está abierta (--check solo lo comprueba)
 jlm uninstall          Quita todo lo que escribió JustLikeMe, evita que se abra al iniciar sesión, elimina ~/.justlikeme
 jlm uninstall --keep-data   Lo mismo, pero conserva ~/.justlikeme (reglas, manuales, historial)
 ```

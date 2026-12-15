@@ -102,6 +102,7 @@ jlm learn              Read new sessions and learn from them now (uses your agen
 jlm apply --dry-run    Show what would be written to your agents
 jlm apply              Write it (prints an id for `jlm undo <id>`)
 jlm undo <id>          Revert an apply
+jlm upgrade            Upgrade jlm and its web UI, and the desktop app if it is open (--check only looks)
 jlm uninstall          Remove everything JustLikeMe wrote, stop it opening at login, delete ~/.justlikeme
 jlm uninstall --keep-data   The same, but keep ~/.justlikeme (rules, playbooks, history)
 ```

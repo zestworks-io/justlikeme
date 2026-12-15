@@ -9,6 +9,7 @@ export const COMMANDS = {
   learn: { options: ['json'], args: 0 },
   apply: { options: ['dry-run', 'json'], args: 0 },
   undo: { options: ['json'], args: 1 },
+  upgrade: { options: ['check', 'json'], args: 0 },
   uninstall: { options: ['keep-data', 'yes', 'json'], args: 0 },
 } as const satisfies Record<string, { options: readonly string[]; args: number }>;
 export type Command = keyof typeof COMMANDS;

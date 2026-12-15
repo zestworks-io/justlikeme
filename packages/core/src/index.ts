@@ -2,7 +2,9 @@
 export type * from './types.js';
 export { getSetting, openDb } from './db.js';
 export { Core } from './core.js';
-export { alive, startDaemon, readDaemonInfo, runningDaemon } from './daemon.js';
+export { alive, startDaemon, readDaemonInfo, runningDaemon, type DaemonInfo } from './daemon.js';
+export { latestVersion, newer } from './latest.js';
+export type { AppUpdateState } from './appupdate.js';
 export { installQuitHandlers } from './quit.js';
 export { loadConfig } from './config.js';
 export { detectAgents } from './runner/detect.js';

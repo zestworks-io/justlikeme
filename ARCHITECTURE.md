@@ -16,7 +16,7 @@ into the files each agent reads. There is no JustLikeMe server.
 ## Processes
 
 - **Daemon** (`core/src/daemon.ts`): opens the database, starts the scheduler and the HTTP server, and writes
-  `daemon.json` (pid, port, token; mode 0600). One per data folder: a second one sees the first and exits.
+  `daemon.json` (pid, port, token, version, and what runs it; mode 0600). One per data folder: a second one sees the first and exits.
 - **HTTP server** (`core/src/server.ts`): bound to `127.0.0.1` on a random port. Every request needs the token
   (`x-jlm-token` header; `?token=` for the EventSource stream at `/api/events`). `jlm ui` opens
   `http://127.0.0.1:<port>/#token=…`, and the UI moves the token out of the URL into sessionStorage.
@@ -24,6 +24,9 @@ into the files each agent reads. There is no JustLikeMe server.
   from the official Node build named in `.node-version`): the daemon, run by the Tauri app with `--exit-with-stdin`,
   so it stops when the app does. The window opens at once on a "Starting" page; once the daemon answers, main.rs
   loads the UI with port and token in the URL fragment, which an initialization script turns into `window.__JLM__`.
+- **Upgrades** (`cli/src/upgrade.ts`): `jlm upgrade` replaces its own npm package and restarts a background service.
+  For the desktop app it posts to `/api/app-update`; the sidecar passes that to main.rs on stdout and hears back on
+  stdin (`core/src/appupdate.ts`), so the app's own updater, which checks signatures, is the only thing that installs it.
 - **Agent CLIs**: learning runs `claude`, `codex` or `gemini` as a child process with its tools disabled (Codex, which cannot turn them
   off: a read-only sandbox), in an empty folder of its own, prompt on
   stdin, JSON out (`core/src/runner/run.ts`). Each run is in its own process group, killed as a tree on cancel,

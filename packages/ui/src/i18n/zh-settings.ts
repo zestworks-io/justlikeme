@@ -86,7 +86,7 @@ export const zh: Record<string, string> = {
   "Which version you have, its license, and where to get help.": "你使用的版本、许可证，以及获取帮助的地方。",
   "Version": "版本",
   "New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.": "新版本会自动下载；在 JustLikeMe 菜单中选择“更新已就绪”即可安装。",
-  "To update, run npm install -g justlikeme@latest.": "如需更新，请运行 npm install -g justlikeme@latest。",
+  "To update, run jlm upgrade.": "如需更新，请运行 jlm upgrade。",
   "What's new": "新功能",
   "Source code": "源代码",
   "JustLikeMe is open source.": "JustLikeMe 是开源软件。",

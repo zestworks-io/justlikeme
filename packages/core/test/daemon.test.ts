@@ -28,10 +28,10 @@ describe('startDaemon', () => {
 
   it('writes daemon.json (0600), serves the API, refuses a second instance, and cleans up on stop', async () => {
     const root = home.root();
-    const d = await startDaemon({ tickMs: 0 });
+    const d = await startDaemon({ tickMs: 0, version: '0.3.0', by: 'terminal' });
     const f = join(root, 'jlm', 'daemon.json');
     const info = JSON.parse(readFileSync(f, 'utf8'));
-    expect(info).toEqual({ pid: process.pid, port: d.port, token: d.token });
+    expect(info).toEqual({ pid: process.pid, port: d.port, token: d.token, version: '0.3.0', by: 'terminal' });
     if (process.platform !== 'win32') expect(statSync(f).mode & 0o777).toBe(0o600);
     expect(readDaemonInfo()).toEqual(info);
     const r = await fetch(`http://127.0.0.1:${d.port}/api/config`, { headers: { 'x-jlm-token': d.token } });

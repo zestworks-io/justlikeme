@@ -412,7 +412,7 @@ export const DICT: Record<string, string> = {
   "Which version you have, its license, and where to get help.": "你使用的版本、授權條款，以及取得協助的地方。",
   "Version": "版本",
   "New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.": "新版本會自動下載；在 JustLikeMe 選單中選擇「更新已就緒」即可安裝。",
-  "To update, run npm install -g justlikeme@latest.": "若要更新，請執行 npm install -g justlikeme@latest。",
+  "To update, run jlm upgrade.": "若要更新，請執行 jlm upgrade。",
   "What's new": "新功能",
   "Source code": "原始碼",
   "JustLikeMe is open source.": "JustLikeMe 是開放原始碼軟體。",

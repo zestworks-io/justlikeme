@@ -38,6 +38,9 @@ struct Shell {
     /// An update downloaded and verified, waiting for the user to choose to install it.
     #[cfg(not(debug_assertions))]
     update: Mutex<Option<(Update, Vec<u8>)>>,
+    /// `jlm upgrade` asked for the update: it is installed as soon as it is downloaded.
+    #[cfg(not(debug_assertions))]
+    install_when_ready: AtomicBool,
     /// What the updater knows, for Settings → About.
     update_state: Mutex<UpdateState>,
 }
@@ -58,6 +61,32 @@ enum UpdateState {
 
 fn set_update_state(app: &AppHandle, s: UpdateState) {
     *app.state::<Shell>().update_state.lock().unwrap() = s;
+    report_update(app);
+}
+
+/// What the sidecar prints when `jlm upgrade` asks for an update (packages/core/src/appupdate.ts).
+const SIDECAR_UPDATE_REQUEST: &[u8] = b"{\"request\":\"update\"}";
+
+/// Tells the sidecar where the update is ("update {state}"), for `jlm upgrade`, which is waiting on it.
+fn report_update(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    let Ok(json) = serde_json::to_string(&*shell.update_state.lock().unwrap()) else { return };
+    let mut child = shell.child.lock().unwrap();
+    if let Some(child) = child.as_mut() {
+        let _ = child.write(format!("update {json}\n").as_bytes());
+    }
+}
+
+/// `jlm upgrade`: finds and verifies the newest version as About does, then installs it without asking again.
+fn upgrade_requested(app: &AppHandle) {
+    #[cfg(not(debug_assertions))]
+    {
+        app.state::<Shell>().install_when_ready.store(true, Ordering::SeqCst);
+        check_update(app.clone());
+    }
+    report_update(app);
+    #[cfg(not(debug_assertions))]
+    install_if_asked(app);
 }
 
 #[tauri::command]
@@ -411,12 +440,16 @@ fn check_update(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let failed = |app: &AppHandle, error: String| {
             eprintln!("jlm: updater: {error}");
+            app.state::<Shell>().install_when_ready.store(false, Ordering::SeqCst);
             set_update_state(app, UpdateState::Failed { error });
         };
         let update = match app.updater() {
             Ok(u) => match u.check().await {
                 Ok(Some(update)) => update,
-                Ok(None) => return set_update_state(&app, UpdateState::UpToDate),
+                Ok(None) => {
+                    app.state::<Shell>().install_when_ready.store(false, Ordering::SeqCst);
+                    return set_update_state(&app, UpdateState::UpToDate);
+                }
                 Err(e) => return failed(&app, format!("check failed: {e}")),
             },
             Err(e) => return failed(&app, e.to_string()),
@@ -428,6 +461,9 @@ fn check_update(app: AppHandle) {
         let version = update.version.clone();
         *app.state::<Shell>().update.lock().unwrap() = Some((update, bytes));
         set_update_state(&app, UpdateState::Ready { version: version.clone() });
+        if install_if_asked(&app) {
+            return;
+        }
         let menu = app.state::<Shell>().menu.lock().unwrap().clone();
         if let Some(menu) = menu {
             let added = MenuItem::with_id(&app, "update", format!("Update ready ({version}): restart to install"), true, None::<&str>)
@@ -438,6 +474,18 @@ fn check_update(app: AppHandle) {
         }
         notify(&app, "Update ready: restart to install", &format!("JustLikeMe {version} is downloaded. Choose \"Update ready\" in the JustLikeMe menu when you want to restart.{}", FOLDER_NOTE));
     });
+}
+
+/// Installs a downloaded update `jlm upgrade` asked for; true when it did.
+#[cfg(not(debug_assertions))]
+fn install_if_asked(app: &AppHandle) -> bool {
+    let shell = app.state::<Shell>();
+    let ready = matches!(*shell.update_state.lock().unwrap(), UpdateState::Ready { .. });
+    if !ready || !shell.install_when_ready.swap(false, Ordering::SeqCst) {
+        return false;
+    }
+    install_update(app);
+    true
 }
 
 /// The app is not signed by Apple, so macOS ties folder access to the exact build and asks again after an update.
@@ -502,6 +550,7 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 while let Some(event) = rx.recv().await {
                     match event {
+                        CommandEvent::Stdout(line) if line.trim_ascii() == SIDECAR_UPDATE_REQUEST => upgrade_requested(&h),
                         CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => {
                             eprintln!("jlm-core: {}", String::from_utf8_lossy(&line).trim_end());
                         }

@@ -102,6 +102,7 @@ jlm learn              立即讀取新的工作階段並從中學習（使用你
 jlm apply --dry-run    顯示將寫給 agent 的內容
 jlm apply              寫入（會印出一個 id，供 `jlm undo <id>` 使用）
 jlm undo <id>          復原一次套用
+jlm upgrade            將 jlm 及其網頁介面升級到最新版本，桌面應用程式開啟時也一併升級（--check 只檢查）
 jlm uninstall          移除 JustLikeMe 寫入的所有內容，取消登入時開啟，刪除 ~/.justlikeme
 jlm uninstall --keep-data   同上，但保留 ~/.justlikeme（規則、規則手冊、歷史記錄）
 ```

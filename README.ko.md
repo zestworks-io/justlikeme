@@ -102,6 +102,7 @@ jlm learn              새 세션을 지금 읽고 학습(앱의 '지금 실행'
 jlm apply --dry-run    에이전트에 기록될 내용 보기
 jlm apply              기록하기(`jlm undo <id>`용 id 출력)
 jlm undo <id>          적용 되돌리기
+jlm upgrade            jlm과 웹 UI, 그리고 열려 있으면 데스크톱 앱까지 최신 버전으로 업데이트(--check는 확인만)
 jlm uninstall          JustLikeMe가 기록한 모든 것을 제거하고, 로그인 시 열리지 않게 하고, ~/.justlikeme 삭제
 jlm uninstall --keep-data   위와 같지만 ~/.justlikeme(규칙, 플레이북, 기록)는 유지
 ```

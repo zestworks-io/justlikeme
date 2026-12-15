@@ -102,6 +102,7 @@ jlm learn              新しいセッションを読み取り、今すぐ学習
 jlm apply --dry-run    エージェントに書き込まれる内容を表示
 jlm apply              書き込む（`jlm undo <id>` 用の id を表示）
 jlm undo <id>          適用を元に戻す
+jlm upgrade            jlm と Web UI、開いていればデスクトップアプリも最新版に更新（--check は確認のみ）
 jlm uninstall          JustLikeMe が書き込んだものをすべて削除し、ログイン時の起動を止め、~/.justlikeme を削除
 jlm uninstall --keep-data   同上。ただし ~/.justlikeme（ルール、プレイブック、履歴）は残す
 ```

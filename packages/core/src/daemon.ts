@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { AppUpdates } from './appupdate.js';
 import { loadConfig } from './config.js';
 import { Core } from './core.js';
 import { openDb } from './db.js';
@@ -13,6 +14,9 @@ export interface DaemonInfo {
   pid: number;
   port: number;
   token: string;
+  /** Its version, and what runs it: the desktop app, or `jlm` in the background (`jlm ui`) or in a terminal. `jlm upgrade` goes by these. */
+  version?: string;
+  by?: 'app' | 'background' | 'terminal';
 }
 
 function daemonFile(): string {
@@ -49,7 +53,7 @@ export async function runningDaemon(): Promise<DaemonInfo | null> {
   }
 }
 
-export async function startDaemon(opts: { port?: number; uiDir?: string; tickMs?: number } = {}) {
+export async function startDaemon(opts: { port?: number; uiDir?: string; tickMs?: number; appUpdates?: AppUpdates } & Pick<DaemonInfo, 'version' | 'by'> = {}) {
   const running = await runningDaemon();
   // "already running": the sidecar looks for these words.
   if (running) throw new Error(`JustLikeMe is already running on port ${running.port} (jlm ui opens it)`);
@@ -71,8 +75,8 @@ export async function startDaemon(opts: { port?: number; uiDir?: string; tickMs?
   } catch {
     /* tried again at the next start */
   }
-  const server = await startServer(core, { port: opts.port, uiDir: opts.uiDir });
-  const info: DaemonInfo = { pid: process.pid, port: server.port, token: server.token };
+  const server = await startServer(core, { port: opts.port, uiDir: opts.uiDir, appUpdates: opts.appUpdates });
+  const info: DaemonInfo = { pid: process.pid, port: server.port, token: server.token, version: opts.version, by: opts.by };
   writeFileSync(daemonFile(), JSON.stringify(info), { mode: 0o600 });
   if (process.platform !== 'win32') chmodSync(daemonFile(), 0o600);
 

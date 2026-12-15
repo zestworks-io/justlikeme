@@ -82,6 +82,7 @@ await build({
   format: 'cjs',
   target: 'node22',
   logLevel: 'warning',
+  define: { JLM_VERSION: JSON.stringify(JSON.parse(readFileSync(join(core, 'package.json'), 'utf8')).version) },
   banner: { js: "{ const ew = process.emitWarning; process.emitWarning = function (w, ...a) { if (String(w?.message ?? w).includes('SQLite')) return; return ew.call(process, w, ...a); }; }" },
 });
 

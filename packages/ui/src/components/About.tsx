@@ -7,19 +7,6 @@ import { Row } from './settings';
 /** This build's version (vite.config.ts). */
 export const VERSION = import.meta.env.JLM_VERSION;
 
-/** a > b for versions like 1.2.3 and 1.2.3-beta.1 (a prerelease is older than its release). */
-export function newer(a: string, b: string): boolean {
-  const parse = (v: string) => {
-    const [main, pre] = v.split('-', 2);
-    return { nums: main.split('.').map((n) => Number(n) || 0), pre };
-  };
-  const x = parse(a);
-  const y = parse(b);
-  for (let i = 0; i < 3; i++) if ((x.nums[i] ?? 0) !== (y.nums[i] ?? 0)) return (x.nums[i] ?? 0) > (y.nums[i] ?? 0);
-  if (!x.pre !== !y.pre) return !x.pre;
-  return !!x.pre && !!y.pre && x.pre.localeCompare(y.pre, 'en', { numeric: true }) > 0;
-}
-
 /** What About shows: the desktop updater's state, or what npm said (`available`: the browser, or a desktop build that cannot update itself). */
 type Check = UpdaterState | { state: 'idle' } | { state: 'available'; version: string };
 
@@ -57,8 +44,8 @@ function VersionRow() {
 
   const askNpm = () => {
     setCheck({ state: 'checking' });
-    api.get<{ version: string }>('/api/latest-version').then(
-      ({ version }) => live.current && setCheck(newer(version, VERSION) ? { state: 'available', version } : { state: 'up-to-date' }),
+    api.get<{ version: string; newer: boolean }>(`/api/latest-version?current=${encodeURIComponent(VERSION)}`).then(
+      ({ version, newer }) => live.current && setCheck(newer ? { state: 'available', version } : { state: 'up-to-date' }),
       (e: Error) => live.current && setCheck({ state: 'failed', error: e.message }),
     );
   };
@@ -70,7 +57,7 @@ function VersionRow() {
     } else askNpm();
   };
 
-  const how = desk ? t('Download the new version from GitHub Releases.') : t('To update, run npm install -g justlikeme@latest.');
+  const how = desk ? t('Download the new version from GitHub Releases.') : t('To update, run jlm upgrade.');
   const status =
     check.state === 'checking' ? t('Checking…')
     : check.state === 'up-to-date' ? t('You have the newest version.')
@@ -79,7 +66,7 @@ function VersionRow() {
     : check.state === 'failed' ? t("Couldn't check for updates: {error}", { error: check.error })
     : check.state === 'unavailable' ? t('Check for updates to see whether a newer version is out.')
     : desk ? t('New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.')
-    : t('To update, run npm install -g justlikeme@latest.');
+    : t('To update, run jlm upgrade.');
 
   return (
     <Row label={t('Version')} help={<span role="status">{status}</span>}>

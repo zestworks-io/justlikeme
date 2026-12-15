@@ -5,15 +5,19 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import {
-  AGENTS, Core, LEARNERS, PlaybookStore, alive, detectAgents, getSetting, installQuitHandlers, listApplies, loadConfig, openDb, readDaemonInfo, runningDaemon, startDaemon, uninstall,
+  AGENTS, Core, LEARNERS, PlaybookStore, alive, detectAgents, getSetting, installQuitHandlers, latestVersion, listApplies, loadConfig, openDb, readDaemonInfo, runningDaemon, startDaemon, uninstall,
   type ApplyChange, type RunRecord,
   jlmHome,
 } from '@justlikeme/core';
 import { parse, UsageError } from './args.js';
 import { bold, describeChange, describeUninstall, dim, green, learnSummary, plural, reasonWords, red, yellow } from './format.js';
+import { describePart, startBackground, upgrade } from './upgrade.js';
 
 /** Set by build.mjs from package.json. */
 declare const JLM_VERSION: string;
+
+/** The running jlm.mjs, links resolved. */
+const SELF = fileURLToPath(import.meta.url);
 
 const USAGE = `Usage: jlm <command> [options]
 
@@ -29,6 +33,8 @@ Check:
 
 Manage:
   daemon              Run the background service in this terminal
+  upgrade [--check]   Upgrade jlm and its web UI, and the desktop app if it is open, to the newest
+                      version; --check only looks
   uninstall [--keep-data] [--yes]
                       Remove everything JustLikeMe wrote for your agents and delete its data
                       (--keep-data keeps it; --yes skips the question, and is needed in scripts)
@@ -155,22 +161,9 @@ async function refuseWhileRunning(): Promise<void> {
 const table = (rows: [string, string][]) => rows.map(([k, v]) => `${dim(k.padEnd(Math.max(...rows.map(([x]) => x.length))))}  ${v}`).join('\n');
 
 function uiDir(): string | undefined {
-  const here = dirname(fileURLToPath(import.meta.url));
+  const here = dirname(SELF);
   for (const p of [join(here, 'ui'), join(here, '..', '..', 'ui', 'dist')]) if (existsSync(join(p, 'index.html'))) return p;
   return undefined;
-}
-
-async function ensureDaemon(): Promise<{ port: number; token: string }> {
-  const running = await runningDaemon();
-  if (running) return running;
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'daemon'], { detached: true, stdio: 'ignore', env: process.env });
-  child.unref();
-  for (let i = 0; i < 50; i++) {
-    await new Promise((r) => setTimeout(r, 200));
-    const info = await runningDaemon();
-    if (info) return info;
-  }
-  throw new Error('the background service did not start; run `jlm daemon` to see why');
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -184,7 +177,7 @@ async function main(argv: string[]): Promise<number> {
 
   switch (command) {
     case 'daemon': {
-      const d = await startDaemon({ uiDir: uiDir() });
+      const d = await startDaemon({ uiDir: uiDir(), version: JLM_VERSION, by: process.env.JLM_BACKGROUND ? 'background' : 'terminal' });
       process.stderr.write(`JustLikeMe service on http://127.0.0.1:${d.port} (Ctrl-C stops it)\n`);
       // Ctrl-C stops gracefully; a second Ctrl-C exits at once.
       installQuitHandlers(d);
@@ -192,7 +185,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'ui': {
-      const info = await ensureDaemon();
+      const info = (await runningDaemon()) ?? (await startBackground(SELF));
       const url = `http://127.0.0.1:${info.port}/#token=${info.token}`;
       const opened = await openUrl(url);
       print(json ? { url, opened } : opened ? `Opened JustLikeMe in your browser: ${url}` : `No browser could be opened here. Open this link yourself: ${url}`, json);
@@ -324,6 +317,17 @@ async function main(argv: string[]): Promise<number> {
         json,
       );
       return skipped.length ? 1 : 0;
+    }
+    case 'upgrade': {
+      const say = (s: string) => void (!json && process.stderr.isTTY && process.stderr.write(`${dim(s)}\n`));
+      const latest = await latestVersion();
+      const parts = await upgrade({ file: SELF, current: JLM_VERSION, latest, check: has('check'), say });
+      if (json) print({ latest, parts }, true);
+      else {
+        print(table(parts.map(describePart)), false);
+        if (parts.some((p) => p.state === 'available')) print('\nRun jlm upgrade to install.', false);
+      }
+      return parts.some((p) => p.state === 'failed') ? 1 : 0;
     }
     case 'uninstall': {
       await refuseWhileRunning();

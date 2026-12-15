@@ -66,9 +66,10 @@ so treat what you type to your agents as what may be sent.
   downloads it from GitHub Releases and verifies its signature, then asks you; nothing is installed until you choose
   *Restart to install*. The request carries no identifier beyond what any HTTPS request does (your IP address, the
   app's user agent). *Check for updates* in Settings → About runs the same check again.
-- **Version check** (only when you click *Check for updates* in Settings → About, in the browser or in a desktop
-  build that cannot update itself): fetches `https://registry.npmjs.org/justlikeme/latest` to compare its version
-  number with yours. It sends nothing about you.
+- **Version check** (only when you run `jlm upgrade`, or click *Check for updates* in Settings → About in the browser
+  or in a desktop build that cannot update itself): fetches `https://registry.npmjs.org/justlikeme/latest` (or the
+  registry in `npm_config_registry`) to compare its version number with yours. It sends nothing about you. `jlm upgrade`
+  then installs through your package manager, and has an open desktop app run its own update check and install.
 - **`jlm doctor` and first launch** run your installed agent CLIs (`--version`, auth status). Those are local
   commands; whatever they do on the network is theirs.
 

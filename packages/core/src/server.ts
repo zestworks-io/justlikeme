@@ -9,7 +9,8 @@ import { AGENT_KEYS } from './config.js';
 import type { Core } from './core.js';
 import { CoreError } from './errors.js';
 import { openFolderSettings } from './folders.js';
-import { latestVersion } from './latest.js';
+import { latestVersion, newer } from './latest.js';
+import type { AppUpdates } from './appupdate.js';
 import type { Resolve, ReviewAction } from './distill/review.js';
 import { RULE_TYPES, type DomainId, type RuleType, type Scope } from './types.js';
 import { MAX_PATHS, validPaths, validScope } from './playbooks/scope.js';
@@ -131,11 +132,22 @@ function limitParam(url: URL, def: number | undefined, max = LIMIT_MAX): number 
   return Math.min(Number(l), max);
 }
 
-function routes(core: Core): [string, RegExp, Handler][] {
+function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][] {
   return [
     ['GET', /^\/api\/status$/, () => core.status()],
     ['POST', /^\/api\/folders\/open-settings$/, () => openFolderSettings()],
-    ['GET', /^\/api\/latest-version$/, () => latestVersion()],
+    // `newer`: than the version asking (`current`).
+    ['GET', /^\/api\/latest-version$/, async (_r, _p, _b, url) => {
+      const version = await latestVersion();
+      return { version, newer: newer(version, url.searchParams.get('current') ?? '0.0.0') };
+    }],
+    // Only the desktop app's service can have the app update itself (jlm upgrade).
+    ...(appUpdates
+      ? ([
+          ['GET', /^\/api\/app-update$/, () => appUpdates.state],
+          ['POST', /^\/api\/app-update$/, () => appUpdates.request()],
+        ] as [string, RegExp, Handler][])
+      : []),
     ['GET', /^\/api\/estimate$/, (_r, _p, _b, url) => core.estimate(url.searchParams.get('since') ?? undefined)],
     ['POST', /^\/api\/scan$/, () => core.scan()],
     ['POST', /^\/api\/distill$/, () => core.distill()],
@@ -438,10 +450,10 @@ const CLOSE_GRACE_MS = 500;
 
 export async function startServer(
   core: Core,
-  opts: { port?: number; token?: string; uiDir?: string } = {},
+  opts: { port?: number; token?: string; uiDir?: string; appUpdates?: AppUpdates } = {},
 ): Promise<{ port: number; token: string; address: string; close(): Promise<void> }> {
   const token = opts.token ?? randomBytes(24).toString('hex');
-  const table = routes(core);
+  const table = routes(core, opts.appUpdates);
   // Agent detection starts now, so the app's first status does not wait for every agent's CLI.
   core.warmUp();
   const clients = new Set<ServerResponse>();

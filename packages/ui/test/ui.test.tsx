@@ -241,7 +241,7 @@ describe('Settings', () => {
     expect(screen.getByTestId('app-version').textContent).toBe(version);
     expect(screen.getByRole('button', { name: 'View' })).toBeTruthy(); // the licenses
     expect((screen.getByRole('link', { name: 'Open an issue' }) as HTMLAnchorElement).href).toMatch(/zestworks-io\/justlikeme\/issues\/new/);
-    expect(screen.getByText(/npm install -g justlikeme@latest/)).toBeTruthy(); // not the desktop app
+    expect(screen.getByText(/To update, run jlm upgrade/)).toBeTruthy(); // not the desktop app
   });
 
   it('learning runs on a schedule chosen in hours, with no daily limit to set', async () => {

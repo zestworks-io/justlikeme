@@ -241,6 +241,7 @@ The `jlm` command comes with `npm install -g justlikeme`. It uses the same data 
 | `jlm apply --dry-run` | Show what would be written, as a diff |
 | `jlm apply` | Write it; prints an id for `jlm undo` |
 | `jlm undo <applyId>` | Put an apply's files back; without an id, lists the recent applies |
+| `jlm upgrade [--check]` | Upgrade `jlm` with its web UI, and the desktop app if it's open; `--check` only looks. See [Upgrade](#upgrade) |
 | `jlm uninstall [--keep-data]` | Remove everything JustLikeMe wrote; asks first (`--yes` skips that); see [Uninstall](#uninstall) |
 
 Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`; `jlm --version`
@@ -281,6 +282,23 @@ $ jlm apply --dry-run
 | A folder stays blocked after an update, though its switch is on | macOS ties folder access to the exact build of an app not signed by Apple. In the app's notice choose **Open System Settings**, then turn JustLikeMe off and on again under Files & Folders. |
 | Windows SmartScreen blocks the installer | Early builds are unsigned: choose **More info → Run anyway**. |
 | Something else | `jlm doctor`, then [open an issue](https://github.com/zestworks-io/justlikeme/issues/new/choose) with its output. |
+
+## Upgrade
+
+```sh
+jlm upgrade --check   # is there a newer version?
+jlm upgrade           # install it
+```
+
+- **`jlm` and its web UI** come in one package. It is upgraded with the package manager you installed it with (npm, pnpm,
+  yarn, bun or Volta). If `jlm ui` started the background service, the service starts again on the new version; one you
+  run yourself with `jlm daemon` is left for you to restart.
+- **The desktop app**, when it's open, downloads the new version, checks its signature, then restarts. When it's closed,
+  open it: it finds the update by itself and offers *Restart to install*.
+
+While learning is running, `jlm upgrade` stops and asks you to try again later, because a restart would cut it short.
+Versions up to 0.2.0 don't have the command: run `npm install -g justlikeme@latest` once, and update the desktop app
+from Settings → About.
 
 ## Uninstall
 
