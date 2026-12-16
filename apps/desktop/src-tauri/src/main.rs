@@ -157,7 +157,7 @@ fn wait_for_daemon(timeout: Duration) -> Option<DaemonInfo> {
                 }
             }
         }
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(Duration::from_millis(30));
     }
     None
 }

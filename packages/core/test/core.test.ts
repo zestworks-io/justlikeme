@@ -635,6 +635,116 @@ describe('what is kept between requests', () => {
     expect((await core.status()).counts).toMatchObject({ unapplied: 0, unappliedFiles: 0 });
   });
 
+  it('the status answers with the counts it has once they are old, counts again after, and says when they changed', async () => {
+    mkdirSync(join(home.root(), 'claude'), { recursive: true });
+    pending('k1', 'Keep commits small');
+    core.review('k1', { kind: 'accept' });
+    core.setSetting('onboarded', '1');
+    expect((await core.status()).counts.unapplied).toBe(1);
+    // Written behind its back, as a playbook edited by hand is.
+    const other = new PlaybookStore(db, join(home.root(), 'jlm', 'playbooks'));
+    other.remove(core.store.list().find((r) => r.text === 'Keep commits small')!.id);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+    try {
+      const changed = new Promise((r) => core.on('event', (e: { type: string }) => void (e.type === 'counts' && r(e))));
+      expect((await core.status()).counts.unapplied).toBe(1);
+      await changed;
+      expect((await core.status()).counts.unapplied).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('a service just started does not hold its first status for the counts: they follow, with an event', async () => {
+    mkdirSync(join(home.root(), 'claude'), { recursive: true });
+    pending('k1', 'Keep commits small');
+    core.review('k1', { kind: 'accept' });
+    core.setSetting('onboarded', '1');
+    setExec(async () => ({ code: 1, stdout: '', stderr: '' }));
+    try {
+      const started = new Core({ db, store: core.store, config: core.config, run: respond });
+      const counted = new Promise((r) => started.on('event', (e: { type: string }) => void (e.type === 'counts' && r(e))));
+      started.warmUp();
+      expect((await started.status()).counts.unapplied).toBeUndefined();
+      await counted;
+      expect((await started.status()).counts.unapplied).toBe(1);
+      started.shutdown();
+    } finally {
+      resetExec();
+    }
+  });
+
+  describe('the count that runs after a status', () => {
+    const counts = () => new Promise((r) => core.on('event', (e: { type: string }) => void (e.type === 'counts' && r(e))));
+    /** A core whose last counts are old: the next status answers with them and counts again after. */
+    const old = async () => {
+      mkdirSync(join(home.root(), 'claude'), { recursive: true });
+      pending('k1', 'Keep commits small');
+      core.review('k1', { kind: 'accept' });
+      core.setSetting('onboarded', '1');
+      await core.status();
+      return vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31_000);
+    };
+
+    it('says so when something changed meanwhile: what the status answered with is wrong', async () => {
+      const clock = await old();
+      try {
+        const told = counts();
+        await core.status();
+        core.holdRule(core.store.list().find((r) => r.text === 'Keep commits small')!.id, true);
+        await told;
+        expect((await core.status()).counts.unapplied).toBe(0);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('failing to save what it read stops neither the service nor the count', async () => {
+      const clock = await old();
+      const set = core.setSetting.bind(core);
+      const failing = vi.spyOn(core, 'setSetting').mockImplementation((k, v) => {
+        if (k === 'repos:traits') throw new Error('database is locked');
+        set(k, v);
+      });
+      try {
+        new PlaybookStore(db, join(home.root(), 'jlm', 'playbooks')).remove(core.store.list().find((r) => r.text === 'Keep commits small')!.id);
+        const told = counts();
+        await core.status();
+        await told;
+        await new Promise((r) => setTimeout(r, 20)); // an error nobody handles fails the test run
+        expect(failing).toHaveBeenCalledWith('repos:traits', expect.anything());
+        expect((await core.status()).counts.unapplied).toBe(0);
+      } finally {
+        failing.mockRestore();
+        clock.mockRestore();
+      }
+    });
+
+    it('after a change every status waits for the new count, one asked while another is counting too', async () => {
+      const clock = await old();
+      try {
+        core.holdRule(core.store.list().find((r) => r.text === 'Keep commits small')!.id, true);
+        const both = await Promise.all([core.status(), core.status()]);
+        expect(both.map((s) => s.counts.unapplied)).toEqual([0, 0]);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('a plan that keeps failing is not waited for by every status', async () => {
+      core.setSetting('onboarded', '1');
+      const plan = vi.spyOn(core, 'applyPlan').mockRejectedValue(new Error('no plan'));
+      try {
+        expect((await core.status()).counts.unapplied).toBeUndefined();
+        const asked = plan.mock.calls.length;
+        await core.status();
+        expect(plan.mock.calls.length).toBe(asked);
+      } finally {
+        plan.mockRestore();
+      }
+    });
+  });
+
   it('lists the rules an apply sends from its files: new, changed, or only a new place; and what comes out', async () => {
     mkdirSync(join(home.root(), 'claude'), { recursive: true });
     mkdirSync(join(home.root(), 'codex'), { recursive: true });
@@ -809,6 +919,33 @@ describe('what is kept between requests', () => {
       await changed;
       expect((await core.status()).agents.claude.version).toBe('2.1.0');
       clock.mockRestore();
+    } finally {
+      resetExec();
+    }
+  });
+
+  it('a restarted service answers with the agents found last time while it looks for them again', async () => {
+    const claude = (version: string) => async (cmd: string, args: string[]) => (cmd === 'claude' && args[0] === '--version' ? { code: 0, stdout: version, stderr: '' } : { code: 1, stdout: '', stderr: '' });
+    const restart = () => new Core({ db, store: core.store, config: core.config, run: respond });
+    try {
+      setExec(claude('2.0.0'));
+      await core.status();
+      let answer = () => {};
+      const slow = new Promise<void>((r) => (answer = r));
+      setExec(async (cmd, args) => (await slow, claude('2.1.0')(cmd, args)));
+      const again = restart();
+      again.warmUp();
+      expect((await again.status()).agents.claude.version).toBe('2.0.0');
+      const changed = new Promise((r) => again.on('event', (e: { type: string }) => void (e.type === 'agents' && again.status().then((st) => st.agents.claude.version === '2.1.0' && r(e)))));
+      answer();
+      await changed;
+      again.shutdown();
+      // Saved by a version that knew fewer agents: looked for before answering.
+      core.setSetting('agents:found', JSON.stringify({ claude: { installed: true, version: '1.0.0' } }));
+      const updated = restart();
+      updated.warmUp();
+      expect((await updated.status()).agents.claude.version).toBe('2.1.0');
+      updated.shutdown();
     } finally {
       resetExec();
     }

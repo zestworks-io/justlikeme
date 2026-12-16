@@ -20,6 +20,12 @@ into the files each agent reads. There is no JustLikeMe server.
 - **HTTP server** (`core/src/server.ts`): bound to `127.0.0.1` on a random port. Every request needs the token
   (`x-jlm-token` header; `?token=` for the EventSource stream at `/api/events`). `jlm ui` opens
   `http://127.0.0.1:<port>/#token=…`, and the UI moves the token out of the URL into sessionStorage.
+  The splash lasts until `/api/status` answers, so that never waits on slow work. The agents are the ones found last
+  time, and the count of unapplied rules is the last one (left out right after a start), until the checks running in
+  the background finish; an `agents` or `counts` event then makes the UI ask again. After a change through the app the
+  status does wait for the new count. What each repo is built with is shown as last read and read again in the
+  background too; only an apply waits for it. The agents and the repos' traits are saved in `settings`, so a restart
+  starts from them.
 - **Desktop sidecar** (`core/src/sidecar.ts`, built by `core/scripts/build-sidecar.mjs` into a Node single-executable
   from the official Node build named in `.node-version`): the daemon, run by the Tauri app with `--exit-with-stdin`,
   so it stops when the app does. The window opens at once on a "Starting" page; once the daemon answers, main.rs

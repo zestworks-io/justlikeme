@@ -86,8 +86,9 @@ export function App() {
     const off = events((e) => {
       const n = notificationFor(e);
       if (n) void window.__JLM__?.notify?.(n.title, n.body).catch(() => {});
-      // `agents`: the service found an agent signed in, installed or gone since it last looked.
-      if (e.type === 'notify' || e.type === 'distill' || e.type === 'candidates' || e.type === 'playbooks' || e.type === 'agents') soon();
+      // `agents`: the service found an agent signed in, installed or gone since it last looked; `counts`: what an apply
+      // would change, counted again after the status answered.
+      if (e.type === 'notify' || e.type === 'distill' || e.type === 'candidates' || e.type === 'playbooks' || e.type === 'agents' || e.type === 'counts') soon();
       if (e.type === 'folders') {
         refresh();
         if (!(e.folders as { state: string }[] | undefined)?.some((f) => f.state === 'asking')) setReload((n) => n + 1);

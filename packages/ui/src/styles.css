@@ -241,7 +241,8 @@ kbd { display: inline-block; min-width: 1.35rem; padding: 0 0.3rem; border: 1px 
 .rail button:hover:not(:disabled) { opacity: 1; background: var(--hover); color: var(--ink); }
 .rail button.on { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 0.04); }
 .rail button.on svg { color: var(--ink); }
-.rail button .count { margin-left: auto; }
+/* The count is taller than the name: it must not push the items below down when it appears. */
+.rail button .count { margin: -0.15rem 0 -0.15rem auto; }
 .rail-foot { margin-top: auto; padding: 0.75rem 0 0.25rem; display: flex; flex-direction: column; gap: 0.35rem; font-size: var(--fs-sm); color: var(--ink-2); }
 .rail-foot .agent { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
 /* Short labels and help never end on one orphaned character or word (CJK especially). */

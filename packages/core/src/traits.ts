@@ -157,5 +157,48 @@ export function detect(root: string): Trait[] {
   return TRAITS.map((t) => t.id).filter((t) => out.has(t));
 }
 
+/** How long what is old waits to be read again (knownTraitsOf): the requests the app makes with this one go first. */
+const READ_AGAIN_AFTER_MS = 500;
+const old = new Set<string>();
+let readingAgain: NodeJS.Timeout | undefined;
+
+/**
+ * The traits last read, for what is only shown (rule health, the scope picker, path matches): given at once, and
+ * once older than TTL_MS read again in the background, for the next ask. Apply uses traitsOf.
+ */
+export function knownTraitsOf(root: string): Trait[] {
+  const hit = cache.get(root);
+  if (!hit) return traitsOf(root);
+  if (Date.now() - hit.at >= TTL_MS) {
+    old.add(root);
+    readingAgain ??= setTimeout(() => {
+      readingAgain = undefined;
+      const roots = [...old];
+      old.clear();
+      void refreshTraits(roots).catch(() => undefined);
+    }, READ_AGAIN_AFTER_MS).unref();
+  }
+  return hit.traits;
+}
+
+/** Reads again what is old of these repos, one at a time so that requests are answered in between; `stop` ends it. */
+export async function refreshTraits(roots: readonly string[], stop: () => boolean = () => false): Promise<void> {
+  for (const root of roots) {
+    if (stop()) return;
+    traitsOf(root);
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
+/** What is known of these repos, to save for the next start of the service (restoreTraits). */
+export const savedTraits = (roots: readonly string[]): Record<string, Trait[]> =>
+  Object.fromEntries(roots.flatMap((root) => (cache.has(root) ? [[root, cache.get(root)!.traits]] : [])));
+
+/** Saved traits (savedTraits) count as old: shown until the repo is read again. Traits no longer known are dropped. */
+export function restoreTraits(saved: unknown): void {
+  for (const [root, traits] of Object.entries(saved && typeof saved === 'object' ? saved : {}))
+    if (!cache.has(root) && Array.isArray(traits)) cache.set(root, { at: 0, traits: traits.filter((t): t is Trait => TRAIT_IDS.includes(t)) });
+}
+
 /** True when a repo with `traits` matches any of `want`. */
 export const hasAny = (traits: readonly string[], want: readonly string[]): boolean => want.some((w) => traits.includes(w));

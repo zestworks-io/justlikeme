@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { chmodSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { isInside, isSymlink, writeFileAtomic } from '../src/fsutil.js';
+import { isInside, isSymlink, walkFiles, writeFileAtomic } from '../src/fsutil.js';
 
 describe('isInside', () => {
   const root = `${sep}a${sep}root`;
@@ -61,5 +61,19 @@ describe('writeFileAtomic', () => {
     writeFileAtomic(join(d, 'dangling'), 'made');
     expect(lstatSync(join(d, 'dangling')).isSymbolicLink()).toBe(true);
     expect(readFileSync(join(d, 'later'), 'utf8')).toBe('made');
+  });
+});
+
+describe('walkFiles', () => {
+  it('lists files by level and name, looks into linked folders, and skips build folders', () => {
+    const d = mkdtempSync(join(tmpdir(), 'fsu-'));
+    const away = mkdtempSync(join(tmpdir(), 'fsu-'));
+    writeFileSync(join(away, 'x'), '');
+    for (const dir of ['b/deep', 'node_modules']) mkdirSync(join(d, dir), { recursive: true });
+    for (const f of ['z', 'a', 'b/y', 'b/deep/w', 'node_modules/n']) writeFileSync(join(d, f), '');
+    symlinkSync(away, join(d, 'linked'));
+    symlinkSync(join(d, 'gone'), join(d, 'dangling'));
+    expect(walkFiles(d, 1)).toEqual(['a', 'dangling', 'z', 'b/y', 'linked/x']);
+    expect(walkFiles(d, 2)).toContain('b/deep/w');
   });
 });

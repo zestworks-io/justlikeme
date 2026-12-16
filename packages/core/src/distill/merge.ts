@@ -20,10 +20,21 @@ const NEGATION_WORDS = new Set(['never', 'not', "don't", 'dont', 'no', 'avoid', 
 // Chinese negation markers: 不要/别/不用/不需要 = "don't / no need to", 禁止 = "forbidden", 不 = "not".
 const NEGATION_CJK = /不要|不用|不需要|别|禁止|不/;
 
-function tokens(text: string): string[] {
+/**
+ * The words of each text compared lately: every suggestion is compared with every rule each time the Inbox is listed,
+ * so the same few hundred texts come up thousands of times. Dropped when full.
+ */
+const tokenCache = new Map<string, readonly string[]>();
+const TOKEN_CACHE_MAX = 5000;
+
+function tokens(text: string): readonly string[] {
+  const hit = tokenCache.get(text);
+  if (hit) return hit;
   const out: string[] = [];
   const lower = text.toLowerCase();
   for (const m of lower.matchAll(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}']+/gu)) out.push(m[0]);
+  if (tokenCache.size >= TOKEN_CACHE_MAX) tokenCache.clear();
+  tokenCache.set(text, out);
   return out;
 }
 
@@ -42,7 +53,7 @@ export function negated(text: string): boolean {
   return LEAD_NEGATION_CJK.test(t) || LEAD_NEGATION.test(t);
 }
 
-function jaccard(a: string[], b: string[]): number {
+function jaccard(a: readonly string[], b: readonly string[]): number {
   const A = new Set(a);
   const B = new Set(b);
   if (!A.size && !B.size) return 1;
@@ -63,7 +74,7 @@ function lcs(a: readonly string[], b: readonly string[]): number {
 }
 
 /** Whether the words both texts share come in a different order ("pnpm, not npm" against "npm, not pnpm"). */
-function reordered(a: string[], b: string[]): boolean {
+function reordered(a: readonly string[], b: readonly string[]): boolean {
   const A = new Set(a);
   const B = new Set(b);
   const sa = a.filter((t) => B.has(t));

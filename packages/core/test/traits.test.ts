@@ -1,13 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../src/db.js';
 import { plan, applyChanges } from '../src/apply/apply.js';
 import { PlaybookStore } from '../src/playbooks/store.js';
-import { parseScope, redundantScope, validScope } from '../src/playbooks/scope.js';
+import { appliesTo, parseScope, redundantScope, validScope } from '../src/playbooks/scope.js';
 import { clearProjectCache } from '../src/projects.js';
-import { clearTraitCache, detect } from '../src/traits.js';
+import { clearTraitCache, detect, knownTraitsOf, restoreTraits, savedTraits, traitsOf } from '../src/traits.js';
 import type { Rule } from '../src/types.js';
 import { G, put } from './helpers/git.js';
 
@@ -101,5 +101,55 @@ describe('apply writes has: rules into the matching repos only', () => {
     store.remove('b');
     applyChanges(await plan(store, { minConfidence: 0.5, writeTrackedFiles: false, projects: [app, api] }));
     expect(readFileSync(join(api, 'CLAUDE.local.md'), 'utf8')).not.toContain('rule');
+  });
+});
+
+describe('what is kept of a repo', () => {
+  it('appliesTo answers from what is known, however old; traitsOf reads the repo again after a minute', () => {
+    const root = repo('app', { 'package.json': '{}' });
+    expect(appliesTo('has:docker', root)).toBe(false);
+    put(root, 'Dockerfile', '');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    try {
+      expect(appliesTo('has:docker', root)).toBe(false);
+      expect(traitsOf(root)).toContain('docker');
+      expect(appliesTo('has:docker', root)).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('what is old is read again in the background once asked for, whoever asks', async () => {
+    const root = repo('app', { 'package.json': '{}' });
+    expect(knownTraitsOf(root)).toEqual(['node']);
+    put(root, 'Dockerfile', '');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    try {
+      expect(knownTraitsOf(root)).toEqual(['node']);
+      await vi.waitFor(() => expect(knownTraitsOf(root)).toContain('docker'), { timeout: 3000 });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('only the repos asked for are saved: one left out or gone is not kept', () => {
+    const [a, b] = [repo('a', { 'package.json': '{}' }), repo('b', { 'package.json': '{}' })];
+    traitsOf(a);
+    traitsOf(b);
+    expect(savedTraits([a, join(tmp, 'never-read')])).toEqual({ [a]: ['node'] });
+  });
+
+  it('is saved for the next start: shown as it was until the repo is read again', () => {
+    const root = repo('app', { 'package.json': '{}' });
+    expect(traitsOf(root)).toEqual(['node']);
+    const saved = JSON.parse(JSON.stringify(savedTraits([root])));
+    put(root, 'Dockerfile', '');
+    clearTraitCache();
+    restoreTraits({ ...saved, [`${root}-2`]: ['node', 'no-such-trait'] });
+    expect(knownTraitsOf(root)).toEqual(['node']);
+    expect(knownTraitsOf(`${root}-2`)).toEqual(['node']);
+    expect(traitsOf(root)).toContain('docker');
+    for (const bad of [null, 'x', { [`${root}-3`]: 'node' }]) restoreTraits(bad);
+    expect(knownTraitsOf(`${root}-3`)).toEqual([]);
   });
 });

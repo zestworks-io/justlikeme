@@ -24,7 +24,7 @@ import { meter, type RunUsage } from './runner/meter.js';
 import { isDir } from './fsutil.js';
 import { projectOf } from './projects.js';
 import { formatScope, normalizePaths, parseScope, redundantScope } from './playbooks/scope.js';
-import { hasAny, traitsOf } from './traits.js';
+import { hasAny, knownTraitsOf, refreshTraits, restoreTraits, savedTraits, traitsOf } from './traits.js';
 import { addExclusion, leftOutMatcher, leftOutRoots, removeExclusion, scan, type ScanResult } from './indexer.js';
 import { listSessions, type SessionPage, type SessionQuery } from './sessions.js';
 import { FALLBACK, PROJECT_FIT, addPlaybook, deletable, dropPlaybook, isPlaybook, playbookDef, playbookDefs, updatePlaybook, type PlaybookDef, type PlaybookInput } from './playbooks/registry.js';
@@ -46,6 +46,12 @@ import { type AgentId, type DomainId, type Rule, type RuleType, type Scope } fro
 const CACHE_TTL_MS = 30_000;
 /** Agent detection older than this is asked again in the background (Core.detected). */
 const DETECTION_TTL_MS = 60_000;
+/** How long after a status its old counts are counted again: what the page asks for with it is answered first. */
+const RECOUNT_AFTER_MS = 500;
+/** Setting: the agents the last detection found (JSON), what a restarted service starts from (Core.warmUp). */
+const AGENTS_FOUND = 'agents:found';
+/** Setting: what each repo is built with, as last read (JSON), the same way. */
+const TRAITS_FOUND = 'repos:traits';
 
 /** A run that was still going when JustLikeMe quit. */
 const INTERRUPTED = 'Interrupted — JustLikeMe was closed';
@@ -277,15 +283,53 @@ export class Core extends EventEmitter {
    * What an apply would change now, for the reminder to apply: the rules going into agents' files or coming out of
    * them, and the files (a skill or layout change can change files without any rule). Unknown (undefined) before
    * onboarding, while macOS is asking about a project folder (the status never waits on that), or when the plan fails.
+   *
+   * The plan looks through every repo, so the status waits for it only after a change (changed()), when the last counts
+   * are wrong. Counts that are merely old are given as they are, and a service just started leaves them out; both are
+   * counted right after, and a `counts` event says when that found something different.
    */
-  private async unapplied(): Promise<{ unapplied: number; unappliedFiles: number } | undefined> {
+  private async unapplied(): Promise<Unapplied | undefined> {
     if (this.getSetting('onboarded') !== '1' || !knownProjects(this.db).every(folderReady)) return undefined;
+    const old = !this.planCache || Date.now() - this.planCache.at >= CACHE_TTL_MS;
+    if (!old || !this.counts.mayFollow) return this.countUnapplied();
+    const counts = this.counts;
+    counts.soon ??= setTimeout(() => void this.recount(counts), RECOUNT_AFTER_MS).unref();
+    return this.counts.last;
+  }
+  /**
+   * The counts last found; whether a status may answer before they are counted again (once counted, or just started:
+   * warmUp); and the recount about to run. Replaced by changed(): what was counted before a change is not kept.
+   */
+  private counts: { last?: Unapplied; mayFollow?: boolean; soon?: NodeJS.Timeout } = {};
+
+  private async countUnapplied(): Promise<Unapplied | undefined> {
+    const counts = this.counts;
     try {
       const [changes, rules] = await Promise.all([this.applyPlan(), this.applyRules()]);
-      return { unapplied: rules.going.length + rules.removing.length, unappliedFiles: changes.filter((c) => !c.error).length };
+      return (counts.last = { unapplied: rules.going.length + rules.removing.length, unappliedFiles: changes.filter((c) => !c.error).length });
     } catch {
-      return undefined;
+      return (counts.last = undefined);
+    } finally {
+      counts.mayFollow = true;
     }
+  }
+
+  /** Counts again after a status that did not wait, and says so when its answer was wrong or a change made it so. */
+  private async recount(counts: Core['counts']): Promise<void> {
+    const changed = () => this.closed || counts !== this.counts;
+    const was = counts.last;
+    try {
+      // What each repo is built with first, which the plan needs: reading it there would hold up every request.
+      const roots = this.knownRoots();
+      await refreshTraits(roots, changed);
+      if (!changed()) await this.countUnapplied();
+      if (!changed()) this.setSetting(TRAITS_FOUND, JSON.stringify(savedTraits(roots)));
+    } catch {
+      // Only what is shown: the next status tries again.
+    } finally {
+      counts.soon = undefined;
+    }
+    if (!this.closed && (changed() || JSON.stringify(was) !== JSON.stringify(counts.last))) this.emit('event', { type: 'counts' });
   }
 
   /** Learning progress in messages, from what is saved: survives a quit, so onboarding can pick up where it was. */
@@ -640,6 +684,7 @@ export class Core extends EventEmitter {
   private changed(): void {
     this.candidateCache = {};
     this.planCache = undefined;
+    this.counts = {};
   }
 
   /** The ids of the quotes behind a pending suggestion (the Inbox list carries only how many). */
@@ -1184,10 +1229,15 @@ export class Core extends EventEmitter {
   /**
    * Agent detection runs every agent's CLI, which takes a while: what was found is given at once and, once older than
    * DETECTION_TTL_MS, asked again in the background; an `agents` event says when that found something different.
-   * Only the first ask (started with the daemon, warmUp) and `fresh` (after a fix) wait for it.
+   * Only the first ask ever (a restarted service starts from what it found last time, warmUp) and `fresh` (after a
+   * fix) wait for it.
    */
   private detected(fresh = false): Promise<AgentStatuses> {
-    return this.revalidate(this.agentDetection, () => detectLocalAgents(), fresh);
+    return this.revalidate(this.agentDetection, async () => {
+      const found = await detectLocalAgents();
+      if (!this.closed) this.setSetting(AGENTS_FOUND, JSON.stringify(found));
+      return found;
+    }, fresh);
   }
   /** The GitHub CLI, the same way; status never waits for it (it is left out until known). */
   private ghDetected(): AgentStatus | undefined {
@@ -1216,8 +1266,29 @@ export class Core extends EventEmitter {
     return Promise.resolve(d.value);
   }
 
-  /** Started with the daemon: what the agents are is known before the app first asks. */
+  /** The agents found by the last run of the service, or undefined when it did not know every agent of today. */
+  private agentsFoundBefore(): AgentStatuses | undefined {
+    const found = this.saved(AGENTS_FOUND) as Partial<AgentStatuses> | null;
+    return found && AGENT_KEYS.every((k) => typeof found[k]?.installed === 'boolean') ? (found as AgentStatuses) : undefined;
+  }
+  /** A setting kept as JSON, or null when there is none or it cannot be read. */
+  private saved(key: string): unknown {
+    try {
+      return JSON.parse(this.getSetting(key) ?? 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Started with the daemon, so the app's first status (its splash waits for it) answers at once: the agents are the
+   * ones found last time until the check started here is done, and what an apply would change follows (unapplied()).
+   * What each repo is built with starts from last time too, for the Inbox's first load.
+   */
   warmUp(): void {
+    this.agentDetection.value ??= this.agentsFoundBefore();
+    restoreTraits(this.saved(TRAITS_FOUND));
+    this.counts.mayFollow = true;
     void this.detected().catch(() => undefined);
     this.ghDetected();
   }
@@ -1592,7 +1663,7 @@ export class Core extends EventEmitter {
       counts.set(root, { n: cur.n + r.n, last: (r.last ?? '') > cur.last ? r.last! : cur.last });
     }
     return this.knownRoots()
-      .map((root) => ({ root, name: basename(root), ...(projectOf(root).github ? { github: projectOf(root).github } : {}), traits: traitsOf(root), sessions: counts.get(root)?.n ?? 0, lastAt: counts.get(root)?.last ?? '' }))
+      .map((root) => ({ root, name: basename(root), ...(projectOf(root).github ? { github: projectOf(root).github } : {}), traits: knownTraitsOf(root), sessions: counts.get(root)?.n ?? 0, lastAt: counts.get(root)?.last ?? '' }))
       .sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name));
   }
 
@@ -1603,6 +1674,9 @@ export class Core extends EventEmitter {
     this.closing.abort();
   }
 }
+
+/** What an apply would change (Core.unapplied). */
+type Unapplied = { unapplied: number; unappliedFiles: number };
 
 /** One kind of detection (Core.revalidate): the last result, when it was found, and the check running now. */
 interface Detection<T> {

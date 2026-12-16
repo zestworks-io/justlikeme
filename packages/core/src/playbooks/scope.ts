@@ -1,5 +1,5 @@
 import { projectOf } from '../projects.js';
-import { hasAny, TRAIT_IDS, traitsOf } from '../traits.js';
+import { hasAny, knownTraitsOf, TRAIT_IDS } from '../traits.js';
 import { SCOPE_RE } from '../types.js';
 
 export type ParsedScope = { kind: 'global' } | { kind: 'has'; traits: string[] } | { kind: 'project'; refs: string[] };
@@ -34,7 +34,7 @@ export function appliesTo(scope: string, project: string): boolean {
   const p = parseScope(scope);
   if (p.kind === 'global') return true;
   const at = projectOf(project);
-  if (p.kind === 'has') return !!at.root && hasAny(traitsOf(at.root), p.traits);
+  if (p.kind === 'has') return !!at.root && hasAny(knownTraitsOf(at.root), p.traits);
   return p.refs.some((ref) => {
     const want = projectOf(ref);
     return (!!want.root && want.root === at.root) || (!!want.github && want.github === at.github);

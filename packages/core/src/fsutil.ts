@@ -5,7 +5,7 @@
  */
 import { folderReady } from './folders.js';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, type Dirent } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 /** Build and vendor folders no project walk looks into. */
@@ -22,6 +22,15 @@ export function listDir(dir: string): string[] {
   if (!folderReady(dir)) return [];
   try {
     return readdirSync(dir).filter((n) => !SKIP_DIRS.has(n));
+  } catch {
+    return [];
+  }
+}
+/** listDir with what each entry is, by name. */
+function entries(dir: string): Dirent[] {
+  if (!folderReady(dir)) return [];
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((e) => !SKIP_DIRS.has(e.name)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   } catch {
     return [];
   }
@@ -47,10 +56,11 @@ export function walkFiles(root: string, depth: number): string[] {
   for (let d = 0; d <= depth && level.length; d++) {
     const next: string[] = [];
     for (const dir of level) {
-      for (const n of listDir(join(root, dir)).sort()) {
+      for (const e of entries(join(root, dir))) {
         if (++seen > MAX_WALK_ENTRIES) return out;
-        const rel = dir ? `${dir}/${n}` : n;
-        if (isDir(join(root, rel))) {
+        const rel = dir ? `${dir}/${e.name}` : e.name;
+        // The listing says what each entry is; only a link has to be looked up.
+        if (e.isDirectory() || (e.isSymbolicLink() && isDir(join(root, rel)))) {
           if (d < depth) next.push(rel);
         } else out.push(rel);
       }
