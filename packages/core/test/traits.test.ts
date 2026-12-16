@@ -16,7 +16,7 @@ const saved = { ...process.env };
 beforeEach(() => {
   clearProjectCache();
   clearTraitCache();
-  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'jlm-traits-')));
+  tmp = realpathSync.native(mkdtempSync(join(tmpdir(), 'jlm-traits-'))); // native: long names on Windows, as projectOf gives
 });
 afterEach(() => {
   process.env = { ...saved };
