@@ -9,6 +9,7 @@ import { playbookDefs, playbookIds } from '../playbooks/registry.js';
 import { normalizePaths, redundantScope, validPaths, validScope } from '../playbooks/scope.js';
 import type { EvidenceBatch } from './batch.js';
 import { buildExtractionPrompt, CANDIDATES_SCHEMA, knownKeys, promptKeys, type KnownRule } from './prompt.js';
+import type { Say } from './prompts.js';
 import { score } from './score.js';
 import { parseJson, type Runner } from '../runner/ask.js';
 import { canonicalProject, sameProject } from '../projects.js';
@@ -56,6 +57,8 @@ export interface ExtractOptions {
   attempts?: number;
   /** What the developer turned down, newest first: shown so the model does not suggest it again (rejectedTexts). */
   rejected?: readonly string[];
+  /** The user's own instructions (prompts.ts). */
+  say?: Say;
 }
 
 /** Worth one more try: the agent stumbled or answered badly. Quota, auth and cancel fail the same way again. */
@@ -64,7 +67,7 @@ const RETRY_DELAY = 3000;
 
 export async function extract(db: Db, batch: EvidenceBatch, agent: Learner, run: Runner = runAgent, opts: ExtractOptions = {}): Promise<ExtractResult> {
   const known = opts.known ?? [];
-  const prompt = buildExtractionPrompt(batch, playbookDefs(db), known, opts.rejected);
+  const prompt = buildExtractionPrompt(batch, playbookDefs(db), known, opts.rejected, opts.say);
   let last: ExtractResult | undefined;
   for (let attempt = 0; attempt < (opts.attempts ?? 2); attempt++) {
     if (last) await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? RETRY_DELAY));
@@ -77,22 +80,24 @@ export async function extract(db: Db, batch: EvidenceBatch, agent: Learner, run:
   return last!;
 }
 
-/** Reads and stores one answer; an error leaves the batch unmarked. */
-function take(db: Db, batch: EvidenceBatch, res: RunResult, known: readonly KnownRule[], opts: ExtractOptions): ExtractResult {
+type Answer = { candidates: Candidate[]; dropped: number; supports: { k: KnownRule; ids: string[] }[]; error?: ExtractResult['error'] };
+
+/** One answer checked and mapped back to the batch's messages; nothing is stored. */
+export function readAnswer(db: Db, batch: EvidenceBatch, res: RunResult, known: readonly KnownRule[], now: Date): Answer {
+  const failed = (error: NonNullable<ExtractResult['error']>): Answer => ({ candidates: [], dropped: 0, supports: [], error });
   // After the call: a playbook deleted while the model was answering takes nothing more.
   const playbookSet = new Set(playbookIds(db));
-  if (!res.ok) return { candidates: [], dropped: 0, error: { error: res.error, message: res.message } };
+  if (!res.ok) return failed({ error: res.error, message: res.message });
 
   let raw: unknown;
   try {
     raw = parseJson(res.text, 'candidates');
   } catch {
-    return { candidates: [], dropped: 0, error: { error: 'bad-output', message: 'agent output was not JSON' } };
+    return failed({ error: 'bad-output', message: 'agent output was not JSON' });
   }
   const list = (raw as { candidates?: unknown })?.candidates;
-  if (!Array.isArray(list)) return { candidates: [], dropped: 0, error: { error: 'bad-output', message: 'missing candidates array' } };
+  if (!Array.isArray(list)) return failed({ error: 'bad-output', message: 'missing candidates array' });
 
-  const now = opts.now ?? new Date();
   const out: Candidate[] = [];
   let dropped = 0;
   let projects: string[] | undefined;
@@ -147,7 +152,7 @@ function take(db: Db, batch: EvidenceBatch, res: RunResult, known: readonly Know
 
   // Restatements of what was learned already: their quotes go to it.
   const kk = knownKeys(known);
-  const supports: { k: KnownRule; ids: string[] }[] = [];
+  const supports: Answer['supports'] = [];
   const rawSupports = (raw as { supports?: unknown }).supports;
   for (const s of Array.isArray(rawSupports) ? rawSupports : []) {
     const p = SupportIn.safeParse(s);
@@ -155,6 +160,14 @@ function take(db: Db, batch: EvidenceBatch, res: RunResult, known: readonly Know
     const ids = p.success && k ? cited(p.data.evidenceIds).ids : [];
     if (k && ids.length) supports.push({ k, ids });
   }
+  return { candidates: out, dropped, supports };
+}
+
+/** Reads and stores one answer; an error leaves the batch unmarked. */
+function take(db: Db, batch: EvidenceBatch, res: RunResult, known: readonly KnownRule[], opts: ExtractOptions): ExtractResult {
+  const now = opts.now ?? new Date();
+  const { candidates: out, dropped, supports, error } = readAnswer(db, batch, res, known, now);
+  if (error) return { candidates: [], dropped: 0, error };
 
   const ts = now.toISOString();
   tx(db, () => {

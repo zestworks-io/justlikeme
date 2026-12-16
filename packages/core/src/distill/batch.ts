@@ -79,8 +79,34 @@ export function batches(db: Db, opts: { since: string; maxChars?: number; contex
       `SELECT id, kind, text, project, ts, ref, context, files FROM evidence
        WHERE distilled_at IS NULL AND ts >= ? AND kind IN ${LEARNED_KINDS} ORDER BY ts, id`,
     )
-    .all(opts.since) as unknown as (Evidence & { context: string | null; files: string | null })[];
+    .all(opts.since) as unknown as Row[];
+  return toBatches(rows, maxChars, opts.context);
+}
 
+type Row = Evidence & { context: string | null; files: string | null };
+
+/** The newest messages since `since`, read before or not, as one batch of at most `max` messages and `maxChars` (Try). */
+export function sampleBatch(db: Db, opts: { since: string; max: number; maxChars: number }): EvidenceBatch | undefined {
+  const rows = db
+    .prepare(`SELECT id, kind, text, project, ts, ref, context, files FROM evidence WHERE ts >= ? AND kind IN ${LEARNED_KINDS} ORDER BY ts DESC, id DESC LIMIT ?`)
+    .all(opts.since, opts.max * 10) as unknown as Row[];
+  const picked: Row[] = [];
+  const seen = new Set<string>();
+  let size = 0;
+  for (const r of rows) {
+    const own = ownWords(r.text);
+    if (own.trim().length < MIN_CHARS || seen.has(sameKey(own))) continue;
+    const pasted = own === r.text ? 0 : PASTED_EXCERPT;
+    const n = clip(own).length + (contextFor(own, r.context)?.length ?? 0) + pasted;
+    if (picked.length >= opts.max || (picked.length && size + n > opts.maxChars)) break;
+    seen.add(sameKey(own));
+    size += n;
+    picked.push(r);
+  }
+  return toBatches(picked.reverse(), Infinity)[0];
+}
+
+function toBatches(rows: readonly Row[], maxChars: number, context?: ContextPolicy): EvidenceBatch[] {
   const out: EvidenceBatch[] = [];
   let cur: EvidenceBatch = { evidence: [], context: {} };
   let size = 0;
@@ -98,7 +124,7 @@ export function batches(db: Db, opts: { since: string; maxChars?: number; contex
       (first.batch.dupOf ??= {})[r.id] = first.id;
       continue;
     }
-    let ctx = contextFor(own, r.context, opts.context) ?? '';
+    let ctx = contextFor(own, r.context, context) ?? '';
     let itemSize = ev.text.length + ctx.length;
     if (itemSize > maxChars) {
       ctx = '';

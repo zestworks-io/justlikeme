@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { THEMES, applyTheme, type Theme } from '../theme';
 import { LANG_NAMES, LANG_SETTINGS, setLanguage, t, type LangSetting } from '../i18n';
 import { LearningSettings } from '../components/LearningSettings';
+import { PromptSettings } from '../components/PromptSettings';
 import { About } from '../components/About';
 import { Select } from '../components/Select';
 import { Row, Switch } from '../components/settings';
@@ -9,7 +10,7 @@ import { InlineError, PageHead, Skeleton } from '../components/ui';
 import { useConfig } from '../hooks/useConfig';
 import type { Status } from '../types';
 
-export type SettingsSection = 'general' | 'learning' | 'about';
+export type SettingsSection = 'general' | 'learning' | 'prompts' | 'about';
 
 const themeLabel = (x: Theme) => ({ system: t('System'), light: t('Light'), dark: t('Dark') })[x];
 /** Each language is named in itself, so it can be found whatever language the app is in. */
@@ -34,12 +35,13 @@ export function Settings({ section: initial = 'general', status = null, refreshS
   const sections: { id: SettingsSection; title: string; sub: string }[] = [
     { id: 'general', title: t('General'), sub: t('How the app looks and when it runs.') },
     { id: 'learning', title: t('Learning'), sub: t('What JustLikeMe reads, how often it learns, and whether you review what it finds.') },
+    { id: 'prompts', title: t('Prompts'), sub: '' },
     { id: 'about', title: t('About'), sub: t('Which version you have, its license, and where to get help.') },
   ];
   const current = sections.find((x) => x.id === section)!;
   return (
     <main className="page wide">
-      <PageHead title={t('Settings')} sub={t('Changes save as you make them.')} />
+      <PageHead title={t('Settings')} sub={section === 'prompts' ? t('Prompts are saved when you press Save.') : t('Changes save as you make them.')} />
       {error ? <p className="callout red" role="alert"><span>{error}</span></p> : null}
       <div className="settings">
         <nav className="set-nav" aria-label={t('Settings sections')}>
@@ -50,10 +52,13 @@ export function Settings({ section: initial = 'general', status = null, refreshS
           ))}
         </nav>
         <div className="form set-body">
-          <div className="set-head">
-            <h2>{current.title}</h2>
-            <p className="help">{current.sub}</p>
-          </div>
+          {/* Prompts heads its own two levels: the list, and the prompt that is open. */}
+          {section === 'prompts' ? null : (
+            <div className="set-head">
+              <h2>{current.title}</h2>
+              <p className="help">{current.sub}</p>
+            </div>
+          )}
           {section === 'general' ? (
             <div className="set-card">
               <div className="set-row">
@@ -97,6 +102,8 @@ export function Settings({ section: initial = 'general', status = null, refreshS
           ) : null}
 
           {section === 'about' ? <About /> : null}
+
+          {section === 'prompts' ? <PromptSettings onDone={refreshStatus} /> : null}
 
           {section === 'learning' ? <LearningSettings cfg={cfg} put={put} status={status} refreshStatus={refreshStatus} /> : null}
 

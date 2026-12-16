@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import type { DomainId, Evidence } from '../types.js';
 import type { EvidenceBatch } from './batch.js';
 import { redact } from '../redact.js';
+import { defaultSay, extraLine, line, type Say } from './prompts.js';
 
 /** What was learned already, shown so the model cites it instead of restating it: an accepted rule or a pending suggestion. */
 export type KnownRule = { id: string; text: string; kind: 'rule' | 'suggestion' };
@@ -98,7 +99,7 @@ export function promptKeys(batch: EvidenceBatch): { items: Evidence[]; idOf: Map
   return { items, idOf, projects, projectOf };
 }
 
-export function buildExtractionPrompt(batch: EvidenceBatch, playbooks: PromptPlaybook[], known: readonly KnownRule[] = [], rejected: readonly string[] = []): string {
+export function buildExtractionPrompt(batch: EvidenceBatch, playbooks: PromptPlaybook[], known: readonly KnownRule[] = [], rejected: readonly string[] = [], say: Say = defaultSay): string {
   const k = promptKeys(batch);
   const kk = knownKeys(known);
   const rj = rejectedLines(rejected);
@@ -112,12 +113,23 @@ export function buildExtractionPrompt(batch: EvidenceBatch, playbooks: PromptPla
     if (batch.files?.[e.id]?.length) o.editing = r(batch.files[e.id].join(', '));
     return JSON.stringify(o);
   });
+  return readingTemplate(say, {
+    playbooks: playbooks.map((p) => `- ${p.id}: ${p.covers || p.title}`),
+    known: kk.lines,
+    rejected: rj,
+    projects: k.projects.map((p, i) => `P${i + 1} = ${r(homeRelative(p))}`),
+    items,
+  });
+}
+
+/** The reading prompt around its data (each a list of lines). */
+export function readingTemplate(say: Say, d: Record<'playbooks' | 'known' | 'rejected' | 'projects' | 'items', readonly string[]>): string {
   return [
     'You are distilling one developer\'s personal working standards from things they actually said to their coding agents.',
     'Only the "said" field is the developer\'s own words and the only source of style. "replyingTo" (sent only with short or reacting messages) is the end of the agent message they were reacting to — use it only to understand what they were correcting. "pasted" is the start of text they pasted (logs, docs, notes, often written by an agent) — also only for understanding, never a source of their standards.',
     '',
     'Domains (the user\'s playbooks; answer with the id before the colon):',
-    ...playbooks.map((p) => `- ${p.id}: ${p.covers || p.title}`),
+    ...d.playbooks,
     '',
     'Rule types:',
     '- rule: a standing preference or standard ("release notes are concise and thank users")',
@@ -134,34 +146,35 @@ export function buildExtractionPrompt(batch: EvidenceBatch, playbooks: PromptPla
     'Paths (optional): "editing" lists files the agent was changing around that message. Only when a rule is clearly about one part of a codebase (a folder, a kind of file), add "paths": up to 5 project-relative glob patterns, such as ["packages/ui/**"] or ["**/*.test.ts"], with no braces, commas or spaces (two kinds of file are two patterns). Prefer a folder or file-type pattern to single files. Leave "paths" out for rules about how they work in general.',
     '',
     'Instructions:',
-    '- Extract durable, reusable standards: how they work, and the quality bar they hold, that would carry over to their next project. Skip one-off task instructions ("fix this bug", "open the file").',
-    '- Skip product decisions: what one app does or offers its users — its features, pricing or business model, trial lengths, onboarding steps, which options a screen has, its wording or copy ("use a one-time purchase with a free tier", "offer a 7-day trial on first run", "give theme switching three options"). Those are the product\'s, not the developer\'s skill, even when said firmly.',
-    '- Each candidate is one concise imperative sentence (at most about 30 words) about one habit, written in the language the developer mostly uses in these items. Two habits are two candidates.',
+    ...line(say('reading.learn')),
+    ...line(say('reading.skip')),
+    ...line(say('reading.wording')),
     '- Cite the ids that support it in evidenceIds, copied exactly from the items. Never cite an id that is not listed below.',
     '- Only a "never / don\'t / 不要" about that kind of irreversible harm is redline. Any other "never / don\'t" (about style, wording, docs, process, design) is a rule: "never drop the interview questions from the docs" is a rule, not a redline.',
     '- Do not include secrets, tokens, emails or personal data in any text.',
     '- If nothing durable is present, return {"candidates": []}.',
-    ...(kk.lines.length
+    ...extraLine(say, 'reading'),
+    ...(d.known.length
       ? [
           '',
           'Already learned (R = accepted rules, S = pending suggestions). When an item only says one of these again, do not write a candidate for it: add {"id": the key, "evidenceIds": the item ids} to "supports" instead. Write a candidate only for what none of them says.',
-          ...kk.lines,
+          ...d.known,
         ]
       : []),
-    ...(rj.length
+    ...(d.rejected.length
       ? [
           '',
           'The developer rejected these suggestions before. Do not suggest any of them again, reworded, narrowed to a project or split up; an item that only says one of them gets no candidate. A habit they clearly did not cover is fine.',
-          ...rj,
+          ...d.rejected,
         ]
       : []),
     '',
-    `Return only JSON: {"candidates":[{"domain","type","scope","text","evidenceIds","paths"?}]${kk.lines.length ? ',"supports":[{"id","evidenceIds"}]' : ''}}`,
+    `Return only JSON: {"candidates":[{"domain","type","scope","text","evidenceIds","paths"?}]${d.known.length ? ',"supports":[{"id","evidenceIds"}]' : ''}}`,
     '',
     'Projects:',
-    ...k.projects.map((p, i) => `P${i + 1} = ${r(homeRelative(p))}`),
+    ...d.projects,
     '',
     'Items (one JSON object per line):',
-    ...items,
+    ...d.items,
   ].join('\n');
 }

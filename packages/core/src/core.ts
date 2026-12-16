@@ -6,10 +6,11 @@ import { AGENTS, agentByKey, type AgentKey } from './agents/index.js';
 import { agentProblems, ownSkillCopies, SKILL_KINDS, targetsFor, type ProblemId } from './agents/problems.js';
 import { AGENT_KEYS, type Config, learnCron, mergeConfig, resolveSince, saveConfig } from './config.js';
 import { getSetting, setSetting, tx, type Db } from './db.js';
-import { batches, fullRunSize, LEARNED_KINDS, learnCounts } from './distill/batch.js';
-import { dedupe } from './distill/dedupe.js';
-import { expireCandidates, extract, isWaiting, knownProjects, listCandidates, pruneCandidates, rejectedTexts, settleFailures, type FailedBatch, type StoredCandidate } from './distill/extract.js';
-import type { KnownRule } from './distill/prompt.js';
+import { batches, clip, fullRunSize, LEARNED_KINDS, learnCounts, sampleBatch } from './distill/batch.js';
+import { combineAgain, combiningTemplate, dedupe } from './distill/dedupe.js';
+import { expireCandidates, extract, isWaiting, knownProjects, listCandidates, pruneCandidates, readAnswer, rejectedTexts, settleFailures, type FailedBatch, type StoredCandidate } from './distill/extract.js';
+import { buildExtractionPrompt, CANDIDATES_SCHEMA, readingTemplate, type KnownRule } from './distill/prompt.js';
+import { describePrompts, sayWith, withDraft, type PromptView } from './distill/prompts.js';
 import { pool } from './distill/pool.js';
 import { needsReview, notTheirWords } from './distill/validate.js';
 import { ownWords } from './pasted.js';
@@ -27,7 +28,7 @@ import { hasAny, traitsOf } from './traits.js';
 import { addExclusion, leftOutMatcher, leftOutRoots, removeExclusion, scan, type ScanResult } from './indexer.js';
 import { listSessions, type SessionPage, type SessionQuery } from './sessions.js';
 import { FALLBACK, PROJECT_FIT, addPlaybook, deletable, dropPlaybook, isPlaybook, playbookDef, playbookDefs, updatePlaybook, type PlaybookDef, type PlaybookInput } from './playbooks/registry.js';
-import { saveSuggestions, suggestPlaybooks, suggestions } from './distill/suggest.js';
+import { playbooksAgain, playbooksTemplate, saveSuggestions, suggestPlaybooks, suggestions } from './distill/suggest.js';
 import * as health from './health.js';
 import type { PlaybookStore } from './playbooks/store.js';
 import { detectGh, detectLocalAgents, type AgentStatus, type AgentStatuses } from './runner/detect.js';
@@ -48,6 +49,11 @@ const DETECTION_TTL_MS = 60_000;
 
 /** A run that was still going when JustLikeMe quit. */
 const INTERRUPTED = 'Interrupted — JustLikeMe was closed';
+/** What Try reads: the newest messages, up to this many and this much text. */
+const TRY_MESSAGES = 40;
+const TRY_CHARS = 15_000;
+/** Try's runs in Activity. */
+const TRY_TASK = 'try-prompt';
 /** Learning batches run at once. */
 const EXTRACT_CONCURRENCY = 2;
 /** Errors every batch would hit the same way: the run stops instead of trying the rest. */
@@ -79,6 +85,12 @@ export interface ApplyRules {
   removing: { text: string; rule?: Rule & { held?: true }; agents: AgentChoice[]; why: RemovalWhy[] }[];
   held: (Rule & { held: true })[];
 }
+
+/** What Try found (Core.tryReading), or why it did not run. */
+export type TryResult =
+  | { ok: true; messages: number; dropped: number; usage: RunUsage; rules: { text: string; type: Rule['type']; scope: Scope; domain: DomainId; quotes: string[]; quoteCount: number }[] }
+  | { ok: false; reason: 'running' | 'budget' | 'empty' | 'cancelled' }
+  | { ok: false; reason: 'failed'; error: string };
 
 export interface DistillResult {
   batches: number;
@@ -377,6 +389,7 @@ export class Core extends EventEmitter {
       this.emit('event', { type: 'distill', result: out });
       return out;
     }
+    const say = sayWith(this.config.prompts);
     const bs = batches(this.db, { since });
     // Progress counts messages, including ones learned before a quit, so a resumed run shows where it really is.
     const progress = learnCounts(this.db, since);
@@ -399,7 +412,7 @@ export class Core extends EventEmitter {
     // got through counts no failures: the agent was down, not the messages bad.
     const failed: FailedBatch[] = [];
     let ok = 0;
-    const extractOpts = { model: this.readModel(), now: this.clock(), onRuleEvidence, retryDelayMs: this.retryDelayMs, rejected: rejectedTexts(this.db) };
+    const extractOpts = { model: this.readModel(), now: this.clock(), onRuleEvidence, retryDelayMs: this.retryDelayMs, rejected: rejectedTexts(this.db), say };
     await pool(bs, EXTRACT_CONCURRENCY, async (b) => {
       if (error || (!ok && failed.length >= STOP_AFTER_FAILURES)) return;
       const r = await extract(this.db, b, this.config.agent, run, { ...extractOpts, known: known() });
@@ -436,7 +449,7 @@ export class Core extends EventEmitter {
     let combined = 0;
     let folded = 0;
     if (!error) {
-      const d = await dedupe(this.db, this.config.agent, run, { ...mergeOpts, rules: this.store.list(), model: this.config.model });
+      const d = await dedupe(this.db, this.config.agent, run, { ...mergeOpts, rules: this.store.list(), model: this.config.model, say });
       if (d.errors.length) dedupeError = d.errors.join('; ');
       if (d.merged + d.attached + d.suppressed) {
         // Re-run the cheap pass so conflicts and promotions see the merged evidence.
@@ -455,12 +468,12 @@ export class Core extends EventEmitter {
     // Then whether a group of rules deserves a playbook of its own (best-effort, like dedupe).
     let suggested = 0;
     let suggestError: string | undefined;
-    if (!error && !guard.reached()) ({ suggested, error: suggestError } = await suggestPlaybooks(this.db, this.config.agent, run, { rules: this.store.list(), model: this.config.model, now: this.clock() }));
+    if (!error && !guard.reached()) ({ suggested, error: suggestError } = await suggestPlaybooks(this.db, this.config.agent, run, { rules: this.store.list(), model: this.config.model, now: this.clock(), say }));
     // And firmer wording for the rules the agents are not following (best-effort, once per wording).
     let strongerError: string | undefined;
     if (!error && !guard.reached()) {
       const quote = (ids: string[]) => getEvidence(this.db, ids).map((e) => e.text);
-      ({ error: strongerError } = await health.suggestStronger(this.db, this.config.agent, run, this.store.list(), this.ruleHealth().notFollowed, quote, this.config.model));
+      ({ error: strongerError } = await health.suggestStronger(this.db, this.config.agent, run, this.store.list(), this.ruleHealth().notFollowed, quote, this.config.model, say));
     }
     // Out of budget is not a failure: the rest waits for next month (or a higher budget).
     const budgetReached = !!error?.startsWith('budget:') || guard.reached();
@@ -494,6 +507,86 @@ export class Core extends EventEmitter {
     } catch (e) {
       return finishRun(this.db, r.id, { status: 'failed', error: (e as Error).message });
     }
+  }
+
+  // ---- the prompts (Settings → Prompts) ------------------------------------
+  /** Every prompt sent to the model: its editable sections and the fixed text around them. */
+  prompts(): PromptView[] {
+    return describePrompts(this.config.prompts, {
+      reading: (say) => readingTemplate(say, { playbooks: ['[your playbooks]'], known: ['[rules and suggestions you have]'], rejected: ['[suggestions you rejected]'], projects: ['[your project folders]'], items: ['[your messages]'] }),
+      combining: (say) => combiningTemplate(say, '[playbook]', ['[your rules and suggestions]']),
+      playbooks: (say) => playbooksTemplate(say, { playbooks: ['[your playbooks]'], rejected: ['[playbooks you rejected]'], rules: ['[your rules]'] }),
+      wording: (say) => health.wordingTemplate(say, ['[rules your agents did not follow, and what you said]']),
+    });
+  }
+
+  /**
+   * After an edit, the next learning run looks again with this prompt at what it has looked at before: areas with
+   * suggestions waiting, playbooks that could be split, or rules not followed. Calls no model itself. Reading history has its own way (rebuildLearning). A run going on now would mark them as seen again.
+   */
+  lookAgain(id: string): { ok: true } | { ok: false; reason: 'running' } {
+    const marks = new Map<string, (db: Db) => void>([['combining', combineAgain], ['playbooks', playbooksAgain], ['wording', health.strongerAgain]]);
+    const again = marks.get(id);
+    if (!again) throw new CoreError(404, `unknown prompt ${id}`);
+    if (this.distilling) return { ok: false, reason: 'running' };
+    again(this.db);
+    return { ok: true };
+  }
+
+  /**
+   * Try: what reading the newest messages with these (unsaved) instructions would find. One model call, recorded in
+   * Activity for its cost; no suggestion is saved and no message marked as read. Known and rejected rules are left out of
+   * the prompt, or nearly everything would only be reported as known.
+   */
+  async tryReading(draft: unknown): Promise<TryResult> {
+    const say = sayWith(withDraft(this.config.prompts, 'reading', draft));
+    if (this.getSetting('onboarded') !== '1') throw new CoreError(409, 'finish setup first'); // nothing is sent before that
+    if (this.distilling || this.trying) return { ok: false, reason: 'running' };
+    if (this.spending().over) return { ok: false, reason: 'budget' };
+    const trying = (this.trying = new AbortController());
+    try {
+      await foldersSettled(knownProjects(this.db));
+      const batch = sampleBatch(this.db, { since: resolveSince(this.config.scan.since, this.clock()), max: TRY_MESSAGES, maxChars: TRY_CHARS });
+      if (!batch) return { ok: false, reason: 'empty' };
+      if (trying.signal.aborted) return { ok: false, reason: 'cancelled' };
+      const agent = this.config.agent;
+      const metered = meter(this.run);
+      const r = startRun(this.db, TRY_TASK, { agent, manual: true, agentCalled: true });
+      try {
+        const res = await metered.run({
+          agent,
+          prompt: buildExtractionPrompt(batch, playbookDefs(this.db), [], [], say),
+          model: this.readModel(),
+          jsonSchema: CANDIDATES_SCHEMA,
+          signal: AbortSignal.any([trying.signal, this.closing.signal]),
+        });
+        const a = readAnswer(this.db, batch, res, [], this.clock());
+        const usage = metered.usage();
+        const cancelled = trying.signal.aborted;
+        // Cancelling is the user's choice, not a failure; what the call cost is still recorded.
+        const error = cancelled ? undefined : a.error && `${a.error.error}: ${a.error.message}`;
+        finishRun(this.db, r.id, { status: error ? 'failed' : 'done', error, modelUsage: usage, output: cancelled ? 'cancelled\n' : `${a.candidates.length} rules from ${batch.evidence.length} messages; nothing saved\n` });
+        if (cancelled) return { ok: false, reason: 'cancelled' };
+        if (a.error) return { ok: false, reason: 'failed', error: a.error.message };
+        return {
+          ok: true,
+          messages: batch.evidence.length,
+          dropped: a.dropped,
+          usage,
+          rules: a.candidates.map((c) => ({ text: c.text, type: c.type, scope: c.scope, domain: c.domain, quotes: getEvidence(this.db, c.evidenceIds.slice(0, 3)).map((e) => clip(ownWords(e.text), 300)), quoteCount: c.evidenceIds.length })),
+        };
+      } catch (e) {
+        finishRun(this.db, r.id, { status: 'failed', error: (e as Error).message, modelUsage: metered.usage() });
+        throw e;
+      }
+    } finally {
+      this.trying = null;
+    }
+  }
+  private trying: AbortController | null = null;
+
+  cancelTry(): void {
+    this.trying?.abort();
   }
 
   /** For the rebuild confirm: what relearning everything in the current range would read and roughly cost in calls. */

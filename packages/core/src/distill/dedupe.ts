@@ -18,6 +18,7 @@ import { containsSecret } from '../redact.js';
 import { pool } from './pool.js';
 import { score } from './score.js';
 import { refold, settleFamily } from './families.js';
+import { defaultSay, extraLine, line, type Say } from './prompts.js';
 
 /** Most recent rejections a pass looks among, and the most it shows, to keep the prompt bounded as rejections pile up. */
 const MAX_REJECTED = 100;
@@ -41,6 +42,8 @@ export interface DedupeOptions {
   model?: string;
   now?: Date;
   domains?: DomainId[];
+  /** The user's own instructions (prompts.ts). */
+  say?: Say;
 }
 
 export interface DedupeResult {
@@ -99,13 +102,14 @@ export const DEDUPE_SCHEMA = {
 const MAX_COMBINED_WORDS = 40;
 const words = (text: string) => text.trim().split(/\s+/).filter(Boolean).length + (text.match(/\p{Script=Han}/gu)?.length ?? 0) / 2;
 
-const GROUP_INSTRUCTIONS = [
+const groupInstructions = (say: Say) => [
   '',
   'Also report two more kinds of group. Neither is merged; the developer sees each group together and picks.',
-  '- "related": items where one says part of what another says, or only adds a detail, an example or a condition to it, so the developer would otherwise review the same habit twice; e.g. a procedure and a rule covering the same audit-and-fix loop. Not items that merely share a topic or area: "keep screens consistent" and "keep Settings simple" are two habits, not one. A candidate that overlaps an "accepted" rule goes in a group with that rule (it will be offered as a merge into it). For each related group also write "text": ONE rule that keeps what the items say, as one concise imperative sentence or short ordered steps (at most ' + MAX_COMBINED_WORDS + ' words), in the language the items use; if it cannot be said that briefly, the items are separate habits: leave them out of "related". And "type": procedure if it has ordered steps, otherwise the type most of the items have (redline only if one of them is a redline).',
-  '- "conflicts": exactly two items that cannot both be followed in the same project, e.g. "never push unless told" and "commit and push straight to main". A candidate against an "accepted" rule counts too. Not items that apply to different projects or situations.',
+  ...line(say('combining.related'), '- "related": ', ' A candidate that overlaps an "accepted" rule goes in a group with that rule (it will be offered as a merge into it). For each related group also write "text": ONE rule that keeps what the items say, as one concise imperative sentence or short ordered steps (at most ' + MAX_COMBINED_WORDS + ' words), in the language the items use; if it cannot be said that briefly, the items are separate habits: leave them out of "related". And "type": procedure if it has ordered steps, otherwise the type most of the items have (redline only if one of them is a redline).'),
+  ...line(say('combining.conflicts'), '- "conflicts": exactly two items '),
   '- "rejected" items are only for spotting restatements in "clusters": leave them out of "related" and "conflicts".',
-  '- "product": ids of "candidate" items that are product decisions rather than the developer\'s working standards: what one app does or offers its users (its features, pricing or business model, trial lengths, onboarding steps, which options a screen has, its copy). How the developer works or the quality bar they hold across projects is not a product decision.',
+  ...line(say('combining.product'), '- "product": ids of "candidate" items that are '),
+  ...extraLine(say, 'combining'),
   '- An id may appear in "clusters", "related" and "conflicts" groups at most once each. A related group has at least two ids; a conflict has exactly two.',
   '',
   'Return only JSON: {"clusters":[{"ids":["p1","p4"]}],"related":[{"ids":["p2","p7","p9"],"text":"…","type":"procedure"}],"conflicts":[{"ids":["p3","p5"]}],"product":["p6"]}',
@@ -174,21 +178,26 @@ function label(picked: Pick[]): Item[] {
 const textOf = (i: Item) => (i.kind === 'accepted' ? i.r.text : i.c.text);
 const typeOf = (i: Item) => (i.kind === 'accepted' ? i.r.type : i.c.type);
 
-function buildDedupePrompt(domain: DomainId | 'all', items: Item[]): string {
+function buildDedupePrompt(domain: DomainId | 'all', items: Item[], say: Say): string {
+  return combiningTemplate(say, domain, items.map((i) => JSON.stringify({ id: i.label, kind: i.kind, type: typeOf(i), text: textOf(i) })));
+}
+
+/** The combining prompt around its items. */
+export function combiningTemplate(say: Say, domain: string, items: readonly string[]): string {
   return [
     domain === 'all'
       ? 'Below are rules about one developer\'s working standards, from every area of their work. Some say the same thing in different words, filed under different areas.'
       : `Below are rules about one developer's working standards (domain: ${domain}). Some say the same thing in different words.`,
     'Group the ids of items that state the same rule: same meaning, same scope of action, same direction.',
-    '- Do not group items that only share a topic, or where one is a narrower or broader version of the other.',
+    ...line(say('combining.same')),
     '- Never group "do X" with "don\'t X".',
     '- "accepted" and "rejected" items are decisions the developer already made; group a "candidate" with one only if it restates it.',
     '- Use only ids listed below, each in at most one group. A group has at least two ids. Leave out items with no duplicate.',
     '- If nothing is duplicated, "clusters" is empty.',
-    ...GROUP_INSTRUCTIONS,
+    ...groupInstructions(say),
     '',
     'Items (one JSON object per line):',
-    ...items.map((i) => JSON.stringify({ id: i.label, kind: i.kind, type: typeOf(i), text: textOf(i) })),
+    ...items,
   ].join('\n');
 }
 
@@ -215,12 +224,15 @@ function validClusters(raw: unknown, byLabel: Map<string, Item>): Item[][] {
  * kept short), so the pending suggestions are looked at once more with it.
  */
 const MARKER_PREFIX = 'dedupe:v4:';
+/** The next pass looks at every area again (Settings → Prompts, after an edit). */
+export const combineAgain = (db: Db) => settingsLike(db, 'dedupe:').forEach(({ key }) => deleteSetting(db, key));
 const markerKey = (d: DomainId | 'all') => `${MARKER_PREFIX}${d}`;
 /** Accepted rules are remembered in the markers too, by id and text (an edited rule is looked at again). */
 const ruleMark = (r: Rule) => `rule:${r.id}:${r.text}`;
 
 export async function dedupe(db: Db, agent: Learner, run: Runner = runAgent, opts: DedupeOptions = {}): Promise<DedupeResult> {
   const now = opts.now ?? new Date();
+  const say = opts.say ?? defaultSay;
   const res: DedupeResult = { merged: 0, attached: 0, suppressed: 0, related: 0, combined: 0, conflicts: 0, products: 0, errors: [] };
 
   // Markers of an older prompt version are never read again.
@@ -251,13 +263,13 @@ export async function dedupe(db: Db, agent: Learner, run: Runner = runAgent, opt
       if (fatal) return;
       let groups: Groups;
       try {
-        const r = await run({ agent, prompt: buildDedupePrompt(domain, items), model: opts.model, jsonSchema: DEDUPE_SCHEMA });
+        const r = await run({ agent, prompt: buildDedupePrompt(domain, items, say), model: opts.model, jsonSchema: DEDUPE_SCHEMA });
         if (!r.ok) {
           res.errors.push(`${domain}: ${r.error}: ${r.message}`);
           if (FATAL.includes(r.error)) fatal = true;
           return;
         }
-        groups = parseGroups(parseJson(r.text, 'clusters'), new Map(items.map((i) => [i.label, i])));
+        groups = parseGroups(parseJson(r.text, 'clusters'), new Map(items.map((i) => [i.label, i])), say);
       } catch (e) {
         res.errors.push(`${domain}: ${(e as Error).message}`);
         return;
@@ -297,12 +309,12 @@ async function acrossDomains(db: Db, agent: Learner, run: Runner, opts: DedupeOp
   if (!chunks.length) return;
   for (const items of chunks) {
     try {
-      const r = await run({ agent, prompt: buildDedupePrompt('all', items), model: opts.model, jsonSchema: DEDUPE_SCHEMA });
+      const r = await run({ agent, prompt: buildDedupePrompt('all', items, opts.say ?? defaultSay), model: opts.model, jsonSchema: DEDUPE_SCHEMA });
       if (!r.ok) {
         res.errors.push(`all: ${r.error}: ${r.message}`);
         return;
       }
-      const g = parseGroups(parseJson(r.text, 'clusters'), new Map(items.map((i) => [i.label, i])));
+      const g = parseGroups(parseJson(r.text, 'clusters'), new Map(items.map((i) => [i.label, i])), opts.say ?? defaultSay);
       const clusters = g.clusters.filter((cl) => new Set(cl.map((i) => (i.kind === 'accepted' ? i.r.domain : i.c.domain))).size > 1);
       tx(db, () => {
         dropProducts(db, g.product, res);
@@ -321,15 +333,18 @@ async function acrossDomains(db: Db, agent: Learner, run: Runner, opts: DedupeOp
 type Combined = { items: Item[]; text: string; type: Rule['type'] };
 type Groups = { clusters: Item[][]; related: Combined[]; conflicts: Item[][]; product: StoredCandidate[] };
 
-/** A pass's answer: duplicates (required), and same-habit groups and contradictions (missing or junk: none). */
-function parseGroups(raw: unknown, byLabel: Map<string, Item>): Groups {
+/**
+ * A pass's answer: duplicates (required), and same-habit groups and contradictions (missing or junk: none). A check the
+ * user turned off (its section emptied) finds nothing, whatever the model answers.
+ */
+function parseGroups(raw: unknown, byLabel: Map<string, Item>, say: Say): Groups {
   const r = raw as { related?: unknown; conflicts?: unknown; product?: unknown };
   const product = Array.isArray(r?.product) ? r.product.flatMap((id) => { const i = typeof id === 'string' ? byLabel.get(id) : undefined; return i?.kind === 'candidate' ? [i.c] : []; }) : [];
   return {
     clusters: validClusters(raw, byLabel),
-    related: combinedGroups(r?.related, byLabel),
-    conflicts: optionalClusters(r?.conflicts, byLabel).filter((cl) => cl.length === 2),
-    product,
+    related: say('combining.related') ? combinedGroups(r?.related, byLabel) : [],
+    conflicts: say('combining.conflicts') ? optionalClusters(r?.conflicts, byLabel).filter((cl) => cl.length === 2) : [],
+    product: say('combining.product') ? product : [],
   };
 }
 

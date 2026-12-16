@@ -1,0 +1,62 @@
+These are one developer's working standards, sorted into playbooks. Each playbook becomes a skill their coding agent loads when the work matches.
+Below is every rule they have so far: find the kinds of work they keep coming back to that no playbook covers yet.
+
+Their playbooks (id: what it covers):
+- design: Design & UX — the design standards they hold across products: simplicity, consistency between screens, layout, font sizes, following sibling projects. Not what one product does or offers (a product decision: skip it)
+- ai: AI features — how they build features on AI models: model choice and cost, prompts, evals before calling it done, API key use. Not what one product's AI feature does (a product decision: skip it)
+- testing-mobile: Testing — Mobile — checking a change works on iOS and Android: simulator, emulator vs connected phone, TestFlight and release builds, sandbox purchases, test data, screenshots as evidence. A rule for one platform only is scoped to it (has:ios, has:android)
+- testing-web: Testing — Web — checking a change works in the browser: walkthroughs, which pages, layout/content/UX checks
+- testing-backend: Testing — Backend — checking a server or API change works: calling endpoints, test vs prod databases, logs, load. Not unit-test style in general (review)
+- voice: Writing & docs — how text sounds and what docs exist: tone, length, language mix, words to avoid; which docs to keep and where, keeping vs deleting, editing in place vs regenerating. Not what goes in release notes (release)
+- release: Release — shipping and deploying: version bumps, release note content, build and deploy scripts, store listings, migrations at deploy, rollbacks. Not git commit/push habits (workstyle)
+- review: Review & audit — what good code is when writing, reviewing or auditing it: prod readiness, error handling, empty states, dead code, API and schema design, running cost
+- workstyle: Work style — how the agent runs a session: autonomy, when to ask, planning vs just building, git habits. Only when no other playbook fits
+
+Suggest a new playbook only where:
+- at least 4 of the rules below share one theme, a kind of work the agent would recognise on its own ("Desktop apps", "Privacy & compliance", "Progress & loading states");
+- no existing playbook already covers that theme (a rule filed in the wrong playbook is not a reason);
+- the theme carries over to other projects, not one product.
+At most 6. If nothing qualifies, return {"suggestions": []}.
+
+For each: title (2–4 words, in the language of the rules), covers (one line: what belongs, and what stays in other playbooks), when (when an agent should load it, as a gerund phrase such as "building or packaging desktop apps"), items (the labels of the rules that move into it).
+
+Return only JSON: {"suggestions":[{"title","covers","when","items"}]}
+
+Rules (label [playbook] text):
+i1 [workstyle] Desktop rule 1
+i2 [workstyle] Desktop rule 2
+i3 [workstyle] Desktop rule 3
+i4 [workstyle] Desktop rule 4
+=====
+These are one developer's working standards, sorted into playbooks. Each playbook becomes a skill their coding agent loads when the work matches.
+Some of the rules below sit in the catch-all (workstyle) or in a playbook that has grown to cover several topics.
+
+Their playbooks (id: what it covers):
+- design: Design & UX — the design standards they hold across products: simplicity, consistency between screens, layout, font sizes, following sibling projects. Not what one product does or offers (a product decision: skip it)
+- ai: AI features — how they build features on AI models: model choice and cost, prompts, evals before calling it done, API key use. Not what one product's AI feature does (a product decision: skip it)
+- testing-mobile: Testing — Mobile — checking a change works on iOS and Android: simulator, emulator vs connected phone, TestFlight and release builds, sandbox purchases, test data, screenshots as evidence. A rule for one platform only is scoped to it (has:ios, has:android)
+- testing-web: Testing — Web — checking a change works in the browser: walkthroughs, which pages, layout/content/UX checks
+- testing-backend: Testing — Backend — checking a server or API change works: calling endpoints, test vs prod databases, logs, load. Not unit-test style in general (review)
+- voice: Writing & docs — how text sounds and what docs exist: tone, length, language mix, words to avoid; which docs to keep and where, keeping vs deleting, editing in place vs regenerating. Not what goes in release notes (release)
+- release: Release — shipping and deploying: version bumps, release note content, build and deploy scripts, store listings, migrations at deploy, rollbacks. Not git commit/push habits (workstyle)
+- review: Review & audit — what good code is when writing, reviewing or auditing it: prod readiness, error handling, empty states, dead code, API and schema design, running cost
+- workstyle: Work style — how the agent runs a session: autonomy, when to ask, planning vs just building, git habits. Only when no other playbook fits
+
+Suggest a new playbook only where:
+- at least 4 of the rules below share one theme, a kind of work the agent would recognise on its own ("Desktop apps", "Privacy & compliance", "Progress & loading states");
+- no existing playbook already covers that theme (a rule filed in the wrong playbook is not a reason);
+- the theme carries over to other projects, not one product.
+At most 3. If nothing qualifies, return {"suggestions": []}.
+
+For each: title (2–4 words, in the language of the rules), covers (one line: what belongs, and what stays in other playbooks), when (when an agent should load it, as a gerund phrase such as "building or packaging desktop apps"), items (the labels of the rules that move into it).
+
+Return only JSON: {"suggestions":[{"title","covers","when","items"}]}
+
+Rules (label [playbook] text):
+i1 [workstyle] Desktop rule 1
+i2 [workstyle] Desktop rule 2
+i3 [workstyle] Desktop rule 3
+i4 [workstyle] Desktop rule 4
+i5 [workstyle] Desktop rule 5
+i6 [workstyle] Desktop rule 6
+i7 [workstyle] Desktop rule 7

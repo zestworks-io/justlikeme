@@ -234,6 +234,25 @@ wrote them in), and the open-source licenses.
 Settings → Learning also holds the agent learning runs through, the model it uses, and a monthly budget. When the
 budget is used up, learning waits until next month and the Inbox says so.
 
+**Prompts:** what JustLikeMe tells the model, and how to change it. There are four: *Reading history* (what to learn,
+what to skip, how to word a rule), *Combining rules* (repeats, related rules, contradictions, product decisions to
+drop), *Suggesting playbooks* and *Firmer wording*. Each opens with its editable parts filled in; **The whole prompt**
+shows everything that is sent. The rest is fixed, because JustLikeMe needs it to read the answer.
+
+- Press **Save** to use your text. Text you haven't saved is kept until you quit the app. **Reset to default** brings
+  ours back.
+- **Anything else**, in every prompt, is for instructions the other parts have no place for, such as "I mostly build
+  games, so pay attention to performance habits". It starts empty, and wins where it differs from the parts above it.
+- *What to skip* can be left empty, so nothing is skipped. Emptying *Related rules*, *Contradictions* or *Product
+  decisions to drop* turns that check by the model off. Plainly opposite rules are still pointed out without it.
+- **Try on recent messages** (Reading history) makes one model call that shows what your text would find in up to 40 of
+  your newest messages. Nothing is added to your inbox; the call counts towards your budget and is listed in Activity.
+- Changes apply to new messages and rules. For the ones already looked at, use **Rebuild from scratch…** (Reading
+  history) or **Look again on the next run** (the others): suggestions waiting in
+  your inbox, playbooks that could be split, or rules your agents don't follow. Both make more model calls.
+- If an update changes a default you edited, your text stays in use. The prompt is marked *Default changed*, shows what
+  changed, and lets you take the new one or keep yours.
+
 ## Command line
 
 The `jlm` command comes with `npm install -g justlikeme`. It uses the same data as the app, and while the app (or

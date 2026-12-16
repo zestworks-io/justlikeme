@@ -1,0 +1,7 @@
+Each rule below is in a developer's agent instructions (CLAUDE.md, AGENTS.md, GEMINI.md or Cursor rules), yet they had to say it again in later sessions: the agent did not follow it.
+Rewrite each so an agent cannot miss or misread it: keep the meaning and the language it is written in; make it specific, imperative and checkable; name the trigger ("before …", "whenever …") when the quotes show one. Under 45 words. Do not add requirements the quotes do not support.
+
+Return only JSON: {"rules":[{"id","text"}]}
+
+id r1: Run the tests
+  said again: run the tests first!

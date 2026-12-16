@@ -151,6 +151,10 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
     ['GET', /^\/api\/estimate$/, (_r, _p, _b, url) => core.estimate(url.searchParams.get('since') ?? undefined)],
     ['POST', /^\/api\/scan$/, () => core.scan()],
     ['POST', /^\/api\/distill$/, () => core.distill()],
+    ['GET', /^\/api\/prompts$/, () => core.prompts()],
+    ['POST', /^\/api\/prompts\/try$/, (_r, _p, b) => core.tryReading((b as { sections?: unknown } | null)?.sections)],
+    ['POST', /^\/api\/prompts\/try\/cancel$/, () => (core.cancelTry(), { ok: true })],
+    ['POST', /^\/api\/prompts\/([a-z]+)\/again$/, (_r, [id]) => core.lookAgain(id)],
     ['GET', /^\/api\/learn\/rebuild$/, () => core.rebuildEstimate()],
     ['POST', /^\/api\/learn\/rebuild$/, () => core.rebuildLearning()],
     [

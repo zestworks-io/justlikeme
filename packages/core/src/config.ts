@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { AGENT_KEY_LIST } from './agents/index.js';
 import { ensureJlmHome, jlmHome } from './paths.js';
+import { mergePrompts, type PromptEdits } from './distill/prompts.js';
 import { LEARNERS } from './runner/run.js';
 
 /** The agents JustLikeMe learns from and writes rules for (agents/descriptors.ts). */
@@ -106,6 +107,11 @@ const ConfigSchema = z.object({
   agents: z
     .object(Object.fromEntries(AGENT_KEYS.map((k) => [k, agentPrefs])) as Record<(typeof AGENT_KEYS)[number], typeof agentPrefs>)
     .default(Object.fromEntries(AGENT_KEYS.map((k) => [k, { learn: true, rules: true }])) as Record<(typeof AGENT_KEYS)[number], { learn: boolean; rules: boolean; claudeFallback?: 'keep' | 'own' }>),
+  /**
+   * The user's edits to the prompts sent to the model, by section (distill/prompts.ts). Loose on purpose: a section this
+   * version does not know, or text it cannot use, is left alone and the default is sent, rather than failing the file.
+   */
+  prompts: z.record(z.string(), z.object({ text: z.string(), base: z.string() })).catch({}).default({}),
   /** How the app itself looks. Saved here (not only in the browser) so the desktop app and `jlm ui` agree. */
   ui: z
     .object({
@@ -161,6 +167,7 @@ export function mergeConfig(cur: Config, patch: unknown): Config {
   const pa = p.agents as Record<string, object> | undefined;
   if (pa && typeof pa === 'object')
     merged.agents = { ...cur.agents, ...Object.fromEntries(Object.entries(pa).map(([k, v]) => [k, { ...(cur.agents as Record<string, object>)[k], ...v }])) };
+  if (p.prompts !== undefined) merged.prompts = mergePrompts(cur.prompts as PromptEdits, p.prompts);
   // null clears an optional setting (JSON has no undefined): an emptied model goes back to the agent's default.
   for (const k of ['model', 'extractModel', 'monthlyBudgetUsd'] as const) if (p[k] === null) delete merged[k];
   return ConfigSchema.parse(merged);

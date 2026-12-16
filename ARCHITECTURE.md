@@ -44,7 +44,8 @@ into the files each agent reads. There is no JustLikeMe server.
    project is found from the session's folder (`projects.ts`), and its traits (ios, web, node, …) from file names and
    manifests (`traits.ts`), never from source code.
 3. **Distill** (`core/src/distill/`): `batch.ts` groups undistilled evidence (your own words only, pasted blocks
-   left out, each item capped), `prompt.ts` builds the prompt, the runner asks your agent, and `extract.ts` validates
+   left out, each item capped), `prompt.ts` builds the prompt (the parts users can edit
+   are in `prompts.ts`), the runner asks your agent, and `extract.ts` validates
    the JSON, redacts it again, and stores `candidates`. `dedupe.ts` / `merge.ts` fold repeats and spot
    contradictions with accepted rules, `suggest.ts` proposes new playbooks, `review.ts` decides the inbox when you
    chose *Decide for me*.

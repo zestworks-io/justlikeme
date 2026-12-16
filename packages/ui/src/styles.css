@@ -586,6 +586,35 @@ ol.list { list-style: none; padding: 0; margin: 0; counter-reset: n; }
 .set-control input[type='range'] { width: 12rem; }
 .set-control textarea { width: 20rem; }
 
+/* Settings → Prompts. */
+button.prompt-row { width: 100%; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; text-align: left; white-space: normal; cursor: pointer; }
+button.prompt-row + .prompt-row { border-top: 1px solid var(--line); }
+button.prompt-row:hover:not(:disabled) { opacity: 1; background: var(--hover); }
+.prompt-row .set-control { font-weight: 400; }
+.prompt-row .set-control svg { transform: rotate(-90deg); color: var(--ink-3); }
+.prompt-head button { margin: -0.3rem 0 0.4rem -0.6rem; }
+.prompt-head button svg { transform: rotate(90deg); }
+.prompt-section { display: flex; flex-direction: column; gap: 0.35rem; }
+.prompt-label { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; min-height: 1.5rem; }
+.prompt-label button { font-size: var(--fs-sm); }
+.prompt-section textarea { max-width: none; resize: none; overflow: hidden; }
+.prompt-section .prompt-lead { align-self: flex-start; padding: 0; border: 0; background: none; font-size: var(--fs-xs); color: var(--ink-3); }
+.prompt-changed { display: block; }
+.prompt-changed p { margin: 0 0 0.6rem; }
+.prompt-changed .diff div, .prompt-full pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.prompt-changed .actions { margin: 0.6rem 0 0; }
+.prompt-actions { margin: 0; align-items: center; }
+.prompt-try-head { display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; }
+.prompt-try-head button { flex: 0 0 auto; min-width: 5.5rem; justify-content: center; }
+.prompt-try p, .prompt-again p { margin: 0; }
+.prompt-try .prompt-found { margin-bottom: 0.6rem; }
+.prompt-try .usage { margin-top: 0.6rem; }
+.prompt-quote { display: block; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.prompt-again { gap: 0.4rem; }
+.prompt-again .rebuild-row button { margin-left: calc(-0.6rem - 1px); }
+.prompt-full pre { margin: 0.5rem 0 0; padding: 0.8rem 1rem; max-height: 32rem; overflow: auto; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-sm); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.55; }
+.prompt-full mark { background: color-mix(in srgb, var(--focus) 16%, transparent); color: inherit; border-radius: 2px; }
+
 .set-warning { margin: 0 1.1rem 1rem; }
 @media (max-width: 760px) {
   .settings { grid-template-columns: 1fr; gap: 1rem; }

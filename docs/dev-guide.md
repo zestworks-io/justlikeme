@@ -153,6 +153,14 @@ language's own separator.
    (general). Use the app's `Select`, `Switch` and `Row` components.
 3. Test the schema (`packages/core/test/config.test.ts`) and the control.
 
+### A prompt
+
+What the user can edit is listed in `packages/core/src/distill/prompts.ts`; the text around it is in the `…Template`
+function beside each call. Keep anything the code parses or enforces out of the editable parts.
+`packages/core/test/prompts.test.ts` compares the default prompts with `test/fixtures/prompts`: after an intended change,
+update them with `vitest run test/prompts.test.ts -u`. People who edited a part whose default changes are shown the
+difference. A new part needs its name in `packages/ui/src/components/PromptSettings.tsx`.
+
 ### An agent
 
 See [Adding an agent](../CONTRIBUTING.md#adding-an-agent). Each agent is one descriptor plus a session reader with a

@@ -1,21 +1,9 @@
-import { useLayoutEffect, useRef, useState, type TextareaHTMLAttributes } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { t } from '../i18n';
 import type { DomainId, Rule, RuleType } from '../types';
 import { ScopePicker } from './ScopePicker';
-import { Icon } from './ui';
-
-/** A text box as tall as its text (up to a limit, then it scrolls), so a long rule is never cut off. */
-function GrowingTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElement> & { value: string }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight + 2, 320)}px`;
-  }, [props.value]);
-  return <textarea ref={ref} rows={1} {...props} />;
-}
+import { GrowingText, Icon } from './ui';
 
 /** One row while editing: a rule's text and where it applies. `id` stays here, never on screen. */
 interface Row {
@@ -112,7 +100,7 @@ export function SectionEditor({ domain, type, name, rules, onSaved, onCancel }: 
           <li key={r.key} className="section-row">
             {steps ? <span className="section-step" aria-hidden="true">{i + 1}.</span> : null}
             <div className="section-row-main">
-              <GrowingTextarea
+              <GrowingText max={320}
                 aria-label={steps ? t('Step {n}', { n: i + 1 }) : t('Rule {n}', { n: i + 1 })}
                 value={r.text}
                 placeholder={steps ? t('What to do in this step') : t('Write the rule')}

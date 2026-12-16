@@ -172,6 +172,19 @@ export interface Config {
   /** Per agent: learn from its sessions, give it the rules (core config.ts). */
   agents?: Record<ApplyAgent, { learn: boolean; rules: boolean; claudeFallback?: 'keep' | 'own' }>;
 }
+/** GET /api/prompts (core distill/prompts.ts): a prompt's editable sections, and its whole text with each in its place. */
+export type PromptId = 'reading' | 'combining' | 'playbooks' | 'wording';
+export interface PromptView {
+  id: PromptId;
+  sections: { id: string; text: string; default: string; edited: boolean; empty?: 'nothing' | 'off' | 'extra'; changedFrom?: string }[];
+  parts: ({ text: string } | { section: string })[];
+}
+/** POST /api/prompts/try (Core.tryReading). */
+export type TryResult =
+  | { ok: true; messages: number; dropped: number; usage: RunUsage; rules: { text: string; type: Rule['type']; scope: string; domain: string; quotes: string[]; quoteCount: number }[] }
+  | { ok: false; reason: 'running' | 'budget' | 'empty' | 'cancelled' }
+  | { ok: false; reason: 'failed'; error: string };
+
 export interface Learning {
   done: number;
   total: number;

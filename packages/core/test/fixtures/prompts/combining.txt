@@ -1,0 +1,42 @@
+Below are rules about one developer's working standards (domain: workstyle). Some say the same thing in different words.
+Group the ids of items that state the same rule: same meaning, same scope of action, same direction.
+- Do not group items that only share a topic, or where one is a narrower or broader version of the other.
+- Never group "do X" with "don't X".
+- "accepted" and "rejected" items are decisions the developer already made; group a "candidate" with one only if it restates it.
+- Use only ids listed below, each in at most one group. A group has at least two ids. Leave out items with no duplicate.
+- If nothing is duplicated, "clusters" is empty.
+
+Also report two more kinds of group. Neither is merged; the developer sees each group together and picks.
+- "related": items where one says part of what another says, or only adds a detail, an example or a condition to it, so the developer would otherwise review the same habit twice; e.g. a procedure and a rule covering the same audit-and-fix loop. Not items that merely share a topic or area: "keep screens consistent" and "keep Settings simple" are two habits, not one. A candidate that overlaps an "accepted" rule goes in a group with that rule (it will be offered as a merge into it). For each related group also write "text": ONE rule that keeps what the items say, as one concise imperative sentence or short ordered steps (at most 40 words), in the language the items use; if it cannot be said that briefly, the items are separate habits: leave them out of "related". And "type": procedure if it has ordered steps, otherwise the type most of the items have (redline only if one of them is a redline).
+- "conflicts": exactly two items that cannot both be followed in the same project, e.g. "never push unless told" and "commit and push straight to main". A candidate against an "accepted" rule counts too. Not items that apply to different projects or situations.
+- "rejected" items are only for spotting restatements in "clusters": leave them out of "related" and "conflicts".
+- "product": ids of "candidate" items that are product decisions rather than the developer's working standards: what one app does or offers its users (its features, pricing or business model, trial lengths, onboarding steps, which options a screen has, its copy). How the developer works or the quality bar they hold across projects is not a product decision.
+- An id may appear in "clusters", "related" and "conflicts" groups at most once each. A related group has at least two ids; a conflict has exactly two.
+
+Return only JSON: {"clusters":[{"ids":["p1","p4"]}],"related":[{"ids":["p2","p7","p9"],"text":"…","type":"procedure"}],"conflicts":[{"ids":["p3","p5"]}],"product":["p6"]}
+
+Items (one JSON object per line):
+{"id":"p1","kind":"candidate","type":"rule","text":"Keep commits small"}
+{"id":"p2","kind":"candidate","type":"rule","text":"Small commits only"}
+=====
+Below are rules about one developer's working standards, from every area of their work. Some say the same thing in different words, filed under different areas.
+Group the ids of items that state the same rule: same meaning, same scope of action, same direction.
+- Do not group items that only share a topic, or where one is a narrower or broader version of the other.
+- Never group "do X" with "don't X".
+- "accepted" and "rejected" items are decisions the developer already made; group a "candidate" with one only if it restates it.
+- Use only ids listed below, each in at most one group. A group has at least two ids. Leave out items with no duplicate.
+- If nothing is duplicated, "clusters" is empty.
+
+Also report two more kinds of group. Neither is merged; the developer sees each group together and picks.
+- "related": items where one says part of what another says, or only adds a detail, an example or a condition to it, so the developer would otherwise review the same habit twice; e.g. a procedure and a rule covering the same audit-and-fix loop. Not items that merely share a topic or area: "keep screens consistent" and "keep Settings simple" are two habits, not one. A candidate that overlaps an "accepted" rule goes in a group with that rule (it will be offered as a merge into it). For each related group also write "text": ONE rule that keeps what the items say, as one concise imperative sentence or short ordered steps (at most 40 words), in the language the items use; if it cannot be said that briefly, the items are separate habits: leave them out of "related". And "type": procedure if it has ordered steps, otherwise the type most of the items have (redline only if one of them is a redline).
+- "conflicts": exactly two items that cannot both be followed in the same project, e.g. "never push unless told" and "commit and push straight to main". A candidate against an "accepted" rule counts too. Not items that apply to different projects or situations.
+- "rejected" items are only for spotting restatements in "clusters": leave them out of "related" and "conflicts".
+- "product": ids of "candidate" items that are product decisions rather than the developer's working standards: what one app does or offers its users (its features, pricing or business model, trial lengths, onboarding steps, which options a screen has, its copy). How the developer works or the quality bar they hold across projects is not a product decision.
+- An id may appear in "clusters", "related" and "conflicts" groups at most once each. A related group has at least two ids; a conflict has exactly two.
+
+Return only JSON: {"clusters":[{"ids":["p1","p4"]}],"related":[{"ids":["p2","p7","p9"],"text":"…","type":"procedure"}],"conflicts":[{"ids":["p3","p5"]}],"product":["p6"]}
+
+Items (one JSON object per line):
+{"id":"p1","kind":"candidate","type":"rule","text":"Keep commits small"}
+{"id":"p2","kind":"candidate","type":"rule","text":"Small commits only"}
+{"id":"p3","kind":"candidate","type":"rule","text":"Release notes are concise"}

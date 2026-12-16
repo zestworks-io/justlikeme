@@ -17,6 +17,7 @@ import { isDir } from './fsutil.js';
 import { appliesTo, parseScope } from './playbooks/scope.js';
 import { projectOf } from './projects.js';
 import { hasAny } from './traits.js';
+import { defaultSay, extraLine, line, type Say } from './distill/prompts.js';
 import { parseJson, type Runner } from './runner/ask.js';
 import type { Learner } from './runner/run.js';
 import type { AgentId, Rule } from './types.js';
@@ -33,6 +34,8 @@ const APPLIED = 'rules:applied';
 const WATCH = 'rules:watch';
 const KEPT = 'rules:kept';
 const STRONGER = 'rules:stronger';
+/** Per rule: the wording it was asked for and what was offered ('' for nothing better); `again`: to be asked once more. */
+type Stronger = Record<string, { forText: string; text: string; again?: true }>;
 /** Rules held back: kept in their playbook, not written for the agents (Hold back, on the Apply page and Playbooks). */
 const HELD = 'rules:held';
 
@@ -121,7 +124,7 @@ export interface NotFollowed {
 export function notFollowed(db: Db, rules: readonly Rule[], covered: ReadonlyMap<string, readonly string[]>, agents: readonly AgentId[]): NotFollowed[] {
   const applied = read<Applied>(db, APPLIED);
   const watch = read<Record<string, string>>(db, WATCH);
-  const stronger = read<Record<string, { forText: string; text: string }>>(db, STRONGER);
+  const stronger = read<Stronger>(db, STRONGER);
   // Only prompts typed to an agent: a review comment says nothing about whether agents follow the rules.
   const ev = db.prepare(
     `SELECT e.id, e.project, e.ts, s.started_at AS started, e.session_id AS session, s.agent
@@ -232,6 +235,25 @@ const STRONGER_SCHEMA = {
   properties: { rules: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'text'], properties: { id: { type: 'string' }, text: { type: 'string' } } } } },
 } as const;
 
+/** The firmer-wording prompt around its rules. */
+export function wordingTemplate(say: Say, rules: readonly string[]): string {
+  return [
+    "Each rule below is in a developer's agent instructions (CLAUDE.md, AGENTS.md, GEMINI.md or Cursor rules), yet they had to say it again in later sessions: the agent did not follow it.",
+    ...line(say('wording.how')),
+    ...extraLine(say, 'wording'),
+    '',
+    'Return only JSON: {"rules":[{"id","text"}]}',
+    '',
+    ...rules,
+  ].join('\n');
+}
+
+/** Firmer wording is asked for once more (Settings → Prompts, after an edit); what was offered stays until then. */
+export function strongerAgain(db: Db): void {
+  const m = read<Stronger>(db, STRONGER);
+  write(db, STRONGER, Object.fromEntries(Object.entries(m).map(([id, x]) => [id, { ...x, again: true }])));
+}
+
 /**
  * Asks the model once for firmer wording of the rules that are not followed and have no suggestion for their current
  * text yet. Best-effort, like the playbook suggestions: a failure suggests nothing and the next learning run tries again.
@@ -244,20 +266,17 @@ export async function suggestStronger(
   flagged: readonly NotFollowed[],
   quote: (evidenceIds: string[]) => string[],
   model?: string,
+  say: Say = defaultSay,
 ): Promise<{ suggested: number; error?: string }> {
   const byId = new Map(rules.map((r) => [r.id, r]));
-  const stronger = read<Record<string, { forText: string; text: string }>>(db, STRONGER);
+  const stronger = read<Stronger>(db, STRONGER);
   // Asked once per wording: an answer that offered nothing better is remembered too (an empty text).
-  const todo = flagged.filter((f) => byId.has(f.ruleId) && stronger[f.ruleId]?.forText !== byId.get(f.ruleId)!.text);
+  const todo = flagged.filter((f) => byId.has(f.ruleId) && (stronger[f.ruleId]?.forText !== byId.get(f.ruleId)!.text || stronger[f.ruleId].again));
   if (!todo.length) return { suggested: 0 };
-  const prompt = [
-    "Each rule below is in a developer's agent instructions (CLAUDE.md, AGENTS.md, GEMINI.md or Cursor rules), yet they had to say it again in later sessions: the agent did not follow it.",
-    'Rewrite each so an agent cannot miss or misread it: keep the meaning and the language it is written in; make it specific, imperative and checkable; name the trigger ("before …", "whenever …") when the quotes show one. Under 45 words. Do not add requirements the quotes do not support.',
-    '',
-    'Return only JSON: {"rules":[{"id","text"}]}',
-    '',
-    ...todo.flatMap((f) => [`id ${f.ruleId}: ${byId.get(f.ruleId)!.text}`, ...quote(f.evidenceIds.slice(0, 3)).map((q) => `  said again: ${q.replace(/\s+/g, ' ').slice(0, 300)}`)]),
-  ].join('\n');
+  const prompt = wordingTemplate(
+    say,
+    todo.flatMap((f) => [`id ${f.ruleId}: ${byId.get(f.ruleId)!.text}`, ...quote(f.evidenceIds.slice(0, 3)).map((q) => `  said again: ${q.replace(/\s+/g, ' ').slice(0, 300)}`)]),
+  );
   const res = await run({ agent, prompt, model, jsonSchema: STRONGER_SCHEMA });
   if (!res.ok) return { suggested: 0, error: `${res.error}: ${res.message}` };
   let list: unknown;
@@ -268,7 +287,12 @@ export async function suggestStronger(
   }
   if (!Array.isArray(list)) return { suggested: 0, error: 'bad-output: missing rules' };
   let suggested = 0;
-  for (const f of todo) stronger[f.ruleId] = { forText: byId.get(f.ruleId)!.text, text: '' };
+  for (const f of todo) {
+    const forText = byId.get(f.ruleId)!.text;
+    const had = stronger[f.ruleId];
+    // Asked again and nothing better came: what was offered before still stands.
+    stronger[f.ruleId] = { forText, text: had?.forText === forText ? had.text : '' };
+  }
   for (const x of list as { id?: unknown; text?: unknown }[]) {
     const r = typeof x?.id === 'string' ? byId.get(x.id) : undefined;
     const text = typeof x?.text === 'string' ? x.text.replace(/\s+/g, ' ').trim().slice(0, 500) : '';

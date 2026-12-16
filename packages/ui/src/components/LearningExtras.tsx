@@ -6,7 +6,7 @@ import type { RunRecord } from '../types';
 import { UsageSummary } from './Usage';
 
 type Estimate = { since: string; messages: number; modelCalls: number };
-type Rebuild = { ok: true; run: RunRecord } | { ok: false; reason: string };
+type RebuildAnswer = { ok: true; run: RunRecord } | { ok: false; reason: string };
 
 const sinceLabel = (s: string) => (/^\d+d$/.test(s) ? t('the last {n} days', { n: s.slice(0, -1) }) : t('since {date}', { date: s }));
 
@@ -16,22 +16,11 @@ function refusal(reason: string): string {
   return reason;
 }
 
-/**
- * Under Learning settings: what the last run that used the model took (calls, tokens and cost, per model), and
- * "Rebuild from scratch…", which says what it will read and roughly cost before it starts.
- */
-export function LearningExtras({ tick, onDone }: { tick: number; onDone: () => void }) {
-  const [last, setLast] = useState<RunRecord | null>(null);
+/** "Rebuild from scratch…": says what it will read and roughly cost before it starts (Learning settings, Prompts). */
+export function Rebuild({ onDone }: { onDone: () => void }) {
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const load = () =>
-    api.get<RunRecord[]>('/api/runs?task=learn').then(
-      (runs) => setLast((Array.isArray(runs) ? runs : []).find((r) => r.task === 'learn' && r.modelUsage?.calls) ?? null),
-      () => {},
-    );
-  useEffect(() => void load(), [tick]);
 
   async function ask() {
     setNote(null);
@@ -46,12 +35,11 @@ export function LearningExtras({ tick, onDone }: { tick: number; onDone: () => v
     setBusy(true);
     setNote(null);
     try {
-      const r = await api.post<Rebuild>('/api/learn/rebuild');
+      const r = await api.post<RebuildAnswer>('/api/learn/rebuild');
       setEstimate(null);
       if (!r.ok) setNote({ ok: false, text: refusal(r.reason) });
       else {
         setNote({ ok: true, text: r.run.status === 'failed' ? (r.run.error ?? t('Failed')) : t('Rebuilt. New suggestions wait in the inbox.') });
-        await load();
         onDone();
       }
     } catch (e) {
@@ -62,14 +50,7 @@ export function LearningExtras({ tick, onDone }: { tick: number; onDone: () => v
   }
 
   return (
-    <div className="learning-extras">
-      {last?.modelUsage ? (
-        <div className="usage-block">
-          <p className="help">{t('Last run that used the model, {when}:', { when: ago(last.endedAt ?? last.startedAt) })}</p>
-          <UsageSummary usage={last.modelUsage} />
-        </div>
-      ) : null}
-
+    <>
       {estimate ? (
         <div className="confirm rebuild-confirm" role="group" aria-label={t('Rebuild from scratch')}>
           <p>
@@ -90,6 +71,34 @@ export function LearningExtras({ tick, onDone }: { tick: number; onDone: () => v
         </p>
       )}
       {note ? <p className={note.ok ? 'muted' : 'error'} role="status">{note.text}</p> : null}
+    </>
+  );
+}
+
+/**
+ * Under Learning settings: what the last run that used the model took (calls, tokens and cost, per model), and
+ * "Rebuild from scratch…", which says what it will read and roughly cost before it starts.
+ */
+export function LearningExtras({ tick, onDone }: { tick: number; onDone: () => void }) {
+  const [last, setLast] = useState<RunRecord | null>(null);
+
+  const load = () =>
+    api.get<RunRecord[]>('/api/runs?task=learn').then(
+      (runs) => setLast((Array.isArray(runs) ? runs : []).find((r) => r.task === 'learn' && r.modelUsage?.calls) ?? null),
+      () => {},
+    );
+  useEffect(() => void load(), [tick]);
+
+  return (
+    <div className="learning-extras">
+      {last?.modelUsage ? (
+        <div className="usage-block">
+          <p className="help">{t('Last run that used the model, {when}:', { when: ago(last.endedAt ?? last.startedAt) })}</p>
+          <UsageSummary usage={last.modelUsage} />
+        </div>
+      ) : null}
+
+      <Rebuild onDone={() => (void load(), onDone())} />
     </div>
   );
 }

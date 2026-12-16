@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type TextareaHTMLAttributes } from 'react';
 import { t } from '../i18n';
 
 /** 16px line icons, drawn on a 16 grid with a 1.5 stroke so they sit on the text baseline. */
@@ -209,4 +209,21 @@ export function Segmented<T extends string>({ name, value, options, onChange }: 
       ))}
     </div>
   );
+}
+
+/** A text box as tall as its text, at any width; past `max` pixels it scrolls. */
+export function GrowingText({ max = Infinity, ...props }: { max?: number } & TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = ref.current;
+      if (!el) return;
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight + 2, max)}px`;
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, [props.value, max]);
+  return <textarea ref={ref} rows={1} {...props} />;
 }

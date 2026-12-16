@@ -13,6 +13,7 @@ import { FALLBACK, playbookDefs, type PlaybookDef } from '../playbooks/registry.
 import type { DomainId, Rule } from '../types.js';
 import { listCandidates } from './extract.js';
 import { containsSecret } from '../redact.js';
+import { defaultSay, extraLine, line, type Say } from './prompts.js';
 
 /** A theme needs this many rules to be worth its own playbook. */
 export const MIN_THEME = 4;
@@ -25,6 +26,10 @@ const MAX_SUGGESTIONS = 3;
 const MAX_FIRST = 6;
 const KEY = 'playbook-suggestions:v1';
 const SEEN = 'playbook-suggest:seen';
+/** The next look reads every rule as new (Settings → Prompts, after an edit); it stays a later look, not the first. */
+export function playbooksAgain(db: Db): void {
+  if (getSetting(db, SEEN) !== undefined) setSetting(db, SEEN, '[]');
+}
 
 type SuggestedItem = { kind: 'candidate' | 'rule'; id: string };
 export interface PlaybookSuggestion {
@@ -75,7 +80,16 @@ function itemsToLook(db: Db, rules: Rule[], first: boolean): Item[] {
   return all.filter((x) => first || look(x.domain)).map((x, i) => ({ ...x, label: `i${i + 1}` }));
 }
 
-function buildSuggestPrompt(playbooks: PlaybookDef[], items: Item[], rejected: string[], max = MAX_SUGGESTIONS): string {
+function buildSuggestPrompt(playbooks: PlaybookDef[], items: Item[], rejected: string[], max: number, say: Say): string {
+  return playbooksTemplate(say, {
+    playbooks: playbooks.map((p) => `- ${p.id}: ${p.title}${p.covers ? ` — ${p.covers}` : ''}`),
+    rejected,
+    rules: items.map((x) => `${x.label} [${x.domain}] ${x.text.replace(/\s+/g, ' ').slice(0, 300)}`),
+  }, max);
+}
+
+/** The playbook prompt around its data. */
+export function playbooksTemplate(say: Say, d: Record<'playbooks' | 'rejected' | 'rules', readonly string[]>, max = MAX_SUGGESTIONS): string {
   return [
     'These are one developer\'s working standards, sorted into playbooks. Each playbook becomes a skill their coding agent loads when the work matches.',
     max > MAX_SUGGESTIONS
@@ -83,21 +97,21 @@ function buildSuggestPrompt(playbooks: PlaybookDef[], items: Item[], rejected: s
       : 'Some of the rules below sit in the catch-all (workstyle) or in a playbook that has grown to cover several topics.',
     '',
     'Their playbooks (id: what it covers):',
-    ...playbooks.map((p) => `- ${p.id}: ${p.title}${p.covers ? ` — ${p.covers}` : ''}`),
+    ...d.playbooks,
     '',
     'Suggest a new playbook only where:',
     `- at least ${MIN_THEME} of the rules below share one theme, a kind of work the agent would recognise on its own ("Desktop apps", "Privacy & compliance", "Progress & loading states");`,
-    '- no existing playbook already covers that theme (a rule filed in the wrong playbook is not a reason);',
-    '- the theme carries over to other projects, not one product.',
+    ...line(say('playbooks.worth')),
     `At most ${max}. If nothing qualifies, return {"suggestions": []}.`,
-    ...(rejected.length ? ['', `The developer already turned these down; never suggest them again or under another name: ${rejected.join('; ')}.`] : []),
+    ...(d.rejected.length ? ['', `The developer already turned these down; never suggest them again or under another name: ${d.rejected.join('; ')}.`] : []),
+    ...extraLine(say, 'playbooks'),
     '',
     'For each: title (2–4 words, in the language of the rules), covers (one line: what belongs, and what stays in other playbooks), when (when an agent should load it, as a gerund phrase such as "building or packaging desktop apps"), items (the labels of the rules that move into it).',
     '',
     'Return only JSON: {"suggestions":[{"title","covers","when","items"}]}',
     '',
     'Rules (label [playbook] text):',
-    ...items.map((x) => `${x.label} [${x.domain}] ${x.text.replace(/\s+/g, ' ').slice(0, 300)}`),
+    ...d.rules,
   ].join('\n');
 }
 
@@ -105,7 +119,7 @@ export async function suggestPlaybooks(
   db: Db,
   agent: Learner,
   run: Runner = runAgent,
-  opts: { rules?: Rule[]; model?: string; now?: Date } = {},
+  opts: { rules?: Rule[]; model?: string; now?: Date; say?: Say } = {},
 ): Promise<{ suggested: number; error?: string }> {
   const before = getSetting(db, SEEN);
   const first = before === undefined;
@@ -116,7 +130,7 @@ export async function suggestPlaybooks(
   if (items.length < MIN_THEME || fresh < Math.min(NEW_ENOUGH, items.length)) return { suggested: 0 };
 
   const rejectedTitles = () => suggestions(db).filter((s) => s.status === 'rejected').map((s) => s.title);
-  const res = await run({ agent, prompt: buildSuggestPrompt(playbookDefs(db), items, rejectedTitles(), max), model: opts.model, jsonSchema: SUGGEST_SCHEMA });
+  const res = await run({ agent, prompt: buildSuggestPrompt(playbookDefs(db), items, rejectedTitles(), max, opts.say ?? defaultSay), model: opts.model, jsonSchema: SUGGEST_SCHEMA });
   if (!res.ok) return { suggested: 0, error: `${res.error}: ${res.message}` };
   let list: unknown;
   try {

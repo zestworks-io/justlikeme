@@ -10,7 +10,7 @@ import { JobLine, describeCron, learnNow } from '../components/settings';
 import { Marked } from './Sessions';
 
 /** A run's name: Learning, Decided for you, or the task name as it is for runs of features JustLikeMe no longer has. */
-const runName = (r: RunRecord) => (r.task === 'learn' ? t('Learning') : r.task === AUTO ? t('Decided for you') : r.task);
+const runName = (r: RunRecord) => (r.task === 'learn' ? t('Learning') : r.task === AUTO ? t('Decided for you') : r.task === TRY ? t('Tried a prompt') : r.task);
 
 /** A learning run's result in words, from its "scan: … / distill: …" lines; null when they are not there. */
 function learned(output: string): string | null {
@@ -49,6 +49,8 @@ function took(r: RunRecord): string {
 const LEARN = 'learn';
 /** "Decide for me" passes (core autoResolve). */
 const AUTO = 'auto-review';
+/** Settings → Prompts, Try on recent messages (core tryReading). */
+const TRY = 'try-prompt';
 
 /**
  * When learning runs next, in one line. The schedule opens with its next and last run and Run now; when it runs is in

@@ -87,6 +87,11 @@ A rule for everywhere is offered only after 120 days without anyone saying it (c
 
 Settings → Learning also holds a monthly learning budget, the model used for reading history, how long undecided suggestions stay in the Inbox (30 days by default) and how long Activity is kept (90 days by default; this month's always stays).
 
+**Prompts.** What each kind of call is told (reading history, combining rules, suggesting playbooks, firmer wording) is
+shown in full in Settings → Prompts, and its judgement can be edited: what to learn and skip, what counts as the same
+rule, and anything else you want to add. The rest is fixed, because the code reads or enforces it: rule types, the red line definition, limits, the answer
+format. Edits are redacted like everything else that is sent. With none, the prompts are the built-in ones.
+
 ## Playbook files
 
 Playbooks are plain Markdown in `~/.justlikeme/playbooks/`. Edit them by hand if you like; they keep working without JustLikeMe. On the Playbooks page, New playbook adds your own, and Edit playbook renames one, says what belongs in it (learning files suggestions by this) and when agents should use it (the line its skill is found by). Each section (red lines, rules, procedures, setups) has Edit all: its rules as rows of text and scope, added, removed or (procedures) reordered, with each kept rule's history looked after for you (a removed rule counts as deleted: it is not suggested again); Edit the whole file as text is there for notes and sections of your own. Any playbook can be deleted, its rules moving to the playbook you pick, except Work style: it takes what fits nowhere else, and it can be renamed. Playbooks from older versions that were merged (Testing — iOS and Android into Testing — Mobile, Docs into Writing & docs) move over on the first start, their files kept beside the others as `*.md.merged-*`; the next Apply replaces their skills.

@@ -42,7 +42,10 @@ What a learning call contains (`packages/core/src/distill/prompt.ts`, `batch.ts`
 - Up to 10 paths of files the agent was editing around each message.
 - The folder path of each project the messages came from (listed once, as `P1 = …`), and your playbook names and
   descriptions.
+- The instructions, with any text you changed in Settings → Prompts (redacted too).
 - The rules and suggestions learned so far, and the suggestions you rejected (so they are not suggested again).
+
+*Try on recent messages* (Settings → Prompts) sends up to 40 of your newest messages the same way, when you press it.
 
 Other model calls send the texts of suggested and accepted rules, with the quotes that support them, to fold
 duplicates, spot contradictions, suggest playbooks and reword rules you are not following.
