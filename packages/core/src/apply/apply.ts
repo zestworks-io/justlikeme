@@ -136,6 +136,40 @@ function bullet(r: Rule): string {
   return [`- ${prefix}${first}${scopeNote(r.scope)}`, ...rest.map((l) => `  ${l}`)].join('\n');
 }
 
+const PROJECT_HEADING = '### Project: ';
+
+/** The rule lines in a file, each with the project whose section it is under ('' outside one). */
+function bulletsOf(text: string | null): { line: string; project: string }[] {
+  const out: { line: string; project: string }[] = [];
+  let open = false;
+  let project = '';
+  for (const l of (text ?? '').split('\n')) {
+    if (l.startsWith(PROJECT_HEADING)) project = l.slice(PROJECT_HEADING.length);
+    else if (/^#{1,3} /.test(l) || l === END) project = '';
+    if (l.startsWith('- ')) out.push({ line: l, project });
+    else if (open && l.startsWith('  ')) out[out.length - 1].line += `\n${l}`;
+    open = l.startsWith('- ') || (open && l.startsWith('  '));
+  }
+  return out;
+}
+
+/** The project a file of ours is in, or '' for one in an agent's home. */
+function projectOfTarget(target: string): string {
+  if (AGENTS.some((a) => isInside(a.home(), target))) return '';
+  const t = target.replaceAll('\\', '/');
+  const at = Math.max(...['/.claude/', '/.cursor/', '/.github/'].map((d) => t.lastIndexOf(d)));
+  return at > 0 ? target.slice(0, at) : dirname(target);
+}
+
+/** Where a change has a rule line on one side and not on the other: project roots, '' for everywhere. */
+export function linePlaces(c: Pick<ApplyChange, 'target' | 'before' | 'after'>, line: string): { added: string[]; removed: string[] } {
+  const own = projectOfTarget(c.target);
+  const places = (text: string | null) => new Set(bulletsOf(text).flatMap((b) => (b.line === line ? [b.project || own] : [])));
+  const before = places(c.before);
+  const after = places(c.after);
+  return { added: [...after].filter((p) => !before.has(p)), removed: [...before].filter((p) => !after.has(p)) };
+}
+
 /**
  * Which rules a change puts into its file and which it takes out, as written there ("- …" with the indented
  * lines under it), counted: a rule written into one more project section of a file it was already in counts as going in.
@@ -143,15 +177,8 @@ function bullet(r: Rule): string {
 export function ruleLines(c: Pick<ApplyChange, 'kind' | 'before' | 'after'>): { added: string[]; removed: string[] } {
   if (c.kind.startsWith('skill-') || c.kind === 'gitignore') return { added: [], removed: [] };
   const count = (text: string | null) => {
-    const bullets: string[] = [];
-    let open = false;
-    for (const l of (text ?? '').split('\n')) {
-      if (l.startsWith('- ')) bullets.push(l);
-      else if (open && l.startsWith('  ')) bullets[bullets.length - 1] += `\n${l}`;
-      open = l.startsWith('- ') || (open && l.startsWith('  '));
-    }
     const m = new Map<string, number>();
-    for (const b of bullets) m.set(b, (m.get(b) ?? 0) + 1);
+    for (const b of bulletsOf(text)) m.set(b.line, (m.get(b.line) ?? 0) + 1);
     return m;
   };
   const before = count(c.before);
@@ -164,6 +191,9 @@ export function ruleLines(c: Pick<ApplyChange, 'kind' | 'before' | 'after'>): { 
 
 /** A rule as ruleLines gives it. */
 export const ruleLine = bullet;
+
+/** A rule line without the "(… projects only)" note, so a rule whose scope alone changed is still recognised. */
+export const withoutScope = (l: string): string => l.replace(/^(.*) \([^()\n]+ projects only\)(?=\n|$)/, '$1');
 
 /** The rule's text in what ruleLines gives: without the bullet, the type's prefix and the indent. */
 export const lineText = (l: string): string => l.slice(2).replace(/^(Red line|Procedure): /, '').replaceAll('\n  ', '\n');
@@ -568,7 +598,7 @@ export async function plan(
     if (h.projectsInGlobal)
       for (const [p, rs] of byProject) {
         const here = pFormat === 'heading' ? rs : rs.filter(unlimited);
-        if (here.length) parts.push('', `### Project: ${p}`, '', renderRules(here, '####', defs));
+        if (here.length) parts.push('', `${PROJECT_HEADING}${p}`, '', renderRules(here, '####', defs));
         if (pFormat !== 'heading' && isDir(p))
           for (const g of groupPathRules(rs)) {
             const t = pathFile(pFormat, { project: p }, g);

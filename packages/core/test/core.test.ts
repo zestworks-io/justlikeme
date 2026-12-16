@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { resetExec, setExec } from '../src/exec.js';
 import type { Rule, Scope } from '../src/types.js';
-import { cpSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb, type Db } from '../src/db.js';
 import { PlaybookStore } from '../src/playbooks/store.js';
@@ -652,7 +652,7 @@ describe('what is kept between requests', () => {
     await core.apply();
     core.editRule(id, { text: 'Keep commits small and focused' });
     expect(await going()).toEqual([['changed', ['claude', 'codex']]]);
-    expect((await core.applyRules()).removing).toEqual([{ text: 'Keep commits small', agents: ['claude', 'codex'] }]);
+    expect((await core.applyRules()).removing).toEqual([{ text: 'Keep commits small', agents: ['claude', 'codex'], why: [{ kind: 'old' }] }]);
     await core.apply();
     core.deleteRule(id);
     const r = await core.applyRules();
@@ -669,10 +669,54 @@ describe('what is kept between requests', () => {
     core.editRule(id, { text: 'Release in order:\n1. run the tests\n2. tag it and push' });
     const r = await core.applyRules();
     expect(r.going.map((x) => [x.rule.id, x.change])).toEqual([[id, 'changed']]);
-    expect(r.removing).toEqual([{ text: 'Release in order:\n1. run the tests\n2. tag it', agents: ['claude'] }]);
+    expect(r.removing).toEqual([{ text: 'Release in order:\n1. run the tests\n2. tag it', agents: ['claude'], why: [{ kind: 'old' }] }]);
     const second = await core.apply();
     expect(core.applies()[0]).toMatchObject({ applyId: second.applyId, added: 1, removed: 1 });
-    expect(core.appliedRules(second.applyId).removed).toEqual(r.removing);
+    expect(core.appliedRules(second.applyId).removed).toEqual(r.removing.map(({ why: _, ...x }) => x));
+  });
+
+  it('says why each line comes out', async () => {
+    for (const a of ['claude', 'codex']) mkdirSync(join(home.root(), a), { recursive: true });
+    const repo = join(home.root(), 'shop');
+    const session = (p: string) => {
+      mkdirSync(join(p, '.git'), { recursive: true });
+      db.prepare("INSERT INTO sessions (id, agent, project, started_at, file) VALUES (?, 'claude', ?, '2026-11-01', ?)").run(p, p, `${p}.jsonl`);
+    };
+    session(repo);
+    pending('k1', 'Keep commits small');
+    core.review('k1', { kind: 'accept' });
+    const id = core.store.list().find((r) => r.text === 'Keep commits small')!.id;
+    const why = async () => (await core.applyRules()).removing.map((x) => [x.agents, x.why] as const);
+    const root = core.knownRoots().find((p) => p.endsWith('shop'))!;
+    await core.apply();
+
+    // Everywhere → one project → everywhere. Codex keeps both in one file, where the rule only changes section.
+    core.editRule(id, { scope: `project:${root}` });
+    expect(await why()).toEqual([[['claude'], [{ kind: 'scope' }]]]);
+    await core.apply();
+    core.editRule(id, { scope: 'global' });
+    expect((await why()).flatMap(([, w]) => w)).toEqual([{ kind: 'global' }]);
+    // A changed scope note is the same rule, not an old wording.
+    await core.apply();
+    core.editRule(id, { scope: 'has:ios' });
+    expect((await core.applyRules()).removing).toMatchObject([{ rule: { id }, why: [{ kind: 'scope' }] }]);
+
+    core.editRule(id, { scope: `project:${root}` });
+    await core.apply();
+    core.putConfig({ minConfidence: 1 });
+    expect((await why()).flatMap(([, w]) => w)).toEqual([{ kind: 'unsure' }]);
+    core.putConfig({ minConfidence: 0.5 });
+    core.putConfig({ agents: { codex: { rules: false } } });
+    expect(await why()).toEqual([[['codex'], [{ kind: 'off', agents: ['codex'] }]]]);
+    core.putConfig({ agents: { codex: { rules: true } } });
+    core.holdRule(id, true);
+    expect((await why()).flatMap(([, w]) => w)).toEqual([{ kind: 'held' }]);
+    core.holdRule(id, false);
+
+    // The project's folder is gone: only agents keeping project rules in their global file still have them.
+    rmSync(root, { recursive: true });
+    core.putConfig({ minConfidence: 0.4 }); // drops the kept plan
+    expect(await why()).toEqual([[['codex'], [{ kind: 'missing', projects: [root] }]]]);
   });
 
   it('an earlier apply says which rules it put in and took out, and for which agents', async () => {

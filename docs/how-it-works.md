@@ -65,7 +65,7 @@ The Agents page (in the sidebar) lists every agent beside the one you select (in
 
 Applying has its own page, **Apply** in the sidebar, whose badge counts the rules waiting to go in or come out (each one shows *Not applied yet* on Playbooks); the inbox shows a reminder with *Review and apply* (the first button once a batch is done or everything is decided) that opens it.
 
-The page lists the rules going out and which agents each one goes to (new, changed since they reached your agents, or only a new place), each of which you can edit, hold back (kept in its playbook but not sent, until you send it again) or delete before it goes out; the lines coming out, and from which agents; and the agents written for, each of which can be stopped there.
+The page lists the rules it adds and which agents each one goes to (new, changed since they reached your agents, or only a new place), each of which you can edit, hold back (kept in its playbook but not sent, until you send it again) or delete before it goes out; the lines it removes, from which agents and why (held back, reworded or deleted, a project folder that is gone, and so on); and the agents written for, each of which can be stopped there.
 
 You see the diff first, every earlier apply shows the rules it put in and took out, and every apply can be undone.
 

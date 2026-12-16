@@ -13,14 +13,36 @@ interface ApplyRules {
   /** A rule going into agents' files: new, reworded since it reached them, or only a new place (`more`). */
   going: { rule: Rule; change: 'new' | 'changed' | 'more'; agents: ApplyAgent[] }[];
   /** A line coming out: a held rule, one for an agent turned off, an old wording. */
-  removing: { text: string; rule?: Rule; agents: ApplyAgent[] }[];
+  removing: { text: string; rule?: Rule; agents: ApplyAgent[]; why: RemovalWhy[] }[];
   held: Rule[];
+}
+/** Why a line comes out (core's RemovalWhy). */
+interface RemovalWhy {
+  kind: 'held' | 'old' | 'off' | 'unsure' | 'missing' | 'left-out' | 'scope' | 'global' | 'moved';
+  projects?: string[];
+  agents?: ApplyAgent[];
 }
 const NONE: ApplyRules = { going: [], removing: [], held: [] };
 /** Agents in the app's own order (as on the Agents page), wherever they are named together. */
 const ORDER = Object.keys(AGENT_NAMES);
 const byOrder = (a: string, b: string) => ORDER.indexOf(a) - ORDER.indexOf(b);
 const names = (agents: ApplyAgent[]) => list([...agents].sort(byOrder).map((a) => AGENT_NAMES[a] ?? a));
+
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+function whyOut(w: RemovalWhy): string {
+  const projects = list((w.projects ?? []).map(folderName));
+  switch (w.kind) {
+    case 'held': return t('Held back');
+    case 'old': return t('Old wording or a deleted rule');
+    case 'off': return t('Rules turned off for {agents}', { agents: names(w.agents ?? []) });
+    case 'unsure': return t('Below the sureness set in Settings');
+    case 'missing': return t('Project folder not found: {projects}', { projects });
+    case 'left-out': return t('Project left out: {projects}', { projects });
+    case 'scope': return w.projects ? t('No longer applies to {projects}', { projects }) : t('No longer applies everywhere');
+    case 'global': return t('Now applies everywhere');
+    case 'moved': return t('Moved to another file');
+  }
+}
 
 /**
  * One rule, managed in place: Edit (its wording, where it applies, its playbook), Hold back (kept in its playbook,
@@ -280,8 +302,8 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
       {ok.length > 0 && !result ? (
         <p className="apply-summary muted" aria-label={t('What this apply changes')}>
           {[
-            rules.going.length ? <button type="button" key="g" className="link" onClick={() => jump('apply-going')}>{t('Going out: {rules}', { rules: plural(rules.going.length, 'rule') })}</button> : null,
-            rules.removing.length ? <button type="button" key="r" className="link" onClick={() => jump('apply-removing')}>{t('Coming out: {rules}', { rules: plural(rules.removing.length, 'rule') })}</button> : null,
+            rules.going.length ? <button type="button" key="g" className="link" onClick={() => jump('apply-going')}>{t('Adding: {rules}', { rules: plural(rules.going.length, 'rule') })}</button> : null,
+            rules.removing.length ? <button type="button" key="r" className="link" onClick={() => jump('apply-removing')}>{t('Removing: {rules}', { rules: plural(rules.removing.length, 'rule') })}</button> : null,
             <button type="button" key="f" className="link" onClick={() => jump('apply-files')}>{plural(ok.length, 'file')}</button>,
           ].filter(Boolean).flatMap((x, i) => (i ? [<span key={`s${i}`} aria-hidden="true"> · </span>, x] : [x]))}
         </p>
@@ -305,8 +327,8 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
       {!changes && !planError ? <Skeleton rows={3} label={t('Working out what would change…')} /> : null}
       {changes && changes.length === 0 && !result ? <p className="muted">{t('Your agents already have the latest rules.')}</p> : null}
       {changes && rules.going.length ? (
-        <section id="apply-going" aria-label={t('Rules going out')}>
-          <Head title={t('Rules going out')} n={rules.going.length} />
+        <section id="apply-going" aria-label={t('Adding to your agents')}>
+          <Head title={t('Adding to your agents')} n={rules.going.length} />
           <ul className="plain outgoing-list">
             {rules.going.map((g) => (
               <RuleItem key={`${g.rule.id}:${g.rule.text}`} r={g.rule} onChanged={changed}
@@ -316,15 +338,15 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
         </section>
       ) : null}
       {changes && rules.removing.length ? (
-        <section id="apply-removing" aria-label={t('Coming out')}>
-          <Head title={t('Coming out')} n={rules.removing.length} />
+        <section id="apply-removing" aria-label={t('Removing from your agents')}>
+          <Head title={t('Removing from your agents')} n={rules.removing.length} />
           <ul className="plain outgoing-list">
             {rules.removing.map((x) => (
               <li key={x.text} className="outgoing">
                 <div className="outgoing-body">
                   <span className="outgoing-text">{x.text}</span>
-                  <span className="faint outgoing-meta">
-                    {[x.rule?.held ? t('Held back') : !x.rule ? t('Old wording or a deleted rule') : null, t('From {agents}', { agents: names(x.agents) })].filter(Boolean).join(' · ')}
+                  <span className="faint outgoing-meta" title={x.why.flatMap((w) => w.projects ?? []).map(tildify).join('\n') || undefined}>
+                    {[...x.why.map(whyOut), t('From {agents}', { agents: names(x.agents) })].join(' · ')}
                   </span>
                 </div>
               </li>

@@ -129,10 +129,10 @@ exact diff:
   file; Cursor gets a rule file in the project's `.cursor/rules`.
 - Each playbook becomes a **skill** your agents load when it's relevant.
 
-A line under the title sums it up: how many rules go out, how many come out, and how many files change; each part
+A line under the title sums it up: how many rules it adds, how many it removes, and how many files change; each part
 jumps to its list.
 
-**Rules going out** lists each rule the apply puts into an agent's file, with where it goes ("To Claude Code,
+**Adding to your agents** lists each rule the apply puts into an agent's file, with where it goes ("To Claude Code,
 Codex"). A rule is marked *New*, or *Changed since it reached your agents*; one with no mark is already in some
 files and goes to a new place, such as an agent you just turned on or a project that now matches it. Each one can be
 managed right there:
@@ -142,8 +142,16 @@ managed right there:
   it, the apply takes it out of their files. Held rules are listed under **Held back**, each with **Send to agents**.
 - **Delete** removes it for good (it asks first, and the rule won't be suggested again).
 
-**Coming out** lists the lines the apply takes out of agents' files, and from which: a rule held back, the rules of an
-agent you stopped, or the old wording of a rule you edited or deleted.
+**Removing from your agents** lists the lines the apply removes from agents' files, from which agents, and why:
+
+- *Held back*, or *Old wording or a deleted rule*.
+- *Rules turned off for* an agent you stopped.
+- *Project folder not found*: the project was moved or deleted. Hover the row for its full path. The rule stays in your
+  playbook and still reaches the other projects it applies to.
+- *Project left out* on Sessions.
+- *No longer applies to* a project (or *everywhere*), *Now applies everywhere*, or *Moved to another file*: you changed
+  where the rule applies.
+- *Below the sureness set in Settings*.
 
 Above the files, **Written for** names the agents getting rules; the **×** beside one stops giving it your rules (the same
 switch as on the Agents page), and its rules come out of its files on that apply.

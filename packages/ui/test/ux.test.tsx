@@ -287,7 +287,7 @@ describe('Apply page: what goes out', () => {
 
   it('lists the rules going out, new or changed; Delete asks, then deletes the rule and asks what goes out again', async () => {
     setup();
-    const rules = await screen.findByRole('heading', { name: /Rules going out/ });
+    const rules = await screen.findByRole('heading', { name: /Adding to your agents/ });
     expect(rules.textContent).toContain('2');
     expect(screen.getByText('Ask before pushing').closest('li')!.className).toContain('is-redline');
     expect(screen.getByText(/Changed since it reached your agents · To GitHub Copilot/)).toBeTruthy();
@@ -337,7 +337,7 @@ describe('Apply page: what goes out', () => {
     await waitFor(() => expect(calls.find((c) => c.method === 'PUT' && c.url === '/api/rules/r1')?.body).toEqual({ held: true }));
     const held = await screen.findByRole('heading', { name: /Held back/ });
     expect(held.textContent).toContain('1');
-    expect(screen.getByRole('heading', { name: /Rules going out/ }).textContent).toContain('1');
+    expect(screen.getByRole('heading', { name: /Adding to your agents/ }).textContent).toContain('1');
     expect(screen.getByText('Ask before pushing').closest('li')!.className).toContain('is-held');
     responses['GET /api/apply/rules'] = out({ going: [going(rule('r1', 'Ask before pushing', 'redline'), 'new'), going(rule('r2', 'Plan first'), 'changed')] });
     fireEvent.click(screen.getByRole('button', { name: 'Send to agents: Ask before pushing' }));
@@ -362,22 +362,23 @@ describe('Apply page: what goes out', () => {
   it('with no rule changes (only skills or files) the rules list is left out; the files are listed', async () => {
     setup(out({}));
     await screen.findByText('Written for');
-    expect(screen.queryByRole('heading', { name: /Rules going out/ })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /Adding to your agents/ })).toBeNull();
     expect(screen.getByRole('heading', { name: /Files/ }).textContent).toContain('3');
     expect(screen.getByRole('button', { name: 'Apply 3 changes' })).toBeTruthy();
   });
 
   it('counts the apply in rules, as the sidebar does, with a summary of what goes out, comes out and which files', async () => {
-    setup(out({ going: [going(rule('r1', 'Ask before pushing'), 'new')], removing: [{ text: 'Plan', agents: ['claude'] }] }));
+    setup(out({ going: [going(rule('r1', 'Ask before pushing'), 'new')], removing: [{ text: 'Plan', agents: ['claude'], why: [{ kind: 'old' }] }] }));
     expect(await screen.findByRole('button', { name: 'Apply 2 rules' })).toBeTruthy();
     const summary = screen.getByLabelText('What this apply changes');
-    expect(summary.textContent).toBe('Going out: 1 rule · Coming out: 1 rule · 3 files');
+    expect(summary.textContent).toBe('Adding: 1 rule · Removing: 1 rule · 3 files');
   });
 
   it('lists what comes out of which agents: a held rule, or an old wording', async () => {
-    setup(out({ removing: [{ text: 'Ask before pushing', rule: { ...rule('r1', 'Ask before pushing'), held: true }, agents: ['copilot'] }, { text: 'Plan', agents: ['claude', 'copilot'] }] }));
-    const head = await screen.findByRole('heading', { name: /Coming out/ });
-    expect(head.textContent).toContain('2');
+    setup(out({ removing: [{ text: 'Ask before pushing', rule: { ...rule('r1', 'Ask before pushing'), held: true }, agents: ['copilot'], why: [{ kind: 'held' }] }, { text: 'Plan', agents: ['claude', 'copilot'], why: [{ kind: 'old' }] }, { text: 'Test on iOS', rule: rule('r2', 'Test on iOS'), agents: ['codex'], why: [{ kind: 'missing', projects: ['/Users/dana/code/shop'] }] }] }));
+    const head = await screen.findByRole('heading', { name: /Removing from your agents/ });
+    expect(head.textContent).toContain('3');
+    expect(screen.getByText('Project folder not found: shop · From Codex').getAttribute('title')).toBe('~/code/shop');
     expect(screen.getByText('Held back · From GitHub Copilot')).toBeTruthy();
     expect(screen.getByText('Old wording or a deleted rule · From Claude Code, GitHub Copilot')).toBeTruthy();
   });
