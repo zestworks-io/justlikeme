@@ -23,16 +23,22 @@ describe('CandidateCard', () => {
     responses['/api/repos'] = { repos: [{ root: '/r/app', name: 'app', traits: ['mobile', 'ios'], sessions: 3 }] };
     const changed = vi.fn();
     render(<CandidateCard c={cand as never} onChanged={changed} />);
+    // The buttons are off until the decision before is saved: a click on one then does nothing.
+    const free = (name: string | RegExp) => waitFor(() => {
+      const b = screen.getByRole<HTMLButtonElement>('button', { name });
+      expect(b.disabled).toBe(false);
+      return b;
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }));
     await waitFor(() => expect(lastWrite()).toEqual({ url: '/api/candidates/c1', method: 'POST', body: { kind: 'accept' }, token: 'tok' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    fireEvent.click(await free('Reject'));
     await waitFor(() => expect(lastWrite()!.body).toEqual({ kind: 'reject' }));
-    fireEvent.click(screen.getByRole('button', { name: /Applies to/ }));
+    fireEvent.click(await free(/Applies to/));
     fireEvent.click(screen.getByRole('radio', { name: /Projects that use/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^iOS/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(lastWrite()!.body).toEqual({ kind: 'scope', scope: 'has:ios' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(await free('Edit'));
     fireEvent.change(screen.getByLabelText('Rule text'), { target: { value: 'Release notes are short' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save and accept' }));
     await waitFor(() => expect(lastWrite()!.body).toEqual({ kind: 'edit', text: 'Release notes are short' }));
