@@ -158,6 +158,10 @@ managed right there:
 Above the files, **Written for** names the agents getting rules; the **×** beside one stops giving it your rules (the same
 switch as on the Agents page), and its rules come out of its files on that apply.
 
+A skill marked *Skipped* has a skill of the same name in its place that JustLikeMe did not make, often one left from an
+earlier install. **Replace** puts yours there (**Replace all** does every one); the old one is kept, and undoing it
+under Earlier applies brings it back.
+
 The app lists every apply under **Earlier applies** (the newest 8, then **Show more**), with how many rules it put in and took out. Click one to see them: the rules it put into agents'
 files and the ones it took out, each with the agents. **Undo** asks first, then puts every file back as it was before
 that apply. A file a later apply wrote again (or that you edited since) is left alone, and the app tells you which
@@ -338,5 +342,6 @@ jlm uninstall --keep-data  # the same, but keep your rules, playbooks and histor
 
 Quit the app first. In a terminal it asks before it removes anything; `--yes` skips that, and a script needs it.
 Uninstall takes out every section, rule file, skill link and ignore line an apply wrote, but only where JustLikeMe's
-marker is still there: a file you have since made your own is listed as left behind, not touched.
+marker is still there: a file you have since made your own is listed as left behind, not touched. A skill of yours that
+**Replace** set aside goes back in its place.
 Then move the app itself to the Trash.

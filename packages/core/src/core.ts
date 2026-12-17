@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { basename, isAbsolute, join } from 'node:path';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { agentOf, appliedLines, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, linePlaces, lineText, plan, ruleLine, ruleLines, skillUnlinks, undo, withoutScope, type AgentChoice, type ApplyChange } from './apply/apply.js';
+import { agentOf, appliedLines, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, linePlaces, lineText, plan, replacements, ruleLine, ruleLines, skillUnlinks, undo, withoutScope, type AgentChoice, type ApplyChange } from './apply/apply.js';
 import { AGENTS, agentByKey, type AgentKey } from './agents/index.js';
 import { agentProblems, ownSkillCopies, SKILL_KINDS, targetsFor, type ProblemId } from './agents/problems.js';
 import { AGENT_KEYS, type Config, learnCron, mergeConfig, resolveSince, saveConfig } from './config.js';
@@ -1079,6 +1079,19 @@ export class Core extends EventEmitter {
     }
     this.emit('event', { type: 'candidates' });
     return r;
+  }
+  /**
+   * Puts our skills where something else by that name is in the way (the Apply page's Replace), as an apply of its own:
+   * undoing it puts the old ones back. The rules in them count as applied already: the skipped apply marked them.
+   */
+  async replaceSkills(targets: readonly string[]): Promise<{ applyId: string; failed: { target: string; reason: string }[] }> {
+    const changes = replacements(await this.applyPlan({ fresh: true }), targets);
+    try {
+      return applyChanges(changes);
+    } finally {
+      this.changed();
+      this.emit('event', { type: 'candidates' });
+    }
   }
   /** Puts an apply's files back; `skipped` are the ones it left (a later apply wrote them again, or they were edited). */
   async undoApply(applyId: string): Promise<{ skipped: string[] }> {

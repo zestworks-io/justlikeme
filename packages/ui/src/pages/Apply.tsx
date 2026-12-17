@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useAction } from '../hooks/useAction';
-import { ChangeList, type Change } from '../components/ChangeList';
+import { ChangeList, replaceable, type Change } from '../components/ChangeList';
 import { holdWhy, RuleEditor, type RulePatch } from '../components/RuleEditor';
 import { Icon, InlineError, PageHead, Skeleton } from '../components/ui';
 import { plural, tildify, waitingToApply, when } from '../format';
@@ -230,7 +230,7 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
   const [rules, setRules] = useState<ApplyRules>(NONE);
   /** Which agents still get rules (config): a stopped one's files may still change, its rules coming out. */
   const [giving, setGiving] = useState<Partial<Record<ApplyAgent, boolean>>>({});
-  const [result, setResult] = useState<{ applyId: string; failed: { target: string; reason: string }[] } | null>(null);
+  const [result, setResult] = useState<{ applyId: string; failed: { target: string; reason: string }[]; replaced?: boolean } | null>(null);
   const [history, setHistory] = useState<Applied[]>([]);
   const [shown, setShown] = useState(RECENT);
   /** The apply whose Undo was pressed: it asks first, as applying shows its changes first. */
@@ -265,11 +265,13 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
   const ok = changes?.filter((c) => !c.error) ?? [];
   /** Counted as the sidebar counts it (format.ts waitingToApply): in rules, or in files when no rule changes. */
   const waiting = waitingToApply({ unapplied: rules.going.length + rules.removing.length, unappliedFiles: ok.length });
-  const apply = async () => {
+  const inTheWay = (changes ?? []).filter(replaceable).map((c) => c.target);
+  /** Applies everything that can go out, or only puts our skills where others by that name are (`replace`). */
+  const apply = async (replace?: string[]) => {
     setBusy(true);
     setError(null);
     try {
-      setResult(await api.post('/api/apply'));
+      setResult(replace ? { ...(await api.post<{ applyId: string; failed: { target: string; reason: string }[] }>('/api/apply/replace', { targets: replace })), replaced: true } : await api.post('/api/apply'));
       setUndoSkipped(null);
       await Promise.all([loadPlan(), loadHistory()]);
     } catch (e) {
@@ -316,6 +318,8 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
             ? t('Nothing was written: {files} could not be changed.', { files: list(result.failed.map((f) => tildify(f.target))) })
             : result.failed?.length
             ? t('Applied. Skipped {n}: {files}.', { n: result.failed.length, files: list(result.failed.map((f) => tildify(f.target))) })
+            : result.replaced
+            ? t('Replaced. To bring the old one back, undo this under Earlier applies.')
             : t('Applied. Your agents read these rules from their next session.')}
         </p>
       ) : null}
@@ -356,9 +360,12 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
       ) : null}
       {changes && changes.length > 0 ? (
         <section id="apply-files" aria-label={t('Files')}>
-          <Head title={t('Files')} n={changes.length} />
+          <div className="apply-files-head">
+            <Head title={t('Files')} n={changes.length} />
+            {inTheWay.length > 1 ? <button type="button" className="ghost sm" disabled={busy} onClick={() => void apply(inTheWay)}>{t('Replace all {n} skipped skills', { n: inTheWay.length })}</button> : null}
+          </div>
           <Targets agents={agents} onStopped={changed} />
-          <ChangeList changes={changes} />
+          <ChangeList changes={changes} busy={busy} onReplace={(targets) => void apply(targets)} />
         </section>
       ) : null}
       {rules.held.length ? (

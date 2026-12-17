@@ -273,6 +273,38 @@ describe('Playbooks page: rule health', () => {
   });
 });
 
+describe('Apply page: a skill in the way', () => {
+  const skip = (dir: string) => ({ target: `/Users/me/${dir}/skills/jlm-release`, kind: 'skill-link', before: null, after: '/s', error: 'not-managed', agent: 'claude' });
+  it('Replace puts ours in its place, one or all, and says how to bring the old one back', async () => {
+    responses['/api/apply/plan'] = [skip('.claude'), skip('.agents')];
+    responses['/api/applies'] = [];
+    responses['POST /api/apply/replace'] = { applyId: 'a1', failed: [] };
+    render(<Apply />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace ~/.agents/skills/jlm-release' }));
+    expect((await screen.findByRole('status')).textContent).toMatch(/^Replaced\. To bring the old one back/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace all 2 skipped skills' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => [c.url, c.body])).toEqual([
+      ['/api/apply/replace', { targets: ['/Users/me/.agents/skills/jlm-release'] }],
+      ['/api/apply/replace', { targets: ['/Users/me/.claude/skills/jlm-release', '/Users/me/.agents/skills/jlm-release'] }],
+    ]));
+  });
+
+  it('a rule file of the user\'s own has no Replace', async () => {
+    responses['/api/apply/plan'] = [{ target: '/w/app/.cursor/rules/justlikeme.mdc', kind: 'project-file', before: 'x', after: 'x', error: 'not-managed', agent: 'cursor' }];
+    responses['/api/applies'] = [];
+    render(<Apply />);
+    expect(await screen.findByText(/a file with this name exists and was not made by JustLikeMe/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Replace/ })).toBeNull();
+  });
+
+  it('a project with no sessions is not called damaged', async () => {
+    responses['/api/apply/plan'] = [{ target: '/w/app/CLAUDE.local.md', kind: 'block', before: null, after: '', error: 'unknown-project', agent: 'claude' }];
+    responses['/api/applies'] = [];
+    render(<Apply />);
+    expect(await screen.findByText(/has seen no session in this project/)).toBeTruthy();
+  });
+});
+
 describe('Apply page: undoing an apply', () => {
   it('asks first, then undoes; an undone apply says so and offers nothing', async () => {
     responses['GET /api/apply/plan'] = [];

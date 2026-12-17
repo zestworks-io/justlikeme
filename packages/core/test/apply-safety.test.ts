@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { openDb } from '../src/db.js';
 import { PlaybookStore } from '../src/playbooks/store.js';
-import { plan, applyChanges, undo, readManifests, excludeWithoutGit } from '../src/apply/apply.js';
+import { plan, applyChanges, undo, readManifests, replacements, excludeWithoutGit } from '../src/apply/apply.js';
 import { resetExec, setExec } from '../src/exec.js';
 import { START } from '../src/apply/blocks.js';
 import { renderPathFile } from '../src/apply/pathrules.js';
@@ -252,6 +252,68 @@ describe('plan safety', GIT_SUITE, () => {
     expect(changes).toContainEqual(expect.objectContaining({ target: join(claude, 'skills', 'jlm-release'), error: 'not-managed' }));
     applyChanges(changes);
     expect(readlinkSync(join(claude, 'skills', 'jlm-release'))).toBe(theirs);
+  });
+
+  it('replaces a skill in the way when asked: ours goes in, undo brings the old one back whole', async () => {
+    const dest = join(claude, 'skills', 'jlm-release');
+    mkdirSync(join(dest, 'notes'), { recursive: true });
+    writeFileSync(join(dest, 'SKILL.md'), 'old install');
+    writeFileSync(join(dest, 'notes', 'mine.md'), 'my notes');
+    applyChanges(await plan(store, opts()));
+    const left = await plan(store, opts());
+    expect(left).toEqual([expect.objectContaining({ target: dest, error: 'not-managed' })]);
+    const res = applyChanges(replacements(left, [dest]));
+    expect(res.failed).toEqual([]);
+    expect(readlinkSync(dest)).toBe(join(jlm, 'skills', 'jlm-release'));
+    expect(await plan(store, opts())).toEqual([]);
+    expect(undo(res.applyId)).toEqual({ skipped: [] });
+    expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+    expect(read(join(dest, 'SKILL.md'))).toBe('old install');
+    expect(read(join(dest, 'notes', 'mine.md'))).toBe('my notes');
+  });
+
+  it('replaces a link of theirs without touching what it points to; undo links it again', async () => {
+    const theirs = join(root, 'theirs');
+    mkdirSync(theirs);
+    writeFileSync(join(theirs, 'SKILL.md'), 'old');
+    mkdirSync(join(claude, 'skills'));
+    const dest = join(claude, 'skills', 'jlm-release');
+    symlinkSync(theirs, dest);
+    // Before any apply: our skill source is written along with it, and nothing else.
+    const res = applyChanges(replacements(await plan(store, opts()), [dest]));
+    expect(res.failed).toEqual([]);
+    expect(read(join(dest, 'SKILL.md'))).toContain('Release notes are concise');
+    expect(existsSync(join(claude, 'CLAUDE.md'))).toBe(false);
+    expect(read(join(theirs, 'SKILL.md'))).toBe('old');
+    undo(res.applyId);
+    expect(readlinkSync(dest)).toBe(theirs);
+  });
+
+  it('a replacement that cannot be put in leaves the old folder where it was', async () => {
+    const dest = join(claude, 'skills', 'jlm-release');
+    mkdirSync(dest, { recursive: true });
+    writeFileSync(join(dest, 'SKILL.md'), 'old install');
+    const res = applyChanges(replacements(await plan(store, opts()), [dest]), { symlink: () => { throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); } });
+    expect(res.failed).toEqual([{ target: dest, reason: 'disk full' }]);
+    expect(read(join(dest, 'SKILL.md'))).toBe('old install');
+  });
+
+  it('replaces only what the plan skipped as not ours', async () => {
+    const changes = await plan(store, opts());
+    expect(() => replacements(changes, [join(claude, 'CLAUDE.md')])).toThrow(/nothing to replace/);
+    expect(() => replacements(changes, [join(root, 'home')])).toThrow(/nothing to replace/);
+    expect(() => replacements(changes, [])).toThrow(/nothing to replace/);
+  });
+
+  it('uninstall puts a replaced folder back', async () => {
+    const dest = join(claude, 'skills', 'jlm-release');
+    mkdirSync(dest, { recursive: true });
+    writeFileSync(join(dest, 'SKILL.md'), 'mine');
+    applyChanges(replacements(await plan(store, opts()), [dest]));
+    uninstall({ env: { HOME: join(root, 'home') }, platform: 'darwin' });
+    expect(existsSync(jlm)).toBe(false);
+    expect(lstatSync(dest).isSymbolicLink()).toBe(false);
+    expect(read(join(dest, 'SKILL.md'))).toBe('mine');
   });
 
   it('reports an apply record it cannot read', async () => {

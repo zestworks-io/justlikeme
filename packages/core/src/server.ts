@@ -274,6 +274,15 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
     ['GET', /^\/api\/apply\/plan$/, () => core.applyPlan()],
     ['GET', /^\/api\/apply\/rules$/, () => core.applyRules()],
     ['POST', /^\/api\/apply$/, (_r, _p, b) => core.apply(applyAgents(b))],
+    [
+      'POST',
+      /^\/api\/apply\/replace$/,
+      (_r, _p, b) => {
+        const targets = (b as { targets?: unknown } | null)?.targets;
+        if (!Array.isArray(targets) || targets.some((x) => typeof x !== 'string')) throw new CoreError(400, 'targets must be a list of paths');
+        return core.replaceSkills(targets as string[]);
+      },
+    ],
     ['GET', /^\/api\/applies$/, () => core.applies()],
     ['GET', /^\/api\/applies\/([^/]+)\/rules$/, (_r, [id]) => core.appliedRules(id)],
     ['POST', /^\/api\/apply\/([^/]+)\/undo$/, async (_r, [id]) => ({ ok: true, ...(await core.undoApply(id)) })],

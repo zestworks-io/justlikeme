@@ -21,7 +21,7 @@ const KINDS: Record<string, string> = {
 const kindWords = (kind: string): string => KINDS[kind] ?? kind;
 
 const REASONS: Record<string, string> = {
-  'not-managed': 'something with this name exists that JustLikeMe did not make',
+  'not-managed': 'something with this name exists that JustLikeMe did not make (a skill can be replaced on the Apply page: jlm ui)',
   symlink: 'it is a symlink or points outside the project, so it is never written',
   'unknown-project': 'JustLikeMe has seen no session in this project, or its folder is gone',
   'unreadable-manifest': 'the record of an earlier apply cannot be read',

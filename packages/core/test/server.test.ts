@@ -199,6 +199,13 @@ describe('server', () => {
     expect((await api('/api/sessions?status=gone')).status).toBe(400);
   });
 
+  it('replacing a skill takes a list of paths, and only ones the plan skipped', async () => {
+    const post = (body: unknown) => api('/api/apply/replace', { method: 'POST', body: JSON.stringify(body) });
+    expect((await post({})).status).toBe(400);
+    expect((await post({ targets: [1] })).status).toBe(400);
+    expect((await post({ targets: [join(root, 'claude', 'CLAUDE.md')] })).status).toBe(409);
+  });
+
   it('a malformed %-escape in a route param or static path is a 400/404, never a 500', async () => {
     expect((await api('/api/evidence/%E0%A4%A')).status).toBe(400);
     expect((await api('/api/runs/%zz')).status).toBe(400);

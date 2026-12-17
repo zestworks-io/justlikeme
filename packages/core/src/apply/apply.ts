@@ -3,7 +3,7 @@ import {
   cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { isDir, isInside, isSymlink, realOr, writeFileAtomic } from '../fsutil.js';
+import { isDir, isInside, isSymlink, movePath, realOr, writeFileAtomic } from '../fsutil.js';
 import { CoreError } from '../errors.js';
 import { exec } from '../exec.js';
 import { claudeHome, jlmHome } from '../paths.js';
@@ -26,7 +26,7 @@ export interface ApplyChange {
    * globs, a Copilot `.instructions.md`), in an agent's home or in a project; checked like a project file.
    */
   kind: 'block' | 'file' | 'project-file' | 'rule-file' | 'skill-link' | 'skill-copy' | 'skill-unlink' | 'gitignore';
-  /** Previous content; for skills: null | `link:<path>` | `copy:<SKILL.md content>`. */
+  /** Previous content; for skills: what skillState gives (`other`: a folder of the user's, replaced because they asked). */
   before: string | null;
   /** New content; for skills: the source directory. */
   after: string;
@@ -285,6 +285,21 @@ function skillChange(dest: string, src: string): Draft {
   if (before !== null && !ourSkill(dest)) return { target: dest, kind: 'skill-link', before: null, after: src, error: 'not-managed' };
   return { target: dest, kind: 'skill-link', before, after: src };
 }
+
+/**
+ * The changes that put our skill where something JustLikeMe did not make is in the way (`not-managed` in the plan),
+ * for the `targets` the user chose; with our skill source when it was never written. What was there is kept (MOVED).
+ */
+export function replacements(changes: readonly ApplyChange[], targets: readonly string[]): ApplyChange[] {
+  const chosen = new Set(targets);
+  const picks = changes.filter((c) => c.kind === 'skill-link' && c.error === 'not-managed' && chosen.has(c.target));
+  if (!picks.length || picks.length !== chosen.size) throw new CoreError(409, 'nothing to replace there any more');
+  const sources = changes.filter((c) => c.kind === 'file' && !c.error && c.before === null && picks.some((p) => c.target === join(p.after, 'SKILL.md')));
+  return [...sources, ...picks.map(({ error: _, ...c }) => ({ ...c, before: skillState(c.target) }))];
+}
+
+/** Manifest `before` of a replaced folder: where it is kept, in the apply's own folder, for undo and uninstall. */
+export const MOVED = 'moved:';
 
 /** An agent's skills folder, and the old one apply used to link into (cleaned out by the next apply). */
 export function skillsDirOf(a: AgentDescriptor): string {
@@ -730,6 +745,7 @@ function unreadableManifests(): string[] {
 export interface ManifestEntry {
   target: string;
   kind: ApplyChange['kind'];
+  /** As in ApplyChange; a folder of the user's that was replaced is `moved:<where it is kept>`. */
   before: string | null;
   /** What we wrote; '' means we deleted the target. */
   after: string;
@@ -785,7 +801,8 @@ export function removePath(p: string): void {
   else rmSync(p, { recursive: true, force: true });
 }
 
-function restoreSkill(target: string, before: string | null): void {
+export function restoreSkill(target: string, before: string | null): void {
+  if (before?.startsWith(MOVED)) return movePath(before.slice(MOVED.length), target);
   if (before?.startsWith('link:')) symlinkSync(before.slice(5), target, process.platform === 'win32' ? 'junction' : 'dir');
   else if (before?.startsWith('copy:')) {
     mkdirSync(target, { recursive: true });
@@ -869,16 +886,25 @@ function applyUnlocked(
         save();
         continue;
       }
-      const { before, after } = now;
+      const { after } = now;
+      let { before } = now;
       if (c.kind === 'skill-link' || c.kind === 'skill-copy') {
         mkdirSync(dirname(c.target), { recursive: true });
-        if (before !== null) removePath(c.target);
+        if (before === 'other') {
+          // The user's own folder, replaced because they asked: kept, never deleted.
+          const kept = join(dir, 'replaced', String(manifest.entries.length), basename(c.target));
+          movePath(c.target, kept);
+          before = MOVED + kept;
+        } else if (before !== null) removePath(c.target);
         let kind: ApplyChange['kind'] = 'skill-link';
         try {
           symlink(after, c.target, process.platform === 'win32' ? 'junction' : 'dir');
         } catch (e) {
           const code = (e as NodeJS.ErrnoException).code;
-          if (code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOTSUP') throw e;
+          if (code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOTSUP') {
+            if (before?.startsWith(MOVED)) restoreSkill(c.target, before);
+            throw e;
+          }
           cpSync(after, c.target, { recursive: true });
           writeFileSync(join(c.target, MANAGED), 'Managed by JustLikeMe\n');
           kind = 'skill-copy';

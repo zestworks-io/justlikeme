@@ -7,11 +7,11 @@ import { existsSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, parse, resolve } from 'node:path';
 import { writeFileAtomic } from '../fsutil.js';
-import { isInside, realOr } from '../fsutil.js';
+import { isInside, isSymlink, realOr } from '../fsutil.js';
 import { JLM_MARKER, jlmHome } from '../paths.js';
 import { AGENTS } from '../agents/index.js';
 import {
-  addedLines, legacySkillsDirOf, ourSkill, readManifests, readOrNull, removePath, skillsDirOf, skillUnlinks, unsafeNow,
+  addedLines, legacySkillsDirOf, MOVED, ourSkill, readManifests, readOrNull, removePath, restoreSkill, skillsDirOf, skillUnlinks, unsafeNow,
   type ApplyChange,
 } from './apply.js';
 import { removeBlock, END, START } from './blocks.js';
@@ -34,6 +34,8 @@ interface Target {
   created: boolean;
   /** For ignore files: the lines applies added. */
   lines: Set<string>;
+  /** A folder of the user's that our skill replaced (manifest `moved:…`): put back. */
+  moved?: string;
 }
 
 /**
@@ -95,6 +97,7 @@ function collect(planned: readonly ApplyChange[]): Map<string, Target> {
   for (const m of readManifests())
     for (const e of m.entries) {
       const t = note(e.target, e.kind, e.before === null);
+      if (e.before?.startsWith(MOVED)) t.moved = e.before;
       if (e.kind === 'gitignore') for (const l of addedLines(e)) t.lines.add(l);
     }
   // Planned targets may hold our marker from an apply whose manifest is gone. Ignore lines are only planned while missing.
@@ -105,10 +108,11 @@ function collect(planned: readonly ApplyChange[]): Map<string, Target> {
 /** Takes our part out of one target; what was done, or why it stays. */
 function strip(target: string, t: Target): { removed?: string; left?: string } | null {
   if (t.kind === 'skill-link') {
-    if (ourSkill(target)) {
-      removePath(target);
-      return { removed: 'skill' };
-    }
+    const ours = ourSkill(target);
+    if (ours) removePath(target);
+    // What it replaced is kept in the data folder, which goes: back in its place, or beside what is there now.
+    if (t.moved && existsSync(t.moved.slice(MOVED.length))) restoreSkill(existsSync(target) || isSymlink(target) ? `${target}-before-justlikeme` : target, t.moved);
+    if (ours) return { removed: 'skill' };
     return null; // gone, or a skill of the user's own by that name
   }
   if (t.kind === 'file') return null; // the skill source, in the data folder

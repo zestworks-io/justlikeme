@@ -37,9 +37,16 @@ function kindLabel(kind: string): string {
   }
 }
 
+/** A skill in the way that JustLikeMe did not make: the user can have it replaced (POST /api/apply/replace). */
+export const replaceable = (c: Change): boolean => c.kind === 'skill-link' && c.error === 'not-managed';
+
 /** Why an apply skipped a file, in words. */
-function skipReason(error: string): string {
-  if (error === 'not-managed') return t('a folder with this name exists and was not made by JustLikeMe');
+function skipReason(c: Change & { error: string }): string {
+  const { error } = c;
+  if (replaceable(c)) return t('another skill has this name, maybe from an earlier install. Replacing it can be undone.');
+  if (error === 'not-managed') return t('a file with this name exists and was not made by JustLikeMe');
+  if (error === 'unknown-project') return t('JustLikeMe has seen no session in this project, or its folder is gone');
+  if (error === 'unreadable-manifest') return t('the record of an earlier apply cannot be read');
   if (error === 'symlink') return t('it is a symlink or points outside the project, so JustLikeMe will not write to it');
   return t('its JustLikeMe section is damaged; fix or remove the markers');
 }
@@ -57,7 +64,7 @@ function lineDelta(before: string | null, after: string): { add: number; del: nu
 }
 
 /** The files an apply would change, each one opening to its diff. */
-export function ChangeList({ changes }: { changes: Change[] }) {
+export function ChangeList({ changes, busy, onReplace }: { changes: Change[]; busy: boolean; onReplace: (targets: string[]) => void }) {
   return (
     <div className="list change-list">
       {changes.map((c) => {
@@ -68,7 +75,7 @@ export function ChangeList({ changes }: { changes: Change[] }) {
             <span className="change-path" title={c.target}>
               <strong className="mono">{baseName(c.target)}</strong> <span className="faint mono">{tildify(c.target.slice(0, c.target.length - baseName(c.target).length))}</span>
             </span>
-            <span className="faint change-kind">{c.before === null && !link ? t('New file') : kindLabel(c.kind)}</span>
+            <span className="faint change-kind">{c.before === null && !link && !c.error ? t('New file') : kindLabel(c.kind)}</span>
             {d ? (
               <span className="change-delta" aria-label={t('{add} lines added, {del} removed', { add: d.add, del: d.del })}>
                 {d.add ? <span className="add">+{d.add}</span> : null} {d.del ? <span className="del">−{d.del}</span> : null}
@@ -80,7 +87,8 @@ export function ChangeList({ changes }: { changes: Change[] }) {
           return (
             <div key={c.target} className="change-row">
               {head}
-              <span className="error change-note">{t('Skipped: {reason}', { reason: skipReason(c.error) })}</span>
+              {replaceable(c) ? <button type="button" className="ghost sm" disabled={busy} aria-label={t('Replace {name}', { name: tildify(c.target) })} onClick={() => onReplace([c.target])}>{t('Replace')}</button> : null}
+              <span className="error change-note">{t('Skipped: {reason}', { reason: skipReason({ ...c, error: c.error }) })}</span>
             </div>
           );
         if (link)
