@@ -183,7 +183,7 @@ describe('PlaybookSuggestion', () => {
 });
 
 describe('Onboarding: Your playbooks', () => {
-  it('ticks what fits, saves the choices, then goes to review', async () => {
+  it('ticks what fits, saves the choices, then finishes', async () => {
     const { StartingPlaybooks } = await import('../src/components/StartingPlaybooks');
     responses['/api/playbooks/starting'] = {
       suggestions: [{ id: 's1', title: 'Desktop apps', covers: 'x', when: 'building desktop apps', items: [{ kind: 'candidate', id: 'c1', text: 'Sign desktop builds', domain: 'workstyle' }] }],
@@ -198,7 +198,8 @@ describe('Onboarding: Your playbooks', () => {
     render(<StartingPlaybooks onDone={done} />);
     expect(await screen.findByDisplayValue('Desktop apps')).toBeTruthy();
     expect(screen.getByText('3 rules and suggestions found')).toBeTruthy();
-    expect(screen.getByText(/Always kept: Work style, where rules go when no other playbook fits/)).toBeTruthy();
+    // Work style is always kept, so it is not asked about.
+    expect(screen.queryByRole('checkbox', { name: /^Work style/ })).toBeNull();
     // Writing & docs is a built-in like any other now: kept because something was filed in it.
     expect((screen.getByRole('checkbox', { name: /Writing & docs/ }) as HTMLInputElement).checked).toBe(true);
     // Nothing filed and no project points to it: starts unticked. What has rules starts ticked.
@@ -207,7 +208,7 @@ describe('Onboarding: Your playbooks', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /AI features/ }));
     expect(screen.getByText(/they move to Work style/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Mac apps' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
     await waitFor(() => expect(done).toHaveBeenCalled());
     const posts = calls.filter((c) => c.method === 'POST').map((c) => [c.url.replace(/^.*\/api/, '/api'), c.body]);
     expect(posts).toEqual([
@@ -217,7 +218,7 @@ describe('Onboarding: Your playbooks', () => {
       ['/api/playbooks/starting', {}],
     ]);
   });
-  it('after a failure part-way, Continue again sends only what was not saved', async () => {
+  it('after a failure part-way, Finish again sends only what was not saved', async () => {
     const { StartingPlaybooks } = await import('../src/components/StartingPlaybooks');
     responses['/api/playbooks/starting'] = {
       suggestions: [{ id: 's1', title: 'Desktop apps', covers: 'x', when: '', items: [{ kind: 'candidate', id: 'c1', text: 'Sign builds', domain: 'workstyle' }] }],
@@ -226,12 +227,12 @@ describe('Onboarding: Your playbooks', () => {
     responses['POST /api/playbooks/design/delete'] = { __status: 500, error: 'disk full' };
     const done = vi.fn(async () => {});
     render(<StartingPlaybooks onDone={done} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish' }));
     expect((await screen.findByRole('status')).textContent).toBe('disk full');
     // What was saved can't be changed any more.
     expect((screen.getByRole('checkbox', { name: 'Keep Desktop apps' }) as HTMLInputElement).disabled).toBe(true);
     delete responses['POST /api/playbooks/design/delete'];
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
     await waitFor(() => expect(done).toHaveBeenCalled());
     const posts = calls.filter((c) => c.method === 'POST').map((c) => c.url.replace(/^.*\/api/, '/api'));
     expect(posts).toEqual(['/api/playbook-suggestions/s1', '/api/playbooks/design/delete', '/api/playbooks/design/delete', '/api/playbooks/starting']);
@@ -243,19 +244,19 @@ describe('Onboarding: Your playbooks', () => {
     const done = vi.fn(async () => {});
     render(<StartingPlaybooks onDone={done} />);
     expect((await screen.findByRole('checkbox', { name: /Design & UX/ }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
     await waitFor(() => expect(done).toHaveBeenCalled());
     expect(calls.some((c) => c.url.endsWith('/delete'))).toBe(false);
   });
 
-  it('a failure after saving shows here and Continue works again', async () => {
+  it('a failure after saving shows here and Finish works again', async () => {
     const { StartingPlaybooks } = await import('../src/components/StartingPlaybooks');
     responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
-    const done = vi.fn().mockRejectedValueOnce(new Error('could not load the review')).mockResolvedValueOnce(undefined);
+    const done = vi.fn().mockRejectedValueOnce(new Error('could not finish setup')).mockResolvedValueOnce(undefined);
     render(<StartingPlaybooks onDone={done} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    expect((await screen.findByRole('status')).textContent).toBe('could not load the review');
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish' }));
+    expect((await screen.findByRole('status')).textContent).toBe('could not finish setup');
+    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
     await waitFor(() => expect(done).toHaveBeenCalledTimes(2));
   });
 });

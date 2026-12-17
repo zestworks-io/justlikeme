@@ -202,8 +202,8 @@ export const byPriority = (a: Candidate, b: Candidate) =>
 export const byEvidence = (a: Candidate, b: Candidate) =>
   Number(b.type === 'redline') - Number(a.type === 'redline') || quoteCount(b) - quoteCount(a) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
 
-/** How many rules the Inbox and onboarding show at a time, and how many of those may be red lines. */
-export const REVIEW_BATCH = 10;
+/** How many rules the Inbox shows at a time, and how many of those may be red lines. */
+const REVIEW_BATCH = 10;
 const REDLINES_PER_BATCH = 3;
 
 /**
@@ -469,6 +469,5 @@ export interface AgentInfo extends AgentStatus {
 }
 
 /** The agents apply writes rules for (core agents/descriptors.ts), in the order the app lists them, with their names. */
-export const APPLY_AGENTS = ['claude', 'codex', 'gemini', 'cursor', 'copilot', 'opencode', 'kilo', 'cline', 'antigravity'] as const;
-export type ApplyAgent = (typeof APPLY_AGENTS)[number];
-export const AGENT_NAMES: Record<ApplyAgent, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'GitHub Copilot', opencode: 'OpenCode', kilo: 'Kilo Code', cline: 'Cline', antigravity: 'Antigravity' };
+export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CLI', cursor: 'Cursor', copilot: 'GitHub Copilot', opencode: 'OpenCode', kilo: 'Kilo Code', cline: 'Cline', antigravity: 'Antigravity' } as const;
+export type ApplyAgent = keyof typeof AGENT_NAMES;

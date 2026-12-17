@@ -140,8 +140,6 @@ export const zh: Record<string, string> = {
   'Decide for me': '帮我决定',
   'Decide for me is on: after each learning run JustLikeMe accepts what it learned and applies it. What is left here needs you.': '已开启“帮我决定”：每次学习后，JustLikeMe 会接受学到的规则并应用。这里剩下的需要你来决定。',
   'What JustLikeMe reads, how often it learns, and whether you review what it finds.': 'JustLikeMe 读取什么、多久学习一次，以及学到的内容要不要你审阅。',
-  'Decide for me instead': '改为帮我决定',
-  "Rather not review? After each learning run JustLikeMe accepts what it learns, rewords rules your agents don't follow, and writes them for every agent it found on this computer; only contradictions wait for you. Change it any time in Settings → Learning.": '不想审阅？每次学习后，JustLikeMe 会接受学到的规则，改写 agent 没有遵守的规则，并写给这台电脑上找到的每个 agent，只有互相矛盾的会等你决定。随时可以在“设置 → 学习”中更改。',
   'Decided for you': '已帮你决定',
   "Couldn't turn on Decide for me. Try again.": '没能开启“帮我决定”，请再试一次。',
   ', ': '、',

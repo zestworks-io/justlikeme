@@ -367,8 +367,9 @@ export class Core extends EventEmitter {
     };
   }
 
-  estimate(since?: string) {
-    return estimate(this.db, resolveSince(since ?? this.config.scan.since, this.clock()));
+  /** What there is to learn from in the configured range. */
+  estimate() {
+    return estimate(this.db, resolveSince(this.config.scan.since, this.clock()));
   }
 
   // ---- learning -----------------------------------------------------------
@@ -1507,7 +1508,7 @@ export class Core extends EventEmitter {
   }
   markOnboarded() {
     this.setSetting('onboarded', '1');
-    void this.autoResolve().catch(() => undefined); // chose "decide for me" during onboarding
+    void this.autoResolve().catch(() => undefined); // "decide for me" was already on: what setup learned waited for this
   }
 
   /**

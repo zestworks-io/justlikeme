@@ -148,7 +148,7 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
           ['POST', /^\/api\/app-update$/, () => appUpdates.request()],
         ] as [string, RegExp, Handler][])
       : []),
-    ['GET', /^\/api\/estimate$/, (_r, _p, _b, url) => core.estimate(url.searchParams.get('since') ?? undefined)],
+    ['GET', /^\/api\/estimate$/, () => core.estimate()],
     ['POST', /^\/api\/scan$/, () => core.scan()],
     ['POST', /^\/api\/distill$/, () => core.distill()],
     ['GET', /^\/api\/prompts$/, () => core.prompts()],

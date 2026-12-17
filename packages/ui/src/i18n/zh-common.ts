@@ -112,7 +112,6 @@ export const zh: Record<string, string> = {
   Save: '保存',
   'Applying…': '正在应用…',
   Result: '结果',
-  Review: '审阅',
   Failed: '失败',
   Undo: '撤销',
   Close: '关闭',

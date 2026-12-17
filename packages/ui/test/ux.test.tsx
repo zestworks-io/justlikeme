@@ -133,10 +133,11 @@ describe('EvidenceDrawer', () => {
 });
 
 describe('Onboarding AgentCheck', () => {
-  it('a missing agent is optional (not red) when the other one is ready', () => {
-    const { container } = render(<AgentCheck agents={{ claude: { installed: true, loggedIn: true }, codex: { installed: false, hint: 'brew install codex' }, gh: { installed: false } }} />);
-    expect(screen.getAllByText('Not installed (optional)')).toHaveLength(2);
-    expect(container.querySelectorAll('li.missing')).toHaveLength(0);
+  it('with one agent ready, the missing ones are not mentioned', () => {
+    render(<AgentCheck agents={{ claude: { installed: true, loggedIn: true }, codex: { installed: false, hint: 'brew install codex' }, gh: { installed: false } }} />);
+    expect(screen.getByText('Claude Code')).toBeTruthy();
+    expect(screen.queryByText('Codex')).toBeNull();
+    expect(screen.queryByText(/GitHub CLI/)).toBeNull();
   });
 });
 
@@ -580,78 +581,30 @@ describe('Onboarding learn step', () => {
   });
 });
 
-describe('Onboarding last step: put your rules to use', () => {
-  it('shows what each agent gets, and writes only the checked agents on Finish', async () => {
+describe('Onboarding last step: your playbooks', () => {
+  it('Finish ends setup: nothing is reviewed or written into agent files there', async () => {
     const { Onboarding } = await import('../src/pages/Onboarding');
-    const learning = { done: 10, total: 10, running: false };
-    responses['/api/candidates'] = { pending: [], conflicts: [] };
     responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
-    responses['/api/playbooks'] = [{ domain: 'release', rules: [{ id: 'r1' }, { id: 'r2' }] }, { domain: 'voice', rules: [{ id: 'r3' }] }];
-    responses['/api/apply/plan'] = [
-      { target: '/Users/me/.claude/CLAUDE.md', kind: 'block', before: null, after: 'x', agent: 'claude' },
-      { target: '/Users/me/.claude/skills/jlm-release', kind: 'skill-link', before: null, after: '/s', agent: 'claude' },
-      { target: '/Users/me/.codex/AGENTS.md', kind: 'block', before: 'old', after: 'new', agent: 'codex' },
-      { target: '/Users/me/.gemini/GEMINI.md', kind: 'block', before: null, after: 'x', agent: 'gemini' },
-      { target: '/w/app/.cursor/rules/justlikeme.mdc', kind: 'project-file', before: null, after: 'x', agent: 'cursor' },
-      { target: '/Users/me/.justlikeme/skills/jlm-release/SKILL.md', kind: 'file', before: null, after: 's', agent: 'shared' },
-    ];
     const onDone = vi.fn();
-    render(<Onboarding agents={status().agents} learning={learning} onDone={onDone} recheck={() => {}} />);
-    // A finished run reopens at choosing playbooks, then review.
-    expect(await screen.findByText('Step 4 of 6: Your playbooks')).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText('Is this you?')).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText('The 3 rules you accepted will be used in:')).toBeTruthy();
-    expect(screen.getByText('Step 6 of 6: Use your rules')).toBeTruthy();
-    const claude = screen.getByRole('checkbox', { name: /Claude Code/ });
-    expect(claude.closest('li')!.textContent).toContain('Writes ~/.claude/CLAUDE.md, 1 skill');
-    const codex = screen.getByRole('checkbox', { name: /Codex/ });
-    expect(codex.closest('li')!.textContent).toContain('Writes ~/.codex/AGENTS.md');
-    expect(screen.getByRole('checkbox', { name: /Gemini CLI/ }).closest('li')!.textContent).toContain('Writes ~/.gemini/GEMINI.md');
-    expect(screen.getByRole('checkbox', { name: /Cursor/ }).closest('li')!.textContent).toContain('justlikeme.mdc');
-    // Nothing is written before Finish.
-    expect(calls.some((c) => c.url === '/api/apply' && c.method === 'POST')).toBe(false);
-
-    fireEvent.click(codex);
-    fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
-    await waitFor(() => expect(onDone).toHaveBeenCalled());
-    const order = calls.filter((c) => c.method !== 'GET').map((c) => c.url);
-    expect(order.slice(-2)).toEqual(['/api/apply', '/api/onboarded']);
-    expect(calls.find((c) => c.url === '/api/apply')!.body).toEqual({ agents: ['claude', 'gemini', 'cursor'] });
-    expect(calls.some((c) => c.url === '/api/config' && c.method === 'PUT')).toBe(false);
+    render(<Onboarding agents={status().agents} learning={{ done: 10, total: 10, running: false }} onDone={onDone} recheck={() => {}} />);
+    expect(await screen.findByText('Step 3 of 3')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => c.url)).toEqual(['/api/playbooks/starting', '/api/onboarded']);
   });
 
-  it('"Decide for me instead" skips reviewing: turns it on and finishes (core then decides and applies)', async () => {
+  it('stays open with the error when setup could not be finished, and Finish works again', async () => {
     const { Onboarding } = await import('../src/pages/Onboarding');
-    responses['/api/candidates'] = { pending: [], conflicts: [] };
     responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
+    responses['POST /api/onboarded'] = { __status: 500, error: 'disk full' };
     const onDone = vi.fn();
     render(<Onboarding agents={status().agents} learning={{ done: 1, total: 1, running: false }} onDone={onDone} recheck={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Decide for me instead' }));
-    await waitFor(() => expect(onDone).toHaveBeenCalled());
-    const writes = calls.filter((c) => c.method !== 'GET').slice(-2);
-    expect(writes.map((c) => [c.method, c.url])).toEqual([['PUT', '/api/config'], ['POST', '/api/onboarded']]);
-    expect(writes[0]!.body).toEqual({ review: 'auto' });
-  });
-
-  it('with no rules accepted it writes nothing and just finishes', async () => {
-    const { Onboarding } = await import('../src/pages/Onboarding');
-    responses['/api/candidates'] = { pending: [], conflicts: [] };
-    responses['/api/playbooks'] = [];
-    responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
-    responses['/api/apply/plan'] = [];
-    const onDone = vi.fn();
-    render(<Onboarding agents={status().agents} learning={{ done: 1, total: 1, running: false }} onDone={onDone} recheck={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText('Is this you?')).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    expect(await screen.findByText(/You haven't accepted any rules yet/)).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: /Claude Code/ })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Finish' }));
+    expect(await screen.findByText('disk full')).toBeTruthy();
+    expect(onDone).not.toHaveBeenCalled();
+    delete responses['POST /api/onboarded'];
     fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(calls.some((c) => c.url === '/api/apply')).toBe(false);
   });
 });
 
@@ -961,10 +914,5 @@ describe('Onboarding before learning', () => {
     const { LearnNotice } = await import('../src/pages/Onboarding');
     render(<LearnNotice agent="Codex" />);
     expect(screen.getByRole('note').textContent).toMatch(/to your Codex account, with secrets redacted.*Activity.*Settings → Learning/);
-  });
-
-  it('leaves out the GitHub CLI row until the service has looked for it', () => {
-    render(<AgentCheck agents={{ claude: { installed: true, loggedIn: true }, codex: { installed: false } }} />);
-    expect(screen.queryByText(/GitHub CLI/)).toBeNull();
   });
 });

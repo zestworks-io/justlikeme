@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
-import { list, t } from '../i18n';
+import { plural } from '../format';
+import { t } from '../i18n';
 import { playbookTitle, type DomainId } from '../types';
 import type { PlaybookSuggestionData } from './PlaybookSuggestion';
 import { Skeleton } from './ui';
@@ -17,15 +18,15 @@ export interface StartingData {
 const startsTicked = (p: StartingData['playbooks'][number]) => p.count > 0 || (p.projects ?? 0) > 0;
 
 function reason(p: StartingData['playbooks'][number]): string {
-  if (p.count) return t('{n} rules and suggestions found', { n: p.count });
-  if (p.projects) return p.id === 'ai' ? t('{n} of your projects call AI models', { n: p.projects }) : t('Fits {n} of your projects', { n: p.projects });
+  if (p.count) return plural(p.count, '{n} rule or suggestion found', '{n} rules and suggestions found');
+  if (p.projects) return p.id === 'ai' ? plural(p.projects, '{n} of your projects calls AI models', '{n} of your projects call AI models') : t('Fits {n} of your projects', { n: p.projects });
   return t('Nothing found for it yet');
 }
 
 /**
- * Onboarding's "Your playbooks" step. Playbooks come from what the user said (learning's first look suggests them)
+ * Onboarding's last step, "Your playbooks". Playbooks come from what the user said (learning's first look suggests them)
  * and from what their projects are; they keep the ones that fit. Work style is always kept.
- * `onDone` runs after the choices are saved; if it fails, its error shows here and Continue works again.
+ * `onDone` runs after the choices are saved; if it fails, its error shows here and Finish works again.
  */
 export function StartingPlaybooks({ onDone }: { onDone: () => Promise<unknown> | void }) {
   const [data, setData] = useState<StartingData | null>(null);
@@ -33,7 +34,7 @@ export function StartingPlaybooks({ onDone }: { onDone: () => Promise<unknown> |
   const [names, setNames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** Choices already saved: after a failure part-way, Continue again must not resend them (they would 404). */
+  /** Choices already saved: after a failure part-way, Finish again must not resend them (they would 404). */
   const saved = useRef(new Set<string>());
 
   useEffect(() => {
@@ -49,7 +50,6 @@ export function StartingPlaybooks({ onDone }: { onDone: () => Promise<unknown> |
 
   if (!data) return error ? <p className="error" role="status">{error}</p> : <Skeleton rows={3} />;
   const optional = data.playbooks.filter((p) => !p.core && p.builtin);
-  const always = data.playbooks.filter((p) => p.core);
   const tick = (id: string, on: boolean) => setKeep((k) => ({ ...k, [id]: on }));
 
   async function save() {
@@ -74,6 +74,7 @@ export function StartingPlaybooks({ onDone }: { onDone: () => Promise<unknown> |
       await onDone();
     } catch (e) {
       setError((e as Error).message);
+    } finally {
       setBusy(false);
     }
   }
@@ -88,7 +89,7 @@ export function StartingPlaybooks({ onDone }: { onDone: () => Promise<unknown> |
               <input type="checkbox" checked={!!keep[s.id]} disabled={saved.current.has(s.id)} onChange={(e) => tick(s.id, e.target.checked)} aria-label={t('Keep {name}', { name: names[s.id] })} />
               <div>
                 <input className="start-pb-name" value={names[s.id]} maxLength={60} disabled={!keep[s.id] || saved.current.has(s.id)} onChange={(e) => setNames((n) => ({ ...n, [s.id]: e.target.value }))} aria-label={t('Name')} />
-                <p className="help">{t('{n} rules · for {when}', { n: s.items.length, when: s.when || names[s.id].toLowerCase() })}</p>
+                <p className="help">{t('{rules} · for {when}', { rules: plural(s.items.length, 'rule'), when: s.when || names[s.id].toLowerCase() })}</p>
                 <p className="faint start-pb-sample">{s.items.slice(0, 2).map((i) => `“${i.text}”`).join('  ')}</p>
               </div>
             </div>
@@ -109,12 +110,9 @@ export function StartingPlaybooks({ onDone }: { onDone: () => Promise<unknown> |
           ))}
         </fieldset>
       ) : null}
-      <p className="help">
-        {t('Always kept: {names}, where rules go when no other playbook fits. A playbook with no rules stays out of your agents\' files.', { names: list(always.map((p) => playbookTitle(p.id))) })}
-      </p>
       <p className="help">{t('You can add, rename or remove playbooks later on the Playbooks page, and learning suggests new ones as you work.')}</p>
       <div className="actions">
-        <button disabled={busy || data.suggestions.some((s) => keep[s.id] && !names[s.id]?.trim())} onClick={() => void save()}>{busy ? t('Saving…') : t('Continue')}</button>
+        <button disabled={busy || data.suggestions.some((s) => keep[s.id] && !names[s.id]?.trim())} onClick={() => void save()}>{busy ? t('Saving…') : t('Finish')}</button>
       </div>
       {error ? <p className="error" role="status">{error}</p> : null}
     </div>

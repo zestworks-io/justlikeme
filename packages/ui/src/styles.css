@@ -329,7 +329,7 @@ html:has(.scrim) { overflow: hidden; }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1.25rem; }
 .drawer-head h2 { margin: 0; }
 .drawer-head .drawer-sub { margin: 0.2rem 0 0; }
-/* Quotes opened under a rule (Inbox, onboarding): smaller than the drawer's, set off from the decision above. */
+/* Quotes opened under a rule (Inbox): smaller than the drawer's, set off from the decision above. */
 .drawer-rule { margin: -0.25rem 0 1.25rem; padding: 0.6rem 0.8rem; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-sm); font-weight: 500; }
 .inline-quotes { margin-top: 0.9rem; padding-top: 0.85rem; border-top: 1px solid var(--line); }
 .inline-quotes-head { margin: 0 0 0.75rem; color: var(--ink-3); font-size: var(--fs-sm); }
@@ -408,7 +408,7 @@ details.change > .diff { margin: 0 0.9rem 0.9rem; max-height: 24rem; overflow: a
 .steps li.done { background: var(--ink); }
 .step-label { font-size: var(--fs-sm); color: var(--ink-3); margin-bottom: 1.25rem; }
 .onboarding section > h2 { margin-top: 0; font-size: var(--fs-xl); }
-.checks { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--r); }
+.checks { list-style: none; padding: 0; margin: 0 0 1rem; border: 1px solid var(--line); border-radius: var(--r); }
 .checks li { padding: 0.7rem 0.9rem; display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
 .checks li + li { border-top: 1px solid var(--line); }
 .checks li::before { content: ''; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--ink-3); }
@@ -419,13 +419,21 @@ details.change > .diff { margin: 0 0.9rem 0.9rem; max-height: 24rem; overflow: a
 .choices { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 1rem; }
 .choices label { border: 1px solid var(--line-2); border-radius: var(--r-sm); padding: 0.45rem 0.8rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.45rem; background: var(--raised); }
 .choices label.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.found { min-height: 7rem; margin-bottom: 1rem; }
+.project-choice > summary { cursor: pointer; width: fit-content; font-weight: 500; }
+.project-choice > p { margin: 0.5rem 0; }
 .picker { border: 1px solid var(--line); border-radius: var(--r); max-height: 22rem; overflow-y: auto; }
-.picker li { padding: 0.5rem 0.8rem; }
+.plain.picker > li { padding: 0.5rem 0.8rem; }
 .picker li + li { border-top: 1px solid var(--line); }
 progress { width: 100%; height: 0.4rem; appearance: none; border: none; border-radius: 999px; background: var(--line); overflow: hidden; }
 progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { background: var(--ink); border-radius: 999px; transition: width 0.3s; }
 progress::-moz-progress-bar { background: var(--ink); }
+/* How long is not known: a bar that keeps moving. */
+progress:indeterminate { background: linear-gradient(90deg, transparent 0 45%, var(--ink) 45% 55%, transparent 55%) var(--line) 100% 0 / 300% 100% no-repeat; animation: progress-slide 1.6s linear infinite; }
+progress:indeterminate::-webkit-progress-bar { background: transparent; }
+progress:indeterminate::-moz-progress-bar { background: transparent; }
+@keyframes progress-slide { from { background-position: 100% 0; } to { background-position: 0% 0; } }
 
 /* Forms */
 .form fieldset { border: 1px solid var(--line); border-radius: var(--r); padding: 1.1rem 1.2rem 1.25rem; margin: 0 0 1.25rem; display: flex; flex-direction: column; gap: 1rem; background: var(--raised); }
@@ -501,14 +509,6 @@ progress::-moz-progress-bar { background: var(--ink); }
 .switch input:checked + span::after { transform: translateX(0.9rem); background: var(--btn-ink); }
 .switch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-.option-list { margin-bottom: 1rem; border: 1px solid var(--line); border-radius: var(--r); }
-.option-list li { padding: 0.65rem 0.9rem; }
-.option-list strong.nowrap { white-space: nowrap; }
-.use-changes { margin: 0.35rem 0 0 1.6rem; }
-.use-changes > summary { cursor: pointer; color: var(--ink-2); font-size: var(--fs-sm); width: fit-content; }
-.use-changes > summary:hover { color: var(--ink); }
-.use-changes .change-list { margin-top: 0.5rem; border: 1px solid var(--line); border-radius: var(--r); max-height: 20rem; overflow: auto; }
-.option-list li + li { border-top: 1px solid var(--line); }
 
 .dot.live { background: var(--blue); box-shadow: 0 0 0 0 color-mix(in srgb, var(--blue) 45%, transparent); animation: live 1.6s ease-out infinite; }
 @keyframes live { 70% { box-shadow: 0 0 0 5px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
@@ -915,6 +915,8 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 
 /* Onboarding: Your playbooks (StartingPlaybooks) */
 .start-pb { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.55rem 0; border-bottom: 1px solid var(--line); }
+.field > label.start-pb { align-items: flex-start; gap: 0.6rem; font-weight: 400; }
+.field > label.start-pb > input[type='checkbox'] { margin-top: 0.25rem; }
 .start-pb:last-child { border-bottom: none; }
 .start-pb > input[type='checkbox'] { margin-top: 0.45rem; }
 .start-pb > div { flex: 1; min-width: 0; }

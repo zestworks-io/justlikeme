@@ -17,7 +17,7 @@ Everyone starts with the same built-in ones, in the order of a developer's day: 
 
 The set grows to fit how you work. Testing — Mobile holds iOS and Android together; a rule for one platform only is scoped to it, so it is written only into your iOS (or Android) projects.
 
-Right after the first learning run, onboarding shows "Your playbooks": playbooks suggested from everything you said, plus the other built-ins (every one but Work style, which is always kept) ticked when something was found for them or your projects point to them; keep, rename or untick before reviewing.
+Right after the first learning run, onboarding shows "Your playbooks": playbooks suggested from everything you said, plus the other built-ins (every one but Work style, which is always kept) ticked when something was found for them or your projects point to them; keep, rename or untick them. That ends setup, and the app opens on the inbox with the first suggestions.
 
 After that, when several rules share a theme no playbook covers (piling up in Work style, or inside a playbook that has grown broad), learning suggests a new playbook in the inbox — create it (renamed if you like) and those rules move in, or say no thanks and it is never suggested again.
 
@@ -41,7 +41,7 @@ Rejected rules are never proposed again; your edits teach it too.
 
 Rather not review this batch? The inbox's *Decide for me* button decides it once (or for good).
 
-Rather not review at all? Set Settings → Learning → Review suggestions to *Decide for me* (or choose it during onboarding): after each learning run JustLikeMe accepts what it learned, merges repeats into your rules, creates suggested playbooks, takes firmer wording for rules that are not followed, and applies. Contradictions and stale rules still wait for you, and so does any suggestion with a link, a command, a setting (an environment variable or a flag), a credential path, or wording that is not from your own messages (it may have come from an agent reply or a paste), so text you did not write never reaches your agents unread. Each pass is listed in Activity as *Decided for you*, and every rule can be deleted and every apply undone.
+Rather not review at all? Set Settings → Learning → Review suggestions to *Decide for me*: after each learning run JustLikeMe accepts what it learned, merges repeats into your rules, creates suggested playbooks, takes firmer wording for rules that are not followed, and applies. Contradictions and stale rules still wait for you, and so does any suggestion with a link, a command, a setting (an environment variable or a flag), a credential path, or wording that is not from your own messages (it may have come from an agent reply or a paste), so text you did not write never reaches your agents unread. Each pass is listed in Activity as *Decided for you*, and every rule can be deleted and every apply undone.
 
 ## 4. Apply
 

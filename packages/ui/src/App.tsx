@@ -62,7 +62,7 @@ export function App() {
   const [reload, setReload] = useState(0);
 
   const refresh = useCallback(() => {
-    api.get<Status>('/api/status').then(
+    return api.get<Status>('/api/status').then(
       (s) => (setPlaybooks(s.playbooks), setLeftOut(s.leftOut), setStatus(s), setError(null)),
       (e) => setError(e instanceof ApiError && e.status === 401 ? t('This window is not connected. Open JustLikeMe from the app or run `jlm ui`.') : e.message),
     );

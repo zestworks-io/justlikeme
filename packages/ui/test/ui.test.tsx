@@ -375,7 +375,7 @@ describe('Onboarding AgentCheck', () => {
     expect(screen.queryByText('Gemini CLI')).toBeNull();
   });
 
-  it('Gemini CLI alone is enough: Claude Code and Codex are then optional', () => {
+  it('Gemini CLI alone is enough: only it is shown, with nothing to install', () => {
     const { container } = render(<AgentCheck agents={{ claude: { installed: false, hint: 'h1' }, codex: { installed: false, hint: 'h2' }, gemini: { installed: true, loggedIn: true, version: '0.71.1' }, gh: { installed: false } }} />);
     expect(screen.getByText('Gemini CLI')).toBeTruthy();
     expect(screen.queryByText(/needs Claude Code, Codex or Gemini CLI/)).toBeNull();
@@ -396,18 +396,108 @@ describe('pickLearner', () => {
   });
 });
 
-import { ProjectPicker } from '../src/pages/Onboarding';
+import { Onboarding } from '../src/pages/Onboarding';
 
-describe('ProjectPicker (I9)', () => {
-  it('lists projects checked by default and leaves out the ones the user unchecks', async () => {
-    const done = vi.fn();
-    render(<ProjectPicker projects={[{ path: '/Users/me/keepic', sessions: 12 }, { path: '/Users/me/secret-client', sessions: 3 }]} onConfirm={done} />);
+describe('Onboarding setup step', () => {
+  const ok = { installed: true, loggedIn: true };
+  const no = { installed: false };
+  const found = () => {
+    responses['GET /api/config'] = { scan: { since: '90d' } };
+    responses['/api/estimate'] = { sessions: 15, prompts: 120, chars: 9000 };
+    responses['/api/sessions'] = { projects: [{ project: '/Users/me/keepic', sessions: 12 }, { project: '/Users/me/secret-client', sessions: 3 }] };
+    responses['/api/playbooks/starting'] = { suggestions: [], playbooks: [] };
+  };
+  const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => c.url);
+
+  it('reads the history on its own, sends nothing before Start learning, and leaves out unticked projects first', async () => {
+    found();
+    render(<Onboarding agents={{ claude: no, codex: ok }} onDone={() => {}} recheck={() => {}} />);
+    expect(await screen.findByText(/Found 120 things you said across 15 sessions/)).toBeTruthy();
+    expect(screen.getByText('Step 1 of 3')).toBeTruthy();
+    expect(writes()).toEqual(['/api/scan']);
     const secret = screen.getByLabelText(/secret-client/) as HTMLInputElement;
     expect(secret.checked).toBe(true);
     fireEvent.click(secret);
+    expect(screen.getByText('Projects to learn from: 1 of 2')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Start learning' }));
-    await waitFor(() => expect(done).toHaveBeenCalled());
-    expect(calls.filter((c) => c.url === '/api/exclusions').map((c) => c.body)).toEqual([{ kind: 'project', value: '/Users/me/secret-client', on: true }]);
+    expect(await screen.findByText('Step 3 of 3')).toBeTruthy();
+    // Claude Code is missing: learning is switched to Codex. The project is left out before anything is learned.
+    expect(writes().slice(1)).toEqual(['/api/config', '/api/exclusions', '/api/distill']);
+    expect(calls.filter((c) => c.url === '/api/config').at(-1)!.body).toEqual({ agent: 'codex' });
+    expect(calls.find((c) => c.url === '/api/exclusions')!.body).toEqual({ kind: 'project', value: '/Users/me/secret-client', on: true });
+  });
+
+  it('another range reads again', async () => {
+    found();
+    render(<Onboarding agents={{ claude: ok, codex: no }} onDone={() => {}} recheck={() => {}} />);
+    await screen.findByText(/Found 120/);
+    fireEvent.click(screen.getByLabelText('Last year'));
+    await waitFor(() => expect(calls.filter((c) => c.url === '/api/scan')).toHaveLength(2));
+    expect(calls.filter((c) => c.url === '/api/config').at(-1)!.body).toEqual({ scan: { since: '365d' } });
+    expect(await screen.findByText(/Found 120/)).toBeTruthy();
+  });
+
+  it('opens on the range already chosen, and changes no setting by opening', async () => {
+    found();
+    responses['GET /api/config'] = { scan: { since: '365d' } };
+    render(<Onboarding agents={{ claude: ok, codex: no }} onDone={() => {}} recheck={() => {}} />);
+    await screen.findByText(/Found 120/);
+    expect((screen.getByLabelText('Last year') as HTMLInputElement).checked).toBe(true);
+    expect(writes()).toEqual(['/api/scan']);
+  });
+
+  it('a project left out earlier starts unticked, and ticking it adds it back', async () => {
+    found();
+    responses['/api/sessions'] = { projects: [{ project: '/Users/me/keepic', sessions: 12 }, { project: '/Users/me/secret-client', sessions: 0, leftOut: true }] };
+    render(<Onboarding agents={{ claude: ok, codex: no }} onDone={() => {}} recheck={() => {}} />);
+    const secret = (await screen.findByLabelText(/secret-client/)) as HTMLInputElement;
+    expect(secret.checked).toBe(false);
+    fireEvent.click(secret);
+    fireEvent.click(screen.getByRole('button', { name: 'Start learning' }));
+    await screen.findByText('Step 3 of 3');
+    expect(calls.filter((c) => c.url === '/api/exclusions').map((c) => c.body)).toEqual([{ kind: 'project', value: '/Users/me/secret-client', on: false }]);
+  });
+
+  it('learning that stops early stays there, to try again or go on', async () => {
+    found();
+    responses['POST /api/distill'] = { error: 'quota: usage limit reached' };
+    render(<Onboarding agents={{ claude: ok, codex: no }} onDone={() => {}} recheck={() => {}} />);
+    await screen.findByText(/Found 120/);
+    fireEvent.click(screen.getByRole('button', { name: 'Start learning' }));
+    expect(await screen.findByText(/Stopped early: quota: usage limit reached/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('Step 3 of 3')).toBeTruthy();
+    expect(screen.queryByText(/Stopped early/)).toBeNull();
+  });
+
+  it('never learns when leaving a project out could not be saved', async () => {
+    found();
+    responses['POST /api/exclusions'] = { __status: 500, error: 'disk full' };
+    render(<Onboarding agents={{ claude: ok, codex: no }} onDone={() => {}} recheck={() => {}} />);
+    fireEvent.click(await screen.findByLabelText(/secret-client/));
+    fireEvent.click(screen.getByRole('button', { name: 'Start learning' }));
+    expect(await screen.findByText('disk full')).toBeTruthy();
+    expect(writes()).not.toContain('/api/distill');
+  });
+
+  it('a failed read offers Try again', async () => {
+    found();
+    responses['POST /api/scan'] = { __status: 500, error: 'database is locked' };
+    render(<Onboarding agents={{ claude: ok, codex: no }} onDone={() => {}} recheck={() => {}} />);
+    expect(await screen.findByText('database is locked')).toBeTruthy();
+    delete responses['POST /api/scan'];
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(/Found 120/)).toBeTruthy();
+  });
+
+  it('without an agent it only says how to get one, and reads nothing', async () => {
+    const recheck = vi.fn();
+    render(<Onboarding agents={{ claude: no, codex: no }} onDone={() => {}} recheck={recheck} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(recheck).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Start learning' })).toBeNull();
+    expect(writes()).toEqual([]);
   });
 });
 
@@ -431,9 +521,9 @@ import { byPriority, type Candidate } from '../src/types';
 
 describe('Onboarding resumes from saved learning progress', () => {
   it('starts at the beginning when nothing was read or learned yet', () => {
-    expect(resumeStep(undefined)).toBe('agents');
-    expect(resumeStep({ done: 0, total: 0, running: false })).toBe('agents');
-    expect(resumeStep({ done: 0, total: 120, running: false })).toBe('agents');
+    expect(resumeStep(undefined)).toBe('setup');
+    expect(resumeStep({ done: 0, total: 0, running: false })).toBe('setup');
+    expect(resumeStep({ done: 0, total: 120, running: false })).toBe('setup');
   });
   it('continues a run cut off by a quit, or follows one still going', () => {
     expect(resumeStep({ done: 45, total: 120, running: false })).toBe('learn');

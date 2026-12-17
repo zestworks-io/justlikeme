@@ -42,9 +42,11 @@ jlm ui       # starts the background service and opens the app in your browser
 ✗ gh 2.102.0  →  gh auth login
 ```
 
-On first launch, onboarding checks your agents, reads your recent sessions and runs the first learning pass. It then
-shows **Your playbooks**: the areas your rules are filed under (design & UX, testing, release, work style…), with the
-ones that fit what you said already ticked. Keep, rename or untick them, then review the first suggestions.
+On first launch, setup finds your agent and reads your recent sessions on its own. Change how far back it reads or which
+projects it learns from if you like, then click **Start learning** for the first learning pass. It then shows
+**Your playbooks**: the areas your rules are filed under (design & UX, testing, release, work style…), with the ones
+that fit what you said already ticked. Keep, rename or untick them and click **Finish**: the app opens on the Inbox,
+where the first suggestions wait for you.
 
 After that, JustLikeMe keeps running in the background. It reads new sessions every 10 minutes and learns from them
 every 4 hours (you can change this in [Settings](#settings)).
