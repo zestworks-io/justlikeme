@@ -43,7 +43,10 @@ into the files each agent reads. There is no JustLikeMe server.
 1. **Sources** (`core/src/sources/*.ts`): one reader per agent, implementing `Source` (`home()`, `files(home)`,
    `parse(file)`, optional `stat(file)`). A reader returns the messages the user typed (`isOriginal: true`), the agent
    reply before each (for context), and the paths of files the agent edited nearby (`sources/edits.ts`).
-   `sources/github.ts` reads the pull request review comments you wrote, through `gh api`. Each agent's paths, rules
+   `sources/github.ts` reads the pull request review comments you wrote, through `gh api`. `agentwritten.ts` tells
+   what an agent wrote under your name (config `agentWritten`): a comment a GitHub App posted, a line starting with a
+   marker, or a comment whose text a local session's `gh` command posted (readers return those as `Session.posts`,
+   kept in table `agent_posts`). Each agent's paths, rules
    files and skills support are declared once in `core/src/agents/descriptors.ts`.
 2. **Indexer** (`core/src/indexer.ts`): scans changed session files (by mtime and size, table `files`), records
    `sessions`, and stores each message as `evidence`, redacted (`core/src/redact.ts`) before it is written. The

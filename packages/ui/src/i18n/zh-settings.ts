@@ -160,6 +160,10 @@ export const zh: Record<string, string> = {
   "JustLikeMe accepts every rule that is ready, merges repeats into the rules you have, creates the suggested playbooks, gives firmer wording to rules your agents don't follow, and applies it all to your agents. Contradictions stay here for you. Every rule can be deleted and every apply undone.": 'JustLikeMe 会接受所有可以接受的规则，把重复的并入已有规则，创建建议的规则手册，为 agent 没有遵守的规则换上更明确的措辞，然后全部应用到你的 agent。互相矛盾的会留在这里等你。每条规则都可以删除，每次应用都可以撤销。',
   '{n} days': '{n} 天',
   'Learn from my GitHub review comments': '从我的 GitHub 审查评论中学习',
+  'Skip what agents wrote as me': '跳过代理以我的名义写的内容',
+  'Review comments an agent or GitHub app posted with your account, and messages an agent marked as its own.': '代理或 GitHub 应用用你的账号发布的审查评论，以及代理标记为自己所写的消息。',
+  'Agent markers': '代理标记',
+  "A line starting with one of these is an agent's. Separate with commas.": '以其中之一开头的行属于代理。用逗号分隔。',
   'Accepted rules below this are kept but not written for your agents.': '低于此值的已接受规则会保留，但不会写给你的 agent。',
 
   // Rule files

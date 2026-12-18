@@ -16,9 +16,12 @@ interface Item {
   /** On a review comment: the file it is on, and the diff around the line. */
   path?: string | null;
   hunk?: string | null;
+  /** The GitHub App that posted it for the user (Copilot, an agent's app), if one did. */
+  app?: string | null;
 }
 
-const ITEM_JQ = '.[] | {login: .user.login, body: (.body // ""), url: .html_url, ts: (.created_at // .submitted_at), path: .path, hunk: .diff_hunk}';
+const ITEM_JQ =
+  '.[] | {login: .user.login, body: (.body // ""), url: .html_url, ts: (.created_at // .submitted_at), path: .path, hunk: .diff_hunk, app: .performed_via_github_app.slug}';
 
 /** Pull requests looked at side by side. */
 const CONCURRENCY = 4;
@@ -64,7 +67,8 @@ interface Pr {
 /**
  * The user's own review comments and reviews on pull requests they reviewed since `since`, at most `limit`. A pull
  * request whose updatedAt is in `seen` (by `<repo>#<number>`) unchanged is skipped; `prs` lists the ones read in full,
- * to remember. A review comment carries the file it is on and its diff as `files` and `context`.
+ * to remember. A review comment carries the file it is on and its diff as `files` and `context`. One `agentWritten`
+ * says an agent wrote is left out, its id in `skipped` (one stored before is forgotten), and does not count toward `limit`.
  */
 export async function fetchReviewComments(opts: {
   since: string;
@@ -72,7 +76,8 @@ export async function fetchReviewComments(opts: {
   repos?: string[];
   gh?: Gh;
   seen?: ReadonlyMap<string, string>;
-}): Promise<{ comments: Evidence[]; prs: { key: string; updatedAt: string }[] }> {
+  agentWritten?: (c: { body: string; app?: string | null }) => boolean;
+}): Promise<{ comments: Evidence[]; prs: { key: string; updatedAt: string }[]; skipped: string[] }> {
   await pathReady;
   const gh = (args: string[]) => (opts.gh ?? defaultGh).run(args);
   let me: string;
@@ -102,15 +107,21 @@ export async function fetchReviewComments(opts: {
 
   const comments: Evidence[] = [];
   const done: { key: string; updatedAt: string }[] = [];
+  const skipped: string[] = [];
   for (let i = 0; i < prs.length; i++) {
     const pr = prs[i];
     const repo = pr.repository.nameWithOwner;
     for (const it of items[i].flat()) {
       if (it.login !== me || !it.body?.trim() || (it.ts && it.ts.slice(0, 10) < since)) continue;
+      const id = 'rc-' + createHash('sha1').update(it.url).digest('hex').slice(0, 12);
+      if (opts.agentWritten?.({ body: it.body, app: it.app })) {
+        skipped.push(id);
+        continue;
+      }
       // Over the limit: this pull request is not remembered, so the rest of it is read next time.
-      if (comments.length >= opts.limit) return { comments, prs: done };
+      if (comments.length >= opts.limit) return { comments, prs: done, skipped };
       comments.push({
-        id: 'rc-' + createHash('sha1').update(it.url).digest('hex').slice(0, 12),
+        id,
         kind: 'review-comment',
         text: it.body.trim(),
         project: `github:${repo}`,
@@ -122,10 +133,5 @@ export async function fetchReviewComments(opts: {
     }
     if (pr.updatedAt) done.push({ key: key(pr), updatedAt: pr.updatedAt });
   }
-  return { comments, prs: done };
-}
-
-/** The user's own review comments, as evidence (see fetchReviewComments). */
-export async function fetchMyReviewComments(opts: { since: string; limit: number; repos?: string[]; gh?: Gh }): Promise<Evidence[]> {
-  return (await fetchReviewComments(opts)).comments;
+  return { comments, prs: done, skipped };
 }

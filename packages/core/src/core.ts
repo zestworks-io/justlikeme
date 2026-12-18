@@ -25,7 +25,7 @@ import { isDir } from './fsutil.js';
 import { projectOf } from './projects.js';
 import { formatScope, normalizePaths, parseScope, redundantScope } from './playbooks/scope.js';
 import { hasAny, knownTraitsOf, refreshTraits, restoreTraits, savedTraits, traitsOf } from './traits.js';
-import { addExclusion, leftOutMatcher, leftOutRoots, removeExclusion, scan, type ScanResult } from './indexer.js';
+import { addExclusion, forgetAgentWritten, leftOutMatcher, leftOutRoots, removeExclusion, rereadAll, scan, type ScanResult } from './indexer.js';
 import { listSessions, type SessionPage, type SessionQuery } from './sessions.js';
 import { FALLBACK, PROJECT_FIT, addPlaybook, deletable, dropPlaybook, isPlaybook, playbookDef, playbookDefs, updatePlaybook, type PlaybookDef, type PlaybookInput } from './playbooks/registry.js';
 import { playbooksAgain, playbooksTemplate, saveSuggestions, suggestPlaybooks, suggestions } from './distill/suggest.js';
@@ -379,7 +379,9 @@ export class Core extends EventEmitter {
     // Only the agents the user learns from (the Agents page).
     const sources = allSources().filter((src) => this.config.agents[agentKey(src.agent)].learn);
     const github = o.github && this.config.github.enabled ? { since, limit: this.config.github.limit } : undefined;
-    const result = await scan(this.db, { sources, since, github });
+    this.settleAgentWritten();
+    const aw = this.config.agentWritten;
+    const result = await scan(this.db, { sources, since, github, ...(aw.skip ? { agentWritten: aw } : {}) });
     this.changed();
     // Prompts indexed by an older build get the files their agent edited (one cheap query once there are none left).
     await backfillEditedFiles(this.db, sources);
@@ -547,7 +549,7 @@ export class Core extends EventEmitter {
         status: d.error ? 'failed' : 'done',
         error: d.error,
         ...learned,
-        output: `scan: ${s.newSessions} new sessions, ${s.reviewComments} review comments${s.githubError ? ` (${s.githubError})` : ''}\n${learned.output}`,
+        output: `scan: ${s.newSessions} new sessions, ${s.reviewComments} review comments${s.agentWritten ? `, ${s.agentWritten} left out as an agent's` : ''}${s.githubError ? ` (${s.githubError})` : ''}\n${learned.output}`,
       });
     } catch (e) {
       return finishRun(this.db, r.id, { status: 'failed', error: (e as Error).message });
@@ -1458,17 +1460,34 @@ export class Core extends EventEmitter {
     return getRun(this.db, id);
   }
   // ---- config, sessions ---------------------------------------------------
+  /**
+   * Config agentWritten as last applied differs (changed in Settings, a build from before it, or one that finds agents'
+   * posts differently: AGENT_WRITTEN_DETECT): what an agent wrote is forgotten now, and every session and pull request
+   * is read again, so what no longer counts as an agent's comes back. Returns whether it did anything.
+   */
+  private settleAgentWritten(): boolean {
+    const want = JSON.stringify({ ...this.config.agentWritten, detect: AGENT_WRITTEN_DETECT });
+    if (this.getSetting('agentWrittenApplied') === want) return false;
+    // Posts are found again as sessions are read again, by the current detection; the comments they match go then.
+    this.db.prepare('DELETE FROM agent_posts').run();
+    if (this.config.agentWritten.skip) forgetAgentWritten(this.db, this.config.agentWritten);
+    rereadAll(this.db);
+    this.setSetting('agentWrittenApplied', want);
+    return true;
+  }
   putConfig(patch: unknown): Config {
     const next = mergeConfig(this.config, patch);
     const nowAuto = next.review === 'auto' && this.config.review !== 'auto';
     const keepFor = next.activityRetentionDays !== this.config.activityRetentionDays;
     const bar = next.minQuotes !== this.config.minQuotes;
+    const aw = JSON.stringify(next.agentWritten) !== JSON.stringify(this.config.agentWritten);
     // What an apply writes changed (which agents get rules, the confidence bar): the status's `unapplied` follows.
     const planOf = (c: Config) => JSON.stringify([c.agents, c.minConfidence, c.writeTrackedFiles]);
     const plan = planOf(next) !== planOf(this.config);
     this.config = next;
     // A shorter time to keep Activity applies now, not at tomorrow's clean-up.
     if (keepFor) this.pruneActivity(true);
+    if (aw && this.settleAgentWritten()) this.emit('event', { type: 'candidates' });
     this.changed();
     // A new quote bar moves suggestions between the Inbox and "waiting": the Inbox and its count follow at once.
     if (bar || plan) this.emit('event', { type: 'candidates' });
@@ -1688,6 +1707,9 @@ export class Core extends EventEmitter {
     this.closing.abort();
   }
 }
+
+/** Bumped when agentwritten.ts finds agents' GitHub posts differently, so posts found before are found again. */
+const AGENT_WRITTEN_DETECT = 3;
 
 /** What an apply would change (Core.unapplied). */
 type Unapplied = { unapplied: number; unappliedFiles: number };

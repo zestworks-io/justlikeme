@@ -5,6 +5,7 @@ import { AGENT_KEY_LIST } from './agents/index.js';
 import { ensureJlmHome, jlmHome } from './paths.js';
 import { mergePrompts, type PromptEdits } from './distill/prompts.js';
 import { LEARNERS } from './runner/run.js';
+import { DEFAULT_MARKERS } from './agentwritten.js';
 
 /** The agents JustLikeMe learns from and writes rules for (agents/descriptors.ts). */
 export const AGENT_KEYS = AGENT_KEY_LIST;
@@ -93,6 +94,16 @@ const ConfigSchema = z.object({
     })
     .default({ since: '90d' }),
   github: z.object({ enabled: z.boolean().default(true), limit: z.number().int().min(0).max(5000).default(500) }).default({ enabled: true, limit: 500 }),
+  /**
+   * Text an agent wrote under the user's name (agentwritten.ts): review comments a GitHub App or a local agent session
+   * posted with their login, and messages with a line starting with one of `markers`. With `skip`, never learned from.
+   */
+  agentWritten: z
+    .object({
+      skip: z.boolean().default(true),
+      markers: z.array(z.string().trim().min(1).max(100)).max(50).default([...DEFAULT_MARKERS]),
+    })
+    .default({ skip: true, markers: [...DEFAULT_MARKERS] }),
   /** `auto` ("decide for me"): after each learning run JustLikeMe decides the Inbox itself and applies (core autoResolve). */
   review: z.enum(['manual', 'auto']).default('manual'),
   /**
@@ -161,7 +172,7 @@ export function saveConfig(c: Config): void {
 export function mergeConfig(cur: Config, patch: unknown): Config {
   const p = (patch ?? {}) as Record<string, unknown>;
   const merged = { ...cur, ...p } as Record<string, unknown>;
-  for (const k of ['scan', 'github', 'ui'] as const)
+  for (const k of ['scan', 'github', 'agentWritten', 'ui'] as const)
     if (p[k] && typeof p[k] === 'object') merged[k] = { ...(cur[k] as object), ...(p[k] as object) };
   // agents.<agent> is one level deeper: turning one switch keeps the other.
   const pa = p.agents as Record<string, object> | undefined;

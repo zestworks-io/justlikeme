@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { setExec, resetExec, type ExecFn } from '../src/exec.js';
-import { fetchMyReviewComments, fetchReviewComments, forgetLogin, GhAuthError } from '../src/sources/github.js';
+import { fetchReviewComments, forgetLogin, GhAuthError } from '../src/sources/github.js';
 
 const line = (o: object) => JSON.stringify(o);
 
@@ -15,7 +15,7 @@ function fakeGh(handlers: Record<string, string>, calls: string[][] = []): ExecF
 
 afterEach(() => resetExec());
 
-describe('fetchMyReviewComments', () => {
+describe('fetchReviewComments', () => {
   it("keeps only the user's own non-empty comments and reviews, as review-comment evidence", async () => {
     setExec(
       fakeGh({
@@ -31,7 +31,7 @@ describe('fetchMyReviewComments', () => {
         ].join('\n'),
       }),
     );
-    const ev = await fetchMyReviewComments({ since: '2026-01-01', limit: 50 });
+    const ev = (await fetchReviewComments({ since: '2026-01-01', limit: 50 })).comments;
     expect(ev.map((e) => e.text)).toEqual(['extract this into a helper', 'needs a test for the empty state']);
     expect(ev.every((e) => e.kind === 'review-comment')).toBe(true);
     expect(ev[0].ref).toBe('https://github.com/o/r/pull/1#c1');
@@ -42,12 +42,12 @@ describe('fetchMyReviewComments', () => {
   it('honors limit', async () => {
     const many = Array.from({ length: 10 }, (_, i) => line({ login: 'me', body: `c${i}`, url: `u${i}`, ts: '2026-11-01T00:00:00Z' })).join('\n');
     setExec(fakeGh({ 'api user': 'me', 'search prs': JSON.stringify([{ url: 'x', number: 1, repository: { nameWithOwner: 'o/r' } }]), 'pulls/1/comments': many, 'pulls/1/reviews': '' }));
-    expect(await fetchMyReviewComments({ since: '2026-01-01', limit: 3 })).toHaveLength(3);
+    expect((await fetchReviewComments({ since: '2026-01-01', limit: 3 })).comments).toHaveLength(3);
   });
 
   it('throws GhAuthError when gh is not logged in', async () => {
     setExec(async () => ({ code: 1, stdout: '', stderr: 'To get started with GitHub CLI, please run:  gh auth login' }));
-    await expect(fetchMyReviewComments({ since: '2026-01-01', limit: 5 })).rejects.toBeInstanceOf(GhAuthError);
+    await expect(fetchReviewComments({ since: '2026-01-01', limit: 5 })).rejects.toBeInstanceOf(GhAuthError);
   });
 
   it('asks for the login once, skips pull requests not updated since, and keeps the file and diff a comment is on', async () => {

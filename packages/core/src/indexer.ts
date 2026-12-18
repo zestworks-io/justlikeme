@@ -7,12 +7,42 @@ import { isAbsolute, sep } from 'node:path';
 import { redact } from './redact.js';
 import { fetchReviewComments, GhAuthError } from './sources/github.js';
 import type { ResumeState, Session, Source } from './types.js';
+import { hasMarker, postedByAgent, postKey } from './agentwritten.js';
 
 export interface ScanResult {
   newSessions: number;
   skipped: number;
   reviewComments: number;
+  /** Prompts and review comments left out as an agent's (config agentWritten). */
+  agentWritten: number;
   githubError?: string;
+}
+
+/** Config agentWritten, when on: the markers that make a message an agent's. */
+export interface AgentWritten {
+  markers: readonly string[];
+}
+
+/** What local agents posted to GitHub (agent_posts), compared by postKey. */
+const agentPosts = (db: Db): string[] => (db.prepare('SELECT text FROM agent_posts').all() as { text: string }[]).map((r) => r.text);
+
+/** Whether a review comment is an agent's: a GitHub App posted it, it carries a marker, or an agent here posted it. */
+function commentIsAgents(c: { body: string; app?: string | null }, aw: AgentWritten, posts: readonly string[]): boolean {
+  return !!c.app || hasMarker(c.body, aw.markers) || postedByAgent(c.body, posts);
+}
+
+/**
+ * Forgets what was stored before that is an agent's by `aw` (the setting turned on, markers added, or an agent's post
+ * read after its comment): prompts by marker, review comments by marker or post (with `prompts: false`, only those).
+ * Their quotes go from rules and suggestions too (forgetEvidence). Returns how many.
+ */
+export function forgetAgentWritten(db: Db, aw: AgentWritten, o: { prompts?: boolean } = {}): number {
+  const posts = agentPosts(db);
+  const kinds = o.prompts === false ? "('review-comment')" : "('prompt', 'review-comment')";
+  const rows = db.prepare(`SELECT id, kind, text FROM evidence WHERE kind IN ${kinds}`).all() as { id: string; kind: string; text: string }[];
+  const ids = rows.filter((r) => (r.kind === 'prompt' ? hasMarker(r.text, aw.markers) : commentIsAgents({ body: r.text }, aw, posts))).map((r) => r.id);
+  if (ids.length) forgetEvidence(db, ids);
+  return ids.length;
 }
 
 /** How much of the agent's last message is kept as context: its end, which is what the user answers. */
@@ -136,7 +166,13 @@ export function tail(s: string, n: number): string {
  * Stores a session's typed prompts. For a source whose files take messages back (Source.takesBack), prompts stored
  * from this same file that it no longer has are forgotten, with the quotes they gave rules and suggestions.
  */
-function storeSession(db: Db, s: Session, since: string | undefined, takesBack: boolean): void {
+function storeSession(db: Db, s: Session, since: string | undefined, takesBack: boolean, aw: AgentWritten | undefined): { posts: number; agentWritten: number } {
+  // Kept whether or not the setting is on, so turning it on later knows these too.
+  const post = db.prepare('INSERT OR IGNORE INTO agent_posts (text, ts) VALUES (?, ?)');
+  let posts = 0;
+  // Redacted like everything stored: a token on a command line is not kept.
+  for (const p of s.posts ?? []) posts += Number(post.run(postKey(redact(p).text), s.endedAt || new Date().toISOString()).changes);
+  let agentWritten = 0;
   db.prepare(
     `INSERT INTO sessions (id, agent, file, project, started_at, ended_at, title) VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET file = excluded.file, project = excluded.project, ended_at = excluded.ended_at,
@@ -159,33 +195,39 @@ function storeSession(db: Db, s: Session, since: string | undefined, takesBack: 
     }
     if (!m.isOriginal) continue;
     if (since && m.ts && m.ts < since) continue;
+    if (aw && hasMarker(m.text, aw.markers)) {
+      agentWritten++;
+      continue;
+    }
     const context = lastAssistant ? redact(tail(lastAssistant, CONTEXT_CHARS)).text : null;
     const files = JSON.stringify(m.files ?? []);
     ins.run(m.id, redact(m.text).text, s.project, m.ts, `${s.file}#${m.id}`, s.id, context, now, files);
     setFiles.run(files, m.id, files);
   }
-  if (!takesBack) return;
+  if (!takesBack) return { posts, agentWritten };
   const keep = new Set(s.messages.filter((m) => m.isOriginal).map((m) => m.id));
   const stored = db.prepare("SELECT id FROM evidence WHERE session_id = ? AND kind = 'prompt' AND substr(ref, 1, ?) = ?").all(s.id, s.file.length + 1, `${s.file}#`) as { id: string }[];
   const gone = stored.map((r) => r.id).filter((id) => !keep.has(id));
   if (gone.length) forgetEvidence(db, gone);
+  return { posts, agentWritten };
 }
 
 export async function scan(
   db: Db,
-  opts: { sources: Source[]; since?: string; github?: { since: string; limit: number } },
+  opts: { sources: Source[]; since?: string; github?: { since: string; limit: number }; agentWritten?: AgentWritten },
 ): Promise<ScanResult> {
-  const result: ScanResult = { newSessions: 0, skipped: 0, reviewComments: 0 };
+  const result: ScanResult = { newSessions: 0, skipped: 0, reviewComments: 0, agentWritten: 0 };
+  const aw = opts.agentWritten;
+  // A post from before the window can only match comments that are not read any more.
+  if (opts.since) db.prepare('DELETE FROM agent_posts WHERE ts < ?').run(opts.since);
+  let newPosts = 0;
   /** What is left out, resolved once for the whole scan. */
   const out = leftOutMatcher(db);
   // Files are skipped once scanned; if the window now reaches further back, re-read them all.
   const effectiveSince = opts.since ?? '';
   const prevSince = getSetting(db, 'scanSince');
-  if (prevSince !== undefined && effectiveSince < prevSince) {
-    db.prepare('DELETE FROM files').run();
-    // Pull requests read with the shorter window skipped older comments: read them again.
-    db.prepare("DELETE FROM settings WHERE key LIKE 'gh-pr:%'").run();
-  }
+  // Pull requests read with the shorter window skipped older comments: they are read again too.
+  if (prevSince !== undefined && effectiveSince < prevSince) rereadAll(db);
   if (prevSince === undefined || effectiveSince < prevSince)
     setSetting(db, 'scanSince', effectiveSince);
   // Titles are stored since they are read with the rest of a session (Claude Code's): sessions read before that are
@@ -227,18 +269,31 @@ export async function scan(
         continue;
       }
       tx(db, () => {
-        storeSession(db, session, opts.since, !!source.takesBack);
+        const stored = storeSession(db, session, opts.since, !!source.takesBack, aw);
+        newPosts += stored.posts;
+        result.agentWritten += stored.agentWritten;
         putFile.run(file, st.mtimeMs, st.size, now, resume ? JSON.stringify(resume) : null);
       });
       result.newSessions++;
     }
   }
+  // An agent's post read now may be one of the review comments stored by an earlier scan.
+  if (aw && newPosts) result.agentWritten += forgetAgentWritten(db, aw, { prompts: false });
 
   if (opts.github) {
     try {
       // Pull requests not updated since the last fetch are not asked about again.
       const seen = new Map(settingsLike(db, GH_PR).map((s) => [s.key.slice(GH_PR.length), s.value]));
-      const { comments, prs } = await fetchReviewComments({ ...opts.github, seen });
+      const posts = aw ? agentPosts(db) : [];
+      const { comments, prs, skipped } = await fetchReviewComments({
+        ...opts.github,
+        seen,
+        ...(aw ? { agentWritten: (c: { body: string; app?: string | null }) => commentIsAgents(c, aw, posts) } : {}),
+      });
+      result.agentWritten += skipped.length;
+      // Read again after the setting was turned on: one stored before (a GitHub App's, which only GitHub knows) goes.
+      const stored = skipped.filter((id) => db.prepare('SELECT 1 FROM evidence WHERE id = ?').get(id));
+      if (stored.length) forgetEvidence(db, stored);
       const ins = db.prepare(
         `INSERT OR IGNORE INTO evidence (id, kind, text, project, ts, ref, session_id, context, created_at, files)
          VALUES (?, 'review-comment', ?, ?, ?, ?, NULL, ?, ?, ?)`,
@@ -261,6 +316,12 @@ export async function scan(
     }
   }
   return result;
+}
+
+/** Every session file and pull request is read again at the next scan (what is stored stays; nothing is added twice). */
+export function rereadAll(db: Db): void {
+  db.prepare('DELETE FROM files').run();
+  db.prepare("DELETE FROM settings WHERE key LIKE 'gh-pr:%'").run();
 }
 
 /** Settings key prefix: a pull request's updatedAt when its review comments were last read (`gh-pr:<repo>#<number>`). */

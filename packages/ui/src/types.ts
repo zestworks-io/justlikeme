@@ -161,6 +161,8 @@ export interface Config {
   activityRetentionDays?: number;
   scan: { since: string };
   github: { enabled: boolean; limit: number };
+  /** Leave out what an agent wrote under the user's name; a line starting with a marker makes a message an agent's. */
+  agentWritten: { skip: boolean; markers: string[] };
   /** Hours between learning runs: 1, 2, 4, 6, 12 or 24. */
   learnEveryHours: number;
   catchUp: boolean;

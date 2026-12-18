@@ -78,6 +78,7 @@ export function LearningSettings({ cfg, put, status, refreshStatus }: { cfg: Con
   const on = !learn?.paused;
   const [tick, setTick] = useState(0);
   const [toggleError, setToggleError] = useState<string | null>(null);
+  const aw = cfg.agentWritten ?? { skip: true, markers: [] };
   return (
     <>
       <div className="set-card">
@@ -133,6 +134,21 @@ export function LearningSettings({ cfg, put, status, refreshStatus }: { cfg: Con
         <Row id="set-github" label={t('Learn from my GitHub review comments')} help={ghHelp(status?.agents.gh)}>
           <Switch id="set-github" checked={cfg.github.enabled} onChange={(e) => void put({ github: { ...cfg.github, enabled: e.target.checked } }, (c) => ({ ...c, github: { ...c.github, enabled: e.target.checked } }))} />
         </Row>
+        <Row id="set-agent-written" label={t('Skip what agents wrote as me')} help={t('Review comments an agent or GitHub app posted with your account, and messages an agent marked as its own.')}>
+          <Switch id="set-agent-written" checked={aw.skip} onChange={(e) => {
+            const agentWritten = { ...aw, skip: e.target.checked };
+            void put({ agentWritten }, (c) => ({ ...c, agentWritten }));
+          }} />
+        </Row>
+        {aw.skip ? (
+          <Row id="set-agent-markers" label={t('Agent markers')} help={t("A line starting with one of these is an agent's. Separate with commas.")}>
+            <TextSetting id="set-agent-markers" className="markers-setting" value={aw.markers.join(', ')} placeholder="🤖, Generated with" onSave={(v) => {
+              const markers = [...new Set(v.split(',').map((m) => m.trim()).filter(Boolean))];
+              const agentWritten = { ...aw, markers };
+              void put({ agentWritten }, (c) => ({ ...c, agentWritten }));
+            }} />
+          </Row>
+        ) : null}
         <div className="set-row">
           <div className="set-text">
             <span className="set-label" id="review-label">{t('Review suggestions')}</span>

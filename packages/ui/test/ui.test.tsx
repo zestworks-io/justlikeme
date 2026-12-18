@@ -332,6 +332,22 @@ describe('Learning settings', () => {
     rerender(<LearningSettings cfg={{ ...cfg, review: 'auto' } as never} put={put} status={status as never} refreshStatus={() => {}} />);
     expect(screen.getByText(/Contradictions and stale rules still wait for you/)).toBeTruthy();
   });
+
+  it('skips what agents wrote as you: the switch saves, and markers save as a list when the field is left', () => {
+    const cfg = { agent: 'claude', scan: { since: '90d' }, github: { enabled: true, limit: 500 }, agentWritten: { skip: true, markers: ['🤖', 'Generated with'] } };
+    const put = vi.fn(async () => null);
+    const status = { agents: { claude: { installed: true }, gh: { installed: true, loggedIn: true } }, jobs: [] };
+    const { rerender } = render(<LearningSettings cfg={cfg as never} put={put} status={status as never} refreshStatus={() => {}} />);
+    const field = screen.getByLabelText('Agent markers') as HTMLInputElement;
+    expect(field.value).toBe('🤖, Generated with');
+    fireEvent.change(field, { target: { value: '🤖, Generated with, , Reviewed by AI, 🤖' } });
+    fireEvent.blur(field);
+    expect(put).toHaveBeenCalledWith({ agentWritten: { skip: true, markers: ['🤖', 'Generated with', 'Reviewed by AI'] } }, expect.any(Function));
+    fireEvent.click(screen.getByLabelText('Skip what agents wrote as me'));
+    expect(put).toHaveBeenCalledWith({ agentWritten: { skip: false, markers: ['🤖', 'Generated with'] } }, expect.any(Function));
+    rerender(<LearningSettings cfg={{ ...cfg, agentWritten: { ...cfg.agentWritten, skip: false } } as never} put={put} status={status as never} refreshStatus={() => {}} />);
+    expect(screen.queryByLabelText('Agent markers')).toBeNull();
+  });
 });
 
 describe('Settings theme', () => {

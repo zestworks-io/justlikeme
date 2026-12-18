@@ -22,6 +22,8 @@ export interface Session {
   messages: Message[];
   /** The agent's name for the session, when it has one (Claude Code's /rename or its own title). */
   title?: string | null;
+  /** Tool calls in the part read that posted to GitHub, as text (agentwritten.ts githubPost). */
+  posts?: string[];
 }
 
 /** Where a resumable read stopped (Source.resume): the byte offset to start from next, and the reader's own state. */

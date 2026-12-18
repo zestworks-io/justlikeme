@@ -232,6 +232,7 @@ wrote them in), and the open-source licenses.
 | Read history from the last | Older sessions and review comments are not read. | 90 days |
 | Catch up on learning when the computer wakes up | A missed run happens once, not once per missed hour. | On |
 | Learn from my GitHub review comments | Reads the review comments you wrote, through your own `gh` login. | On |
+| Skip what agents wrote as me | Leaves out review comments an agent or GitHub app posted with your account, and messages with a line starting with one of the *Agent markers* (`🤖`, `Generated with`, `Co-Authored-By:`, which you can edit). | On |
 | Review suggestions | *I review them*, or *Decide for me*. | I review them |
 | Suggest a rule after you have said it | Fewer mentions is sooner but noisier. Red lines are suggested the first time. | 4 times |
 | Clear undecided suggestions after | Ones nothing new was said about. | 30 days |

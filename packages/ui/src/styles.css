@@ -585,6 +585,8 @@ ol.list { list-style: none; padding: 0; margin: 0; counter-reset: n; }
 .set-control { flex: 0 0 auto; display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem; min-width: 0; }
 .set-control input:not([type='checkbox']):not([type='radio']):not([type='range']), .set-control select, .set-control .select { width: 15rem; }
 .set-control input[type='number'] { width: 6rem; }
+/* Agent markers: a list, wider than one value. */
+.set-control input.markers-setting:not([type='checkbox']):not([type='radio']):not([type='range']) { width: 22rem; }
 
 .set-control input[type='range'] { width: 12rem; }
 .set-control textarea { width: 20rem; }
@@ -628,7 +630,7 @@ button.prompt-row:hover:not(:disabled) { opacity: 1; background: var(--hover); }
   .set-control { justify-content: flex-start; }
   /* As specific as the wide-screen rule above (with :not([type='range'])), so text fields span the row here too. */
   .set-control input:not([type='checkbox']):not([type='radio']):not([type='range']), .set-control select, .set-control .select, .set-control textarea { width: 100%; }
-  .budget-setting { width: 100%; }
+  .budget-setting, .set-control input.markers-setting:not([type='checkbox']):not([type='radio']):not([type='range']) { width: 100%; }
 }
 .form .segmented label { display: inline-flex; flex-direction: row; max-width: none; }
 

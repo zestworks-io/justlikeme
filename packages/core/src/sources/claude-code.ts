@@ -5,6 +5,7 @@ import { claudeDesktopHome, claudeHome } from '../paths.js';
 import type { Message, ResumeState, Session, Source } from '../types.js';
 import { withTimes } from './time.js';
 import { attachEdits, type SeenEdit } from './edits.js';
+import { githubPost, MAX_POST, withFiles } from '../agentwritten.js';
 
 /** Tools that change a file, and the input field naming it. */
 const EDIT_TOOLS: Record<string, string> = { Edit: 'file_path', Write: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
@@ -17,6 +18,31 @@ function editedIn(content: unknown): string[] {
     const field = c?.type === 'tool_use' && c.name ? EDIT_TOOLS[c.name] : undefined;
     const path = field ? c.input?.[field] : undefined;
     if (typeof path === 'string' && path) out.push(path);
+  }
+  return out;
+}
+
+/** Files a session wrote that are kept, the latest, for a post that sends one (`--body-file`). */
+const WRITTEN_KEPT = 50;
+
+/**
+ * What an assistant entry's tool calls posted to GitHub (a `gh` command, a GitHub MCP tool), each with the files it
+ * sends that the agent wrote (`--body-file`). `written` keeps what this session wrote to files, by path, as it goes.
+ */
+function postsIn(content: unknown, written: Map<string, string>): string[] {
+  if (!Array.isArray(content)) return [];
+  const out: string[] = [];
+  for (const c of content as { type?: string; name?: string; input?: Record<string, unknown> }[]) {
+    if (c?.type !== 'tool_use' || !c.name) continue;
+    const { file_path: path, content: text, command } = c.input ?? {};
+    if (c.name === 'Write' && typeof path === 'string' && typeof text === 'string') {
+      // Only recent files, and only their start: a post sends a file it just wrote, and is found by its start.
+      written.delete(path);
+      written.set(path, text.slice(0, MAX_POST));
+      if (written.size > WRITTEN_KEPT) written.delete(written.keys().next().value!);
+    }
+    const post = githubPost({ command: typeof command === 'string' ? command : undefined, tool: c.name, input: c.input });
+    if (post) out.push(withFiles(post, written));
   }
   return out;
 }
@@ -215,6 +241,8 @@ async function readTranscript(file: string, from?: ResumeState, projectOf?: stri
   let { sessionId, project, startedAt, endedAt, custom, ai } = start;
   const messages: Message[] = [];
   const edits: SeenEdit[] = [];
+  const posts: string[] = [];
+  const written = new Map<string, string>();
   // Read again, the first prompt keeps the agent's words before it as its context, and the files edited just before it.
   if (start.context) messages.push({ id: `${sessionId}:context`, sessionId, role: 'assistant', text: start.context, ts: '', isOriginal: false });
   for (const path of start.edits) edits.push({ at: messages.length, path });
@@ -233,7 +261,10 @@ async function readTranscript(file: string, from?: ResumeState, projectOf?: stri
     if (e.type !== 'user' && e.type !== 'assistant') continue;
     if (e.isMeta || e.isSidechain || e.isCompactSummary || e.isVisibleInTranscriptOnly || e.isApiErrorMessage) continue;
     if (e.type === 'assistant' && e.message?.model === '<synthetic>') continue; // an error Claude Code wrote, not a reply
-    if (e.type === 'assistant') for (const path of editedIn(e.message?.content)) edits.push({ at: messages.length, path });
+    if (e.type === 'assistant') {
+      for (const path of editedIn(e.message?.content)) edits.push({ at: messages.length, path });
+      posts.push(...postsIn(e.message?.content, written));
+    }
     if (e.type === 'user' && e.origin && (e.origin.kind !== 'human' || NOT_THEIRS.has(e.promptSource ?? ''))) continue;
     const { text, hasToolResult } = textOf(e.message?.content);
     if (hasToolResult) continue;
@@ -269,6 +300,7 @@ async function readTranscript(file: string, from?: ResumeState, projectOf?: stri
     endedAt,
     messages,
     title: custom ?? ai,
+    ...(posts.length ? { posts } : {}),
   });
   return { session, state };
 }

@@ -26,6 +26,7 @@ import { codexHome } from '../paths.js';
 import type { Message, Session, Source } from '../types.js';
 import { withTimes } from './time.js';
 import { attachEdits, patchFiles, type SeenEdit } from './edits.js';
+import { githubPost, inputText } from '../agentwritten.js';
 
 type Parts = { type?: string; text?: string }[];
 interface Line {
@@ -44,6 +45,8 @@ interface Line {
     name?: string;
     input?: string;
     arguments?: string;
+    /** A local_shell_call's command. */
+    action?: unknown;
     changes?: Record<string, unknown>;
     content?: Parts;
     item?: { type?: string; content?: Parts };
@@ -116,6 +119,7 @@ export const codexSource: Source = {
     const fallback: Message[] = [];
     let sawUserEvent = false;
     const edits: SeenEdit[] = [];
+    const posts: string[] = [];
     /** A patch is reported as a tool call and as begin/end events: each file counts once per position. */
     const edit = (path: string) => {
       if (!edits.some((x) => x.at === events.length && x.path === path)) edits.push({ at: events.length, path });
@@ -145,6 +149,18 @@ export const codexSource: Source = {
         }
         list.push({ id: `${id}:${line}`, sessionId: id, role, text: trimmed, ts, isOriginal: role === 'user' && typedByUser });
       };
+      if (l.type === 'response_item' && (p.type === 'custom_tool_call' || p.type === 'function_call' || p.type === 'local_shell_call') && p.name !== 'apply_patch') {
+        const raw = p.arguments ?? p.input ?? (p.action === undefined ? '' : JSON.stringify(p.action));
+        let input: unknown = raw;
+        try {
+          input = JSON.parse(raw);
+        } catch {
+          /* a plain-text input */
+        }
+        const post = githubPost({ command: inputText(input), tool: p.name, input });
+        if (post) posts.push(post);
+        continue;
+      }
       if (l.type === 'response_item' && (p.type === 'custom_tool_call' || p.type === 'function_call') && p.name === 'apply_patch') {
         for (const f of patchFiles(p.input ?? p.arguments ?? '')) edit(f);
         continue;
@@ -174,6 +190,6 @@ export const codexSource: Source = {
     for (const m of messages) m.sessionId = id;
     // Edits are placed among the event messages; a file read only from the fallback has no positions for them.
     if (sawUserEvent) attachEdits(messages, edits, project);
-    return withTimes({ id, agent: 'codex', file, project, startedAt, endedAt, messages });
+    return withTimes({ id, agent: 'codex', file, project, startedAt, endedAt, messages, ...(posts.length ? { posts } : {}) });
   },
 };

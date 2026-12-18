@@ -41,6 +41,25 @@ describe('agents the user does not learn from', () => {
   });
 });
 
+describe('agentWritten', () => {
+  const texts = () => (db.prepare("SELECT text FROM evidence WHERE kind = 'prompt'").all() as { text: string }[]).map((r) => r.text);
+  const marked = () => db.prepare("INSERT INTO evidence (id, kind, text, project, ts, ref, created_at) VALUES ('m1', 'prompt', '🤖 AI review: rename this', '/p', '2026-11-20T00:00:00Z', 'x', 'x')").run();
+
+  it('what was stored before the setting existed goes at the first scan; turning it off brings sessions back for reading', async () => {
+    marked();
+    await core.scan();
+    expect(texts()).not.toContain('🤖 AI review: rename this');
+    marked();
+    // Applied already: a scan with nothing changed forgets nothing.
+    await core.scan();
+    expect(texts()).toContain('🤖 AI review: rename this');
+    core.putConfig({ agentWritten: { markers: ['🤖'] } });
+    expect(texts()).not.toContain('🤖 AI review: rename this');
+    core.putConfig({ agentWritten: { skip: false } });
+    expect((await core.scan()).newSessions).toBeGreaterThan(0);
+  });
+});
+
 describe('review fixes: consent and spending', () => {
   it('C1: the learn job scans but sends nothing to the model before onboarding', async () => {
     const r = await core.learn();

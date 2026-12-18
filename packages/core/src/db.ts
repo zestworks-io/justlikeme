@@ -7,9 +7,9 @@ import { ensureJlmHome, jlmHome } from './paths.js';
 export type Db = DatabaseSync;
 
 /**
- * The schema as of version 1. It is never edited again: a change that needs more than a new nullable column or an
- * index is a new entry in MIGRATIONS (see openDb). New nullable columns go in COLUMNS, new indexes in INDEXES; both
- * are added in place on every open.
+ * The schema as of version 1. It is never edited again: a change that needs more than a new nullable column, a table
+ * older builds can ignore, or an index is a new entry in MIGRATIONS (see openDb). New nullable columns go in COLUMNS,
+ * new tables and indexes in ADDED; both are added in place on every open.
  */
 const SCHEMA = `
   CREATE TABLE files (path TEXT PRIMARY KEY, mtime REAL NOT NULL, size INTEGER NOT NULL, scanned_at TEXT NOT NULL);
@@ -89,8 +89,13 @@ function inTx(db: Db, fn: () => void): void {
   }
 }
 
-/** Indexes added since the schema was set: created when missing on every open. */
-const INDEXES = `
+/**
+ * Tables and indexes added since the schema was set, which older builds can ignore: created when missing on every open.
+ * agent_posts: what local agent sessions posted to GitHub (postKey'd command text), so a review comment an agent posted
+ * with the user's login is known for one (agentwritten.ts); ts: when, to drop ones older than the scan window.
+ */
+const ADDED = `
+  CREATE TABLE IF NOT EXISTS agent_posts (text TEXT PRIMARY KEY, ts TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS evidence_session ON evidence(session_id, ts);
   CREATE INDEX IF NOT EXISTS evidence_files_pending ON evidence(session_id) WHERE files IS NULL;
 `;
@@ -169,7 +174,7 @@ export function openDb(file: string = join(jlmHome(), 'jlm.db'), opts: { migrati
     }
     // Indexes and added columns change no data, so they are added in place.
     ensureColumns(db);
-    db.exec(INDEXES);
+    db.exec(ADDED);
   } catch (e) {
     db.close();
     throw e;

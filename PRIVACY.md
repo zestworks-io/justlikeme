@@ -19,7 +19,11 @@ lists everything it reads, everything that leaves your machine, and where it kee
   (redacted; sent to the model only with short or reacting messages, to understand what you were correcting), and
   the **paths** of files the agent edited around each message, never their contents.
 - **Your GitHub review comments**, when learning from them is on: the pull request review comments you wrote, through
-  your own `gh` login.
+  your own `gh` login. With *Skip what agents wrote as me* on (the default), one an agent posted with your account is
+  left out: a GitHub app posted it, a line starts with one of your agent markers, or an agent session on this computer
+  ran the `gh` command that posted it. To know that, the commands and GitHub tool calls in your sessions that post to
+  GitHub (with a file they send that the agent wrote) are kept, redacted and as letters and digits only, for as long as
+  the history window you read.
 - **Your projects**, only to know what they are: `.git` (to identify the repository), file names, and build manifests
   such as `package.json`. Never your source code or commit history.
 - **Your agents' rule files**, to show and update the section JustLikeMe manages in them.
