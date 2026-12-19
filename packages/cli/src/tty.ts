@@ -97,12 +97,16 @@ export function terminalPrompt(): Prompt {
           const rest = text.slice(label.length);
           return here ? `${cyan(label)}${dim(rest)}` : `${label}${dim(rest)}`;
         });
-        const more = options.length > h ? dim(`  ${at + 1}/${options.length}`) : '';
-        const lines = [`${bold(title)}${more}`, ...rows, dim('  ↑↓ move · Enter choose · q back')];
+        const more = options.length > h ? `  ${at + 1}/${options.length}` : '';
+        // Every line fits the width: a wrapped one would take two rows, and the redraw would move up too few.
+        const lines = [`${bold(fit(title, width() - more.length))}${dim(more)}`, ...rows, dim(fit('  ↑↓ move · Enter choose · q back', width()))];
         out(`${drawn ? `\x1b[${drawn}A` : ''}\x1b[J${lines.join('\n')}\n`);
         drawn = lines.length;
       };
       out('\x1b[?25l'); // no cursor blinking over the menu
+      // The command ending while the menu is open (process.exit after an error) still gives the terminal its cursor back.
+      const showCursor = () => void process.stdout.write('\x1b[?25h');
+      process.once('exit', showCursor);
       draw();
       let chosen: number | null = null;
       try {
@@ -120,6 +124,7 @@ export function terminalPrompt(): Prompt {
       } finally {
         // The menu goes; one line says what was chosen, so the scrollback reads as a record.
         out(`\x1b[${drawn}A\x1b[J\x1b[?25h`);
+        process.off('exit', showCursor);
       }
       if (chosen === null) return null;
       out(`${dim(`${title}:`)} ${options[chosen].label}\n`);

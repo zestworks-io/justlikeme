@@ -147,6 +147,18 @@ describe('scan with agentWritten', () => {
     expect(r.reviewComments).toBe(1);
   });
 
+  it('knows a comment an agent posted with a token in it, though the post is kept redacted', async () => {
+    const body = `The deploy logs print ghp_${'b'.repeat(36)} in plain text: rotate it and mask the variable`;
+    const line = {
+      type: 'assistant', uuid: 'a3', sessionId: 's2', cwd: '/p', timestamp: '2026-11-20T11:00:00Z',
+      message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Bash', input: { command: `gh pr comment 1 --body "${body}"` } }] },
+    };
+    writeFileSync(join(home, 'projects/-p/s2.jsonl'), JSON.stringify(line) + '\n');
+    gh([comment(6, body)]);
+    await scan(db, { sources, since: '2026-01-01T00:00:00Z', github: { since: '2026-01-01T00:00:00Z', limit: 50 }, agentWritten: aw });
+    expect(texts().some((t) => t.includes('deploy logs'))).toBe(false);
+  });
+
   it('keeps everything with the setting off, and turning it on forgets what is an agent\'s', async () => {
     gh([comment(1, AI_REVIEW), comment(4, 'name this after what it does')]);
     await scan(db, { sources, since: '2026-01-01T00:00:00Z', github: { since: '2026-01-01T00:00:00Z', limit: 50 } });

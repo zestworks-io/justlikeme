@@ -92,7 +92,7 @@ export function LearningExtras({ tick, onDone }: { tick: number; onDone: () => v
   return (
     <div className="learning-extras">
       {last?.modelUsage ? (
-        <div className="usage-block">
+        <div>
           <p className="help">{t('Last run that used the model, {when}:', { when: ago(last.endedAt ?? last.startedAt) })}</p>
           <UsageSummary usage={last.modelUsage} />
         </div>

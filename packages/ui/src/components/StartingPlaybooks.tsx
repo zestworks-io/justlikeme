@@ -86,9 +86,9 @@ export function StartingPlaybooks({ onDone }: { onDone: () => Promise<unknown> |
           <legend className="label">{t('From what you said')}</legend>
           {data.suggestions.map((s) => (
             <div key={s.id} className="start-pb">
-              <input type="checkbox" checked={!!keep[s.id]} disabled={saved.current.has(s.id)} onChange={(e) => tick(s.id, e.target.checked)} aria-label={t('Keep {name}', { name: names[s.id] })} />
+              <input type="checkbox" checked={!!keep[s.id]} disabled={busy || saved.current.has(s.id)} onChange={(e) => tick(s.id, e.target.checked)} aria-label={t('Keep {name}', { name: names[s.id] })} />
               <div>
-                <input className="start-pb-name" value={names[s.id]} maxLength={60} disabled={!keep[s.id] || saved.current.has(s.id)} onChange={(e) => setNames((n) => ({ ...n, [s.id]: e.target.value }))} aria-label={t('Name')} />
+                <input className="start-pb-name" value={names[s.id]} maxLength={60} disabled={busy || !keep[s.id] || saved.current.has(s.id)} onChange={(e) => setNames((n) => ({ ...n, [s.id]: e.target.value }))} aria-label={t('Name')} />
                 <p className="help">{t('{rules} · for {when}', { rules: plural(s.items.length, 'rule'), when: s.when || names[s.id].toLowerCase() })}</p>
                 <p className="faint start-pb-sample">{s.items.slice(0, 2).map((i) => `“${i.text}”`).join('  ')}</p>
               </div>
@@ -101,7 +101,7 @@ export function StartingPlaybooks({ onDone }: { onDone: () => Promise<unknown> |
           <legend className="label">{t('Built in')}</legend>
           {optional.map((p) => (
             <label key={p.id} className="start-pb">
-              <input type="checkbox" checked={!!keep[p.id]} disabled={saved.current.has(p.id)} onChange={(e) => tick(p.id, e.target.checked)} />
+              <input type="checkbox" checked={!!keep[p.id]} disabled={busy || saved.current.has(p.id)} onChange={(e) => tick(p.id, e.target.checked)} />
               <div>
                 <span className="start-pb-title">{playbookTitle(p.id)}</span>
                 <p className="help">{reason(p)}{!keep[p.id] && p.count ? ` · ${t('they move to Work style')}` : ''}</p>

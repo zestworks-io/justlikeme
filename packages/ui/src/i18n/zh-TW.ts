@@ -879,4 +879,6 @@ export const DICT: Record<string, string> = {
   "Your changes are used the next time a rule isn't followed. To use them on every rule your agents don't follow now, look again: the next learning run then makes one more model call.": "下次有規則未被遵守時，就會使用你的變更。要用在 Agent 目前沒有遵守的所有規則上，請重新檢視：下次學習時會多呼叫一次模型。",
   "The next learning run looks again with this prompt.": "下次學習時會用這個提示詞重新檢視。",
   "Look again on the next run": "下次學習時重新檢視",
+  "Save or discard your changes first.": "請先儲存或捨棄你的修改。",
+  "Save or discard your changes first: this uses the saved prompt.": "請先儲存或捨棄你的修改：這裡用的是已儲存的提示詞。",
 };

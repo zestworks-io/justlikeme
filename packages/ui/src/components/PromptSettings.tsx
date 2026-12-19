@@ -156,10 +156,13 @@ function PromptEditor({ p, reload, onBack, onDone }: { p: PromptView; reload: ()
                 <div className="callout plain prompt-changed">
                   <p>{t('Our default has changed since you edited this. Yours is still used.')}</p>
                   <DiffView before={s.changedFrom} after={s.default} />
+                  {/* The new default replaces this part, and an edit not saved yet with it: saved or discarded first. Keep mine
+                      only marks the saved text as kept, so typing goes on. */}
                   <div className="actions">
-                    <button type="button" className="sm" disabled={busy} onClick={() => void put({ [s.id]: null })}>{t('Use the new default')}</button>
+                    <button type="button" className="sm" disabled={busy || unsaved(s)} onClick={() => void put({ [s.id]: null })}>{t('Use the new default')}</button>
                     <button type="button" className="ghost sm" disabled={busy} onClick={() => void put({ [s.id]: { keep: true } })}>{t('Keep mine')}</button>
                   </div>
+                  {unsaved(s) ? <p className="help">{t('Save or discard your changes first.')}</p> : null}
                 </div>
               ) : null}
             </div>
@@ -174,12 +177,16 @@ function PromptEditor({ p, reload, onBack, onDone }: { p: PromptView; reload: ()
       </div>
       {p.id === 'reading' ? <Try sections={Object.fromEntries(p.sections.map((s) => [s.id, text(s)]))} blocked={!!missing.length} /> : null}
       <div className="set-card set-pad prompt-again">
-        {p.id === 'reading' ? (
-          <>
-            <p className="help">{t('Your changes are used for new messages. Ones already read are not read again, unless you rebuild.')}</p>
-            <Rebuild onDone={onDone} />
-          </>
-        ) : <LookAgain id={p.id} />}
+        {/* Rebuilding and looking again use the saved prompt: with edits not saved, they would not use what is shown. */}
+        <fieldset disabled={!!changed.length}>
+          {p.id === 'reading' ? (
+            <>
+              <p className="help">{t('Your changes are used for new messages. Ones already read are not read again, unless you rebuild.')}</p>
+              <Rebuild onDone={onDone} />
+            </>
+          ) : <LookAgain id={p.id} />}
+        </fieldset>
+        {changed.length ? <p className="help">{t('Save or discard your changes first: this uses the saved prompt.')}</p> : null}
       </div>
       <details className="prompt-full">
         <summary>{t('The whole prompt')}</summary>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAction } from '../hooks/useAction';
 import { ChangeList, replaceable, type Change } from '../components/ChangeList';
@@ -242,16 +242,25 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
   const [planError, setPlanError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const loadHistory = () => api.get<Applied[]>('/api/applies').then(setHistory, () => {});
+  /** The plan asked last: an answer to an earlier ask (overtaken by an apply, or by another change) is dropped. */
+  const planAsk = useRef(0);
   /** What would go out now: asked again after any change here (a rule edited, held, deleted, an agent stopped). */
-  const loadPlan = () =>
-    Promise.all([
-      api.get<Change[]>('/api/apply/plan').then((c) => (setChanges(c), setPlanError(null)), (e) => setPlanError(e.message)),
-      api.get<ApplyRules>('/api/apply/rules').then(setRules, () => setRules(NONE)),
-      api.get<{ agents?: Partial<Record<ApplyAgent, { rules?: boolean }>> }>('/api/config').then(
-        (c) => setGiving(Object.fromEntries(Object.entries(c.agents ?? {}).map(([k, v]) => [k, v?.rules !== false]))),
-        () => {},
-      ),
+  const loadPlan = async () => {
+    const ask = ++planAsk.current;
+    const [plan, ruleList, config] = await Promise.all([
+      api.get<Change[]>('/api/apply/plan').then((c) => ({ c }), (e: Error) => ({ error: e.message })),
+      api.get<ApplyRules>('/api/apply/rules').catch(() => NONE),
+      api.get<{ agents?: Partial<Record<ApplyAgent, { rules?: boolean }>> }>('/api/config').catch(() => null),
     ]);
+    if (ask !== planAsk.current) return;
+    // Set together, so the files and the rules shown always come from the same moment.
+    if ('c' in plan) {
+      setChanges(plan.c);
+      setPlanError(null);
+    } else setPlanError(plan.error);
+    setRules(ruleList);
+    if (config) setGiving(Object.fromEntries(Object.entries(config.agents ?? {}).map(([k, v]) => [k, v?.rules !== false])));
+  };
   useEffect(() => {
     void loadHistory();
   }, []);

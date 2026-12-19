@@ -120,9 +120,18 @@ const ConfigSchema = z.object({
     .default(Object.fromEntries(AGENT_KEYS.map((k) => [k, { learn: true, rules: true }])) as Record<(typeof AGENT_KEYS)[number], { learn: boolean; rules: boolean; claudeFallback?: 'keep' | 'own' }>),
   /**
    * The user's edits to the prompts sent to the model, by section (distill/prompts.ts). Loose on purpose: a section this
-   * version does not know, or text it cannot use, is left alone and the default is sent, rather than failing the file.
+   * version does not know is kept, and the default is sent for it, rather than failing the file. An entry that is not an
+   * edit at all is dropped alone: the user's other edits are never lost with it (the file is saved back as read).
    */
-  prompts: z.record(z.string(), z.object({ text: z.string(), base: z.string() })).catch({}).default({}),
+  prompts: z
+    .preprocess(
+      (v) =>
+        v && typeof v === 'object' && !Array.isArray(v)
+          ? Object.fromEntries(Object.entries(v).filter(([, e]) => typeof e?.text === 'string' && typeof e?.base === 'string'))
+          : {},
+      z.record(z.string(), z.object({ text: z.string(), base: z.string() })),
+    )
+    .default({}),
   /** How the app itself looks. Saved here (not only in the browser) so the desktop app and `jlm ui` agree. */
   ui: z
     .object({

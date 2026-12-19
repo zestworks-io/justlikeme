@@ -52,6 +52,17 @@ afterEach(async () => {
 });
 
 describe('server', () => {
+  it('a rule added or reworded is stored with one kind of line break, and refused past 4000 characters', async () => {
+    const add = (b: object) => api('/api/rules', { method: 'POST', body: JSON.stringify(b) });
+    const r = await (await add({ domain: 'release', text: '  Run the tests\r\nbefore saying done\r' })).json();
+    expect(r.text).toBe('Run the tests\nbefore saying done');
+    expect((await add({ domain: 'release', text: 'x'.repeat(4001) })).status).toBe(400);
+    expect((await add({ domain: 'release', text: '  ' })).status).toBe(400);
+    const put = (b: object) => api(`/api/rules/${r.id}`, { method: 'PUT', body: JSON.stringify(b) });
+    expect((await (await put({ text: 'One\r\nTwo' })).json()).text).toBe('One\nTwo');
+    expect((await put({ text: 'x'.repeat(4001) })).status).toBe(400);
+  });
+
   it('path limits: set on a suggestion, carried into the rule, edited, cleared, and refused when invalid', async () => {
     const bad = await api('/api/candidates/c1', { method: 'POST', body: JSON.stringify({ kind: 'scope', scope: 'global', paths: ['/abs'] }) });
     expect(bad.status).toBe(400);

@@ -68,6 +68,14 @@ describe('review fixes: config is never silently lost, since is bounded', () => 
     expect(c.minConfidence).toBe(0.7);
   });
 
+  it('a prompt edit that cannot be read is dropped alone: the other edits are kept', () => {
+    const mine = { text: '- Mine', base: '- Default' };
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ agent: 'claude', prompts: { 'reading.learn': mine, 'reading.skip': { text: 3 }, 'later.part': mine } }));
+    expect(loadConfig().prompts).toEqual({ 'reading.learn': mine, 'later.part': mine });
+    writeFileSync(join(home, 'config.json'), JSON.stringify({ agent: 'claude', prompts: 'nonsense' }));
+    expect(loadConfig().prompts).toEqual({});
+  });
+
   it('saveConfig replaces the file atomically (temp file + rename) and round-trips', () => {
     const c = mergeConfig(defaultConfig(), { minConfidence: 0.7 });
     saveConfig(c);

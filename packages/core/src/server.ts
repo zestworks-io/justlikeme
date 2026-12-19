@@ -71,15 +71,22 @@ function pathsParam(v: unknown): string[] | null {
   return v;
 }
 
+/** A rule's words as stored: one kind of line break, trimmed, at most RULE_MAX characters (empty stays empty). */
+const RULE_MAX = 4000;
+function ruleText(raw: string): string {
+  const text = raw.replace(/\r\n?/g, '\n').trim();
+  if (text.length > RULE_MAX) throw new CoreError(400, `a rule is at most ${RULE_MAX} characters`);
+  return text;
+}
+
 function sectionItems(b: unknown): { id?: string; text: string; scope: Scope; paths?: string[] }[] {
   const rules = (b as { rules?: unknown })?.rules;
   if (!Array.isArray(rules) || rules.length > 300) throw new CoreError(400, 'rules must be a list of at most 300');
   const out: { id?: string; text: string; scope: Scope; paths?: string[] }[] = [];
   for (const r of rules as Record<string, unknown>[]) {
     if (typeof r?.text !== 'string' || typeof r.scope !== 'string') throw new CoreError(400, 'each rule needs text and scope');
-    const text = r.text.replace(/\r\n?/g, '\n').trim();
+    const text = ruleText(r.text);
     if (!text) continue;
-    if (text.length > 4000) throw new CoreError(400, 'a rule is at most 4000 characters');
     if (!validScope(r.scope)) throw new CoreError(400, `invalid scope ${r.scope}`);
     const paths = r.paths === undefined ? null : pathsParam(r.paths);
     out.push({ ...(typeof r.id === 'string' && r.id ? { id: r.id } : {}), text, scope: r.scope as Scope, ...(paths ? { paths } : {}) });
@@ -230,7 +237,8 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
       'PUT',
       /^\/api\/rules\/([^/]+)$/,
       (_r, [id], b) => {
-        const text = optStr(b, 'text');
+        const raw = optStr(b, 'text');
+        const text = raw === undefined ? undefined : ruleText(raw);
         const scope = optStr(b, 'scope');
         const domain = optStr(b, 'domain');
         const type = optStr(b, 'type');
@@ -251,7 +259,7 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
       'POST',
       /^\/api\/rules$/,
       (_r, _p, b) => {
-        const text = optStr(b, 'text');
+        const text = ruleText(optStr(b, 'text') ?? '');
         const scope = optStr(b, 'scope') ?? 'global';
         const domain = optStr(b, 'domain');
         if (!text || !domain) throw new CoreError(400, 'text and domain required');

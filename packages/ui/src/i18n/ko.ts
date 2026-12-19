@@ -879,4 +879,6 @@ export const DICT: Record<string, string> = {
   "Your changes are used the next time a rule isn't followed. To use them on every rule your agents don't follow now, look again: the next learning run then makes one more model call.": "변경 사항은 다음에 규칙이 지켜지지 않을 때 사용됩니다. 지금 에이전트가 따르지 않는 모든 규칙에 사용하려면 다시 살펴보십시오. 그러면 다음 학습에서 모델을 한 번 더 호출합니다.",
   "The next learning run looks again with this prompt.": "다음 학습에서 이 프롬프트로 다시 살펴봅니다.",
   "Look again on the next run": "다음 학습에서 다시 살펴보기",
+  "Save or discard your changes first.": "먼저 변경 사항을 저장하거나 버리세요.",
+  "Save or discard your changes first: this uses the saved prompt.": "먼저 변경 사항을 저장하거나 버리세요. 여기서는 저장된 프롬프트를 사용합니다.",
 };

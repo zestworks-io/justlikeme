@@ -879,4 +879,6 @@ export const DICT: Record<string, string> = {
   "Your changes are used the next time a rule isn't followed. To use them on every rule your agents don't follow now, look again: the next learning run then makes one more model call.": "Tus cambios se usan la próxima vez que no se siga una regla. Para usarlos con todas las reglas que tus agentes no siguen ahora, vuelve a revisar: el próximo aprendizaje hará entonces una llamada más al modelo.",
   "The next learning run looks again with this prompt.": "El próximo aprendizaje volverá a revisar con este prompt.",
   "Look again on the next run": "Volver a revisar en el próximo aprendizaje",
+  "Save or discard your changes first.": "Guarda o descarta tus cambios primero.",
+  "Save or discard your changes first: this uses the saved prompt.": "Guarda o descarta tus cambios primero: esto usa el prompt guardado.",
 };

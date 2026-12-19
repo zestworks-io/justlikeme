@@ -105,7 +105,9 @@ const within = (p, ms) => Promise.race([p, sleep(ms).then(() => undefined)]);
   if (!appExit) fail(`the app did not exit within 8 s of Quit (asked at ${asked})`);
   if (alive(info.pid)) fail(`sidecar ${info.pid} still running after the app quit`);
   if (existsSync(join(env.JLM_HOME, 'daemon.json'))) fail(`[quit] daemon.json left behind ${appExit - quitAt} ms after Quit: the sidecar did not stop gracefully`);
-  console.log(`[quit] sidecar stopped gracefully, app exited ${appExit - quitAt} ms after Quit`);
+  // Where a slow quit waits: the core's stop (asked → exited), or the app's own exit after it.
+  const coreExit = log.split('\n').find((l) => l.includes('the core service exited'))?.match(/^\[(\+\d+ ms)\]/)?.[1];
+  console.log(`[quit] sidecar stopped gracefully, app exited ${appExit - quitAt} ms after Quit (quit asked at ${asked}, core exited at ${coreExit ?? '?'}, app exited at +${appExit - t0} ms)`);
 }
 
 // 2. App killed: the sidecar's stdin closes and it stops by itself.

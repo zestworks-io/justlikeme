@@ -93,6 +93,19 @@ describe('Settings: Prompts', () => {
     expect((screen.getByLabelText('What to learn') as HTMLTextAreaElement).value).toBe('- Mine, and more');
   });
 
+  it('Use the new default and rebuilding wait until typing is saved or discarded: they would lose it, or not use it', async () => {
+    await open(/Reading history/, prompts({ text: '- Mine', edited: true, changedFrom: '- Old default' }));
+    const useNew = () => screen.getByRole('button', { name: 'Use the new default' }) as HTMLButtonElement;
+    expect(useNew().disabled).toBe(false);
+    type('What to learn', '- Mine, and more');
+    expect(useNew().disabled).toBe(true);
+    expect((document.querySelector('.prompt-again fieldset') as HTMLFieldSetElement).disabled).toBe(true);
+    expect(screen.getByText('Save or discard your changes first: this uses the saved prompt.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(useNew().disabled).toBe(false);
+    expect((document.querySelector('.prompt-again fieldset') as HTMLFieldSetElement).disabled).toBe(false);
+  });
+
   it('when the page cannot refresh after saving, says so and keeps the text', async () => {
     await open(/Reading history/);
     type('What to learn', '- Mine');

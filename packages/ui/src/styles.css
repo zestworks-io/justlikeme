@@ -1213,3 +1213,4 @@ button.act-skip:hover:not(:disabled), button.act-restore:hover:not(:disabled) { 
 .applied-list > li { display: flex; flex-direction: column; gap: 0.1rem; padding: 0.35rem 0; }
 .applied-list > li > span:first-child { white-space: pre-line; }
 .applied-list > li + li { border-top: 1px solid var(--line); }
+.prompt-again fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }

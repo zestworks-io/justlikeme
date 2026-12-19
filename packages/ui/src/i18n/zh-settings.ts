@@ -257,4 +257,6 @@ export const zh: Record<string, string> = {
   "Your changes are used the next time a rule isn't followed. To use them on every rule your agents don't follow now, look again: the next learning run then makes one more model call.": "下次有规则未被遵守时，就会使用你的更改。要用在 agent 目前没有遵守的所有规则上，请重新检查：下次学习时会多调用一次模型。",
   "The next learning run looks again with this prompt.": "下次学习时会用这个提示词重新检查。",
   "Look again on the next run": "下次学习时重新检查",
+  "Save or discard your changes first.": "请先保存或放弃你的修改。",
+  "Save or discard your changes first: this uses the saved prompt.": "请先保存或放弃你的修改：这里用的是已保存的提示词。",
 };

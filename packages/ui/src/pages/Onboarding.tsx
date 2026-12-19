@@ -276,7 +276,7 @@ export function Onboarding({ agents, learner = 'claude', learning, onDone, reche
               <>
                 <p>{t('Reading…')}</p>
                 {/Mac/i.test(navigator.userAgent) ? <p className="muted">{t('macOS may ask whether JustLikeMe can open folders like Desktop or Documents. Click Allow so it can read the projects there.')}</p> : null}
-                <progress />
+                <progress aria-label={t('Reading…')} />
               </>
             ) : null}
           </div>
@@ -297,13 +297,13 @@ export function Onboarding({ agents, learner = 'claude', learning, onDone, reche
             <>
               <p>{t('Read all {total} messages. Combining similar rules…', { total: progress.total })}</p>
               <p className="muted">{t('This can take a few minutes.')}</p>
-              <progress />
+              <progress aria-label={t('Learning how you work')} />
             </>
           ) : (
             <>
               <p>{progress ? t('Read {done} of {total} messages', { done: progress.done, total: progress.total }) : t('Starting…')}</p>
               <p className="muted">{t('Progress is saved as it goes. If JustLikeMe quits, it continues from here next time.')}</p>
-              <progress max={progress?.total ?? 1} value={progress?.done ?? 0} />
+              <progress aria-label={t('Learning how you work')} max={progress?.total ?? 1} value={progress?.done ?? 0} />
             </>
           )}
           {error && !busy ? (

@@ -28,7 +28,8 @@ const agentPosts = (db: Db): string[] => (db.prepare('SELECT text FROM agent_pos
 
 /** Whether a review comment is an agent's: a GitHub App posted it, it carries a marker, or an agent here posted it. */
 function commentIsAgents(c: { body: string; app?: string | null }, aw: AgentWritten, posts: readonly string[]): boolean {
-  return !!c.app || hasMarker(c.body, aw.markers) || postedByAgent(c.body, posts);
+  // Posts are stored redacted, so the comment is too before they are compared: a token in it would otherwise never match.
+  return !!c.app || hasMarker(c.body, aw.markers) || postedByAgent(redact(c.body).text, posts);
 }
 
 /**

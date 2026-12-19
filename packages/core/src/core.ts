@@ -380,7 +380,8 @@ export class Core extends EventEmitter {
     // Only the agents the user learns from (the Agents page).
     const sources = allSources().filter((src) => this.config.agents[agentKey(src.agent)].learn);
     const github = o.github && this.config.github.enabled ? { since, limit: this.config.github.limit } : undefined;
-    this.settleAgentWritten();
+    // What it forgets (the first scan after an upgrade, or the setting changed) leaves the Inbox: the app is told now.
+    if (this.settleAgentWritten()) this.emit('event', { type: 'candidates' });
     const aw = this.config.agentWritten;
     const result = await scan(this.db, { sources, since, github, ...(aw.skip ? { agentWritten: aw } : {}) });
     this.changed();
