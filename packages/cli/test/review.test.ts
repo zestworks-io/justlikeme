@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openDb, PlaybookStore } from '@justlikeme/core';
-import { decisions, interactive, type Inbox, type Listing, type Prompt, type Suggestion } from '../src/review.js';
+import { decisions, interactive, type Listing, type ReviewService, type Suggestion } from '../src/review.js';
+import { script } from './script.js';
 
 const s = (id: string, o: Partial<Suggestion> = {}): Suggestion => ({
   id, domain: 'testing', type: 'rule', scope: 'global', text: `text ${id}`, confidence: 0.8, evidenceCount: 4, createdAt: '2026-12-01T00:00:00Z', ...o,
@@ -32,30 +33,15 @@ describe('decisions', () => {
 /** An Inbox in memory that records every decision and drops what was decided. */
 function memoryInbox(l: Listing) {
   const calls: [string, Record<string, unknown>][] = [];
-  const inbox: Inbox = {
-    list: async () => l,
-    context: async () => ({ titles: new Map([['testing', 'Testing']]), elsewhere: { covered: 0, waiting: 0, playbooks: 1, notFollowed: 0 } }),
-    decide: async (id, action) => {
+  const inbox: ReviewService = {
+    candidates: async () => l,
+    status: async () => ({ playbooks: [{ id: 'testing', title: 'Testing' }], counts: { playbooks: 1 } }),
+    review: async (id, action) => {
       calls.push([id, action]);
       l = { ...l, pending: l.pending.filter((c) => c.id !== id), conflicts: l.conflicts.filter((p) => !p.includes(id)) };
     },
   };
   return { inbox, calls };
-}
-
-/** Presses these keys, and types these lines, in order. */
-function script(keys: string[], lines: (string | null)[] = []): Prompt & { text: () => string } {
-  const out: string[] = [];
-  return {
-    out: (t) => void out.push(t),
-    key: async (allowed) => {
-      const k = keys.shift();
-      if (k === undefined || !allowed.includes(k)) throw new Error(`key ${k} not offered (${allowed})`);
-      return k;
-    },
-    line: async () => lines.shift() ?? null,
-    text: () => out.join('\n'),
-  };
 }
 
 describe('interactive review', () => {
@@ -81,7 +67,7 @@ describe('interactive review', () => {
 
   it('an edit given up asks again; n leaves it for next time', async () => {
     const { inbox, calls } = memoryInbox({ pending: [s('a')], waiting: [], conflicts: [] });
-    const tally = await interactive(inbox, script(['e', 'n'], [null]));
+    const tally = await interactive(inbox, script(['e', 'n'], ['']));
     expect(calls).toEqual([]);
     expect(tally.left).toBe(1);
   });
@@ -106,9 +92,9 @@ describe('interactive review', () => {
 
   it('skips what was decided meanwhile', async () => {
     const m = memoryInbox({ pending: [s('a', { confidence: 0.9 }), s('b', { confidence: 0.5 })], waiting: [], conflicts: [] });
-    const decide = m.inbox.decide;
+    const decide = m.inbox.review;
     // Accepting a also settles b, as a decision in the app would.
-    m.inbox.decide = async (id, action) => {
+    m.inbox.review = async (id, action) => {
       await decide(id, action);
       await decide('b', { kind: 'accept' });
     };
@@ -175,7 +161,7 @@ describe('jlm review', { timeout: 30_000 }, () => {
     const clash = jlm('review', 'accept', '30000000');
     expect(clash.code).toBe(1);
     expect(clash.err).toContain('contradicts your rule "Bump the version before a release": run jlm review');
-    expect(jlm('review', 'accept', 'ffff0000').err).toContain('no suggestion waits with the id ffff0000');
+    expect(jlm('review', 'accept', 'ffff0000').err).toContain('no suggestion has the id ffff0000');
     expect(jlm('review', 'accept').code).toBe(2);
     const bad = jlm('review', 'approve', ID(1));
     expect(bad.code).toBe(2);

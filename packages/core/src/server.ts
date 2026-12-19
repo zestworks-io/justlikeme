@@ -247,6 +247,19 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
         return core.editRule(id, { text, type: type === undefined ? undefined : ruleTypeParam(type, 400), scope: scope as Scope | undefined, domain: domain === undefined ? undefined : domainParam(core, domain), paths });
       },
     ],
+    [
+      'POST',
+      /^\/api\/rules$/,
+      (_r, _p, b) => {
+        const text = optStr(b, 'text');
+        const scope = optStr(b, 'scope') ?? 'global';
+        const domain = optStr(b, 'domain');
+        if (!text || !domain) throw new CoreError(400, 'text and domain required');
+        if (!validScope(scope)) throw new CoreError(400, 'invalid scope');
+        const rawPaths = (b as { paths?: unknown } | null)?.paths;
+        return core.addRule({ text, domain: domainParam(core, domain), type: ruleTypeParam(optStr(b, 'type') ?? 'rule', 400), scope: scope as Scope, paths: rawPaths === undefined ? undefined : (pathsParam(rawPaths) ?? undefined) });
+      },
+    ],
     ['POST', /^\/api\/rules\/([^/]+)\/delete$/, (_r, [id]) => (core.deleteRule(id), { ok: true })],
     // Rule health (health.ts): rules not followed, rules gone stale, and the user's answers.
     // With the flagged rules themselves, so the Inbox shows them without reading every playbook.

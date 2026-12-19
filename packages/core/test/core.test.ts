@@ -413,6 +413,17 @@ describe('editing and deleting one accepted rule', () => {
     expect(() => core.editRule('nope', { text: 'x' })).toThrow(/unknown rule/);
   });
 
+  it('adds a rule of your own, fully sure with no quotes; refuses empty text, the same text again, unknown playbooks and projects', () => {
+    const added = core.addRule({ domain: 'release', type: 'redline', text: '  Never tag a release yourself ', scope: 'global' });
+    expect(added).toMatchObject({ domain: 'release', type: 'redline', text: 'Never tag a release yourself', scope: 'global', evidenceIds: [], confidence: 1 });
+    expect(core.store.list('release').map((r) => r.text)).toEqual(['Release notes are concise', 'Never tag a release yourself']);
+    expect(readFileSync(core.store.file('release'), 'utf8')).toContain('Never tag a release yourself');
+    expect(() => core.addRule({ domain: 'release', type: 'rule', text: 'release notes are CONCISE', scope: 'global' })).toThrow(/already a rule: Release notes are concise/);
+    expect(() => core.addRule({ domain: 'release', type: 'rule', text: ' ', scope: 'global' })).toThrow(/needs some text/);
+    expect(() => core.addRule({ domain: 'nowhere', type: 'rule', text: 'x', scope: 'global' })).toThrow();
+    expect(() => core.addRule({ domain: 'release', type: 'rule', text: 'x', scope: 'project:/nowhere' })).toThrow(/unknown project/);
+  });
+
   it('moves a rule to another playbook with its quotes; refuses an unknown playbook', () => {
     core.editRule('r1', { domain: 'voice', text: 'Release notes are concise and kind' });
     expect(rule()).toMatchObject({ domain: 'voice', text: 'Release notes are concise and kind', evidenceIds: ['e1', 'e2'] });

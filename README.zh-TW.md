@@ -116,6 +116,9 @@ jlm doctor             檢查你的 agent（Claude Code、Codex、Gemini CLI、C
 jlm learn              立即讀取新的工作階段並從中學習（使用你的 agent，相當於應用程式中的「立即執行」）
 jlm review             逐條處理等你決定的建議：接受、編輯、暫不處理或拒絕，每條按一個鍵
 jlm review list        列出這些建議及其 id（用 jlm review accept|skip|reject <id> 處理單條）
+jlm rules              已接受的規則：開啟一條來編輯、暫緩、送出、改變適用範圍或刪除（--here：只看此資料夾的）
+jlm add "<規則>"       新增一條你自己的規則，立即接受（未提供時會詢問 playbook 和類型）
+jlm config             設定：選擇一項來修改（或 config list、get <設定>、set <設定> <值>）
 jlm apply --dry-run    顯示將寫給 agent 的內容
 jlm apply              寫入（會印出一個 id，供 `jlm undo <id>` 使用）
 jlm undo <id>          復原一次套用
@@ -124,9 +127,9 @@ jlm uninstall          移除 JustLikeMe 寫入的所有內容，取消登入時
 jlm uninstall --keep-data   同上，但保留 ~/.justlikeme（規則、規則手冊、歷史記錄）
 ```
 
-除了 `daemon` 之外，每個指令都支援 `--json`（輸出機器可讀的格式）；所有指令都支援 `-h` / `--help`。不帶 id 的 `jlm undo` 會列出最近的套用記錄；`jlm uninstall` 在終端機中會先詢問（`--yes` 略過；指令碼中必須加上）。
+除了 `daemon` 之外，每個指令都支援 `--json`（輸出機器可讀的格式）；所有指令都支援 `-h` / `--help`，顯示該指令的用法、選項和按鍵。不帶 id 的 `jlm undo` 會列出最近的套用記錄；`jlm uninstall` 在終端機中會先詢問（`--yes` 略過；指令碼中必須加上）。
 
-應用程式或 `jlm daemon` 執行時，`jlm review`、`jlm apply` 和 `jlm undo` 會透過它進行。`jlm uninstall` 需要先結束它。它會移除每次套用記錄下的所有區塊、規則檔案、專案檔案、技能連結和忽略項目（以及依目前規則會寫入、屬於我們的任何內容），但只限於我們的標記仍然存在的地方：你之後已改為自行維護的檔案會被列為保留，不會被更動。在 macOS 和 Linux 上，它會移除應用程式的登入項目；在 Windows 上，它會告訴你到哪裡關閉。接著它會印出移除了什麼、保留了什麼，應用程式本身則由你移到垃圾桶。
+應用程式或 `jlm daemon` 執行時，所有會做出變更的 `jlm` 命令都會透過它進行。`jlm uninstall` 需要先結束它。它會移除每次套用記錄下的所有區塊、規則檔案、專案檔案、技能連結和忽略項目（以及依目前規則會寫入、屬於我們的任何內容），但只限於我們的標記仍然存在的地方：你之後已改為自行維護的檔案會被列為保留，不會被更動。在 macOS 和 Linux 上，它會移除應用程式的登入項目；在 Windows 上，它會告訴你到哪裡關閉。接著它會印出移除了什麼、保留了什麼，應用程式本身則由你移到垃圾桶。
 
 ## 新增 agent
 

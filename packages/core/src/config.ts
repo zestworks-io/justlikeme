@@ -22,10 +22,10 @@ const agentPrefs = z
   .default({ learn: true, rules: true });
 
 /** Longest relative scan window ("3650d" = ten years); larger counts overflow Date. */
-const MAX_SINCE_DAYS = 3650;
+export const MAX_SINCE_DAYS = 3650;
 
-const THEMES = ['system', 'light', 'dark'] as const;
-const LANGUAGES = ['system', 'en', 'zh', 'zh-TW', 'ja', 'ko', 'es'] as const;
+export const THEMES = ['system', 'light', 'dark'] as const;
+export const LANGUAGES = ['system', 'en', 'zh', 'zh-TW', 'ja', 'ko', 'es'] as const;
 
 /** The schedules learning can keep, in hours: each divides the day evenly; 24 is once a day. */
 export const LEARN_EVERY: readonly number[] = [1, 2, 4, 6, 12, 24];

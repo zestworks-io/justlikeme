@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { basename, isAbsolute, join } from 'node:path';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -817,6 +818,29 @@ export class Core extends EventEmitter {
       return formatScope({ kind: 'project', refs: roots }) as Scope;
     }
     return (p.kind === 'has' ? formatScope(p) : scope) as Scope;
+  }
+
+  /**
+   * A rule written by the developer (`jlm add`), accepted at once: no quotes back it, so it is fully sure. A project
+   * scope is checked as for any rule; the same text already in that playbook is refused rather than kept twice.
+   */
+  addRule(input: { domain: DomainId; type: RuleType; text: string; scope: Scope; paths?: string[] }): Rule {
+    const text = input.text.trim();
+    if (!text) throw new CoreError(400, 'a rule needs some text');
+    playbookDef(this.db, input.domain);
+    this.store.syncFromDisk(); // a rule added by hand since counts as already there
+    const same = this.store.list(input.domain).find((r) => r.text.toLowerCase() === text.toLowerCase());
+    if (same) throw new CoreError(409, `already a rule: ${same.text}`);
+    const scope = this.normalizeScope(input.scope);
+    const paths = normalizePaths(input.paths);
+    const rule: Rule = {
+      id: randomUUID(), domain: input.domain, type: input.type, scope: redundantScope(input.domain, scope) ? 'global' : scope, text,
+      evidenceIds: [], confidence: 1, updatedAt: this.clock().toISOString(), ...(paths ? { paths } : {}),
+    };
+    this.store.upsert(rule);
+    this.changed();
+    this.emit('event', { type: 'candidates' });
+    return rule;
   }
 
   /** Rewords a rule, changes its type or where it applies, or moves it to another playbook (its history goes with it). */

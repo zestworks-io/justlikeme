@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import type { ApplyChange, UninstallResult } from '@justlikeme/core';
 
 /** Colors only in a terminal, and never with NO_COLOR set. */
@@ -127,4 +128,17 @@ export function describeUninstall(r: UninstallResult): string {
   const left = [...r.left, { target: 'The JustLikeMe app, if installed', reason: 'move it to the Trash yourself' }];
   out.push(`Left behind:\n${left.map((x) => `  ${x.target}: ${reasonWords(x.reason)}`).join('\n')}`);
   return out.join('\n\n');
+}
+
+/** A rule's type, in words (core's `environment` is the app's Setup). */
+export const TYPES: Record<string, string> = { rule: 'Rule', procedure: 'Procedure', environment: 'Setup', redline: 'Red line' };
+
+/** Where a rule applies, in words: projects by their folder's name (playbooks/scope.ts formats). */
+export function scopeWords(scope: string): string {
+  if (scope.startsWith('has:')) return `${scope.slice(4).split(',').join(' or ')} projects`;
+  if (scope.startsWith('project:')) {
+    const names = scope.slice(8).split('|').filter(Boolean).map((p) => basename(p.replace(/[\\/]+$/, '')) || p);
+    return names.length === 1 ? `Only ${names[0]}` : `${names[0]} + ${names.length - 1} more`;
+  }
+  return 'All projects';
 }

@@ -1,17 +1,21 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createInterface, emitKeypressEvents } from 'node:readline';
+import { createInterface } from 'node:readline';
 import {
   AGENTS, Core, LEARNERS, PlaybookStore, alive, detectAgents, getSetting, installQuitHandlers, latestVersion, listApplies, loadConfig, openDb, readDaemonInfo, runningDaemon, startDaemon, uninstall,
   type ApplyChange, type RunRecord,
   jlmHome,
 } from '@justlikeme/core';
 import { parse, UsageError } from './args.js';
-import { bold, describeChange, describeUninstall, dim, green, learnSummary, plural, reasonWords, red, yellow } from './format.js';
-import { decideOne, decisions, describeList, interactive, VERBS, type Inbox, type Listing, type Prompt, type Suggestion, type Verb } from './review.js';
+import { HELP, USAGE } from './help.js';
+import { TYPES, bold, describeChange, describeUninstall, dim, green, learnSummary, plural, reasonWords, red, scopeWords, yellow } from './format.js';
+import { decideOne, describeList, interactive, listing, VERBS, type Verb } from './review.js';
+import { addRule, browseRules, changeRule, changed, describeRules, repoAt, rulesFor, RULE_VERBS, type RuleVerb } from './rules.js';
+import { callAndWait, connect, localCore, viaDaemon } from './service.js';
+import { describeSettings, editSettings, get, set, setting, shown } from './settings.js';
+import { interactive as canAsk, terminalPrompt } from './tty.js';
 import { describePart, startBackground, upgrade } from './upgrade.js';
 
 /** Set by build.mjs from package.json. */
@@ -19,37 +23,6 @@ declare const JLM_VERSION: string;
 
 /** The running jlm.mjs, links resolved. */
 const SELF = fileURLToPath(import.meta.url);
-
-const USAGE = `Usage: jlm <command> [options]
-
-Learn and apply:
-  ui                  Open the app in your browser (starts the background service if needed)
-  learn               Read new sessions and learn from them now, through your agent
-  review              Go through the suggestions waiting for you: accept, edit, not now or reject,
-                      one key each
-  review list         List them, with their ids
-  review accept|skip|reject <id>
-                      Decide one (skip is "Not now": it comes back if you keep saying it)
-  apply [--dry-run]   Write accepted rules for your agents; --dry-run only shows the changes
-  undo <applyId>      Put back the files an apply changed (without an id: lists recent applies)
-
-Check:
-  status              What was learned, what waits for you, and whether the service runs
-  doctor              Check your agents and the GitHub CLI, and how to fix what is missing
-
-Manage:
-  daemon              Run the background service in this terminal
-  upgrade [--check]   Upgrade jlm and its web UI, and the desktop app if it is open, to the newest
-                      version; --check only looks
-  uninstall [--keep-data] [--yes]
-                      Remove everything JustLikeMe wrote for your agents and delete its data
-                      (--keep-data keeps it; --yes skips the question, and is needed in scripts)
-
-Options:
-  --json              Machine-readable output (every command but daemon)
-  -h, --help          Show this help
-  -v, --version       Show the version
-`;
 
 function print(v: unknown, json: boolean): void {
   process.stdout.write(`${json ? JSON.stringify(v, null, 2) : String(v)}\n`);
@@ -78,112 +51,8 @@ function learnFailure(error: string): string {
   return `learning failed: ${message}${next[code] ? `\n${next[code]}` : ''}`;
 }
 
-/**
- * Calls the running service and waits for its answer however long it takes: a learning run can outlast fetch's
- * five-minute header timeout, which would report a failure while learning goes on.
- */
-function callAndWait(daemon: { port: number; token: string }, path: string, method: 'GET' | 'POST' = 'POST', json?: unknown): Promise<{ status: number; body: unknown }> {
-  return new Promise((resolve, reject) => {
-    const payload = json === undefined ? undefined : JSON.stringify(json);
-    const headers: Record<string, string> = { 'x-jlm-token': daemon.token };
-    if (payload !== undefined) Object.assign(headers, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) });
-    const req = request({ host: '127.0.0.1', port: daemon.port, path, method, headers }, (res) => {
-      let text = '';
-      res.setEncoding('utf8').on('data', (c: string) => (text += c)).on('end', () => {
-        let body: unknown = {};
-        try {
-          body = JSON.parse(text);
-        } catch {
-          /* not JSON: the status says enough */
-        }
-        resolve({ status: res.statusCode ?? 0, body });
-      });
-    });
-    req.on('error', reject).end(payload);
-  });
-}
-
-/** The service's answer, or its error as an exception. */
-async function viaDaemon<T>(daemon: { port: number; token: string }, path: string, method: 'GET' | 'POST' = 'POST', json?: unknown): Promise<T> {
-  const r = await callAndWait(daemon, path, method, json);
-  if (r.status !== 200) throw new Error((r.body as { error?: string }).error ?? `HTTP ${r.status}`);
-  return r.body as T;
-}
-
 /** Settings of the agents' folders (paths.ts) that a running service does not take from this shell. JLM_HOME is how it was found. */
 const AGENT_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'COPILOT_HOME'] as const;
-
-function localCore(): Core {
-  const db = openDb();
-  return new Core({ db, store: new PlaybookStore(db), config: loadConfig() });
-}
-
-/** The Inbox through the running service (it owns the database while it runs, and tells the app), or here. */
-async function openInbox(): Promise<Inbox> {
-  const daemon = await runningDaemon();
-  if (daemon)
-    return {
-      list: () => viaDaemon<Listing>(daemon, '/api/candidates', 'GET'),
-      context: async () => contextOf(await viaDaemon<StatusLike>(daemon, '/api/status', 'GET')),
-      decide: async (id, action) => void (await viaDaemon(daemon, `/api/candidates/${encodeURIComponent(id)}`, 'POST', action)),
-    };
-  const core = localCore();
-  const slim = ({ evidenceIds, ...c }: Omit<Suggestion, 'evidenceCount'> & { evidenceIds: string[] }): Suggestion => ({ ...c, evidenceCount: evidenceIds.length });
-  return {
-    list: async () => {
-      const { pending, waiting, conflicts } = core.candidates({ quotes: true });
-      return { pending: pending.map(slim), waiting: waiting.map(slim), conflicts: conflicts as [string, string][] };
-    },
-    context: async () => contextOf(await core.status()),
-    decide: async (id, action) => void core.review(id, action as never),
-  };
-}
-
-type StatusLike = { playbooks: { id: string; title: string }[]; counts: { covered?: number; waiting?: number; playbooks?: number; notFollowed?: number } };
-const contextOf = (s: StatusLike) => ({
-  titles: new Map(s.playbooks.map((p) => [p.id, p.title])),
-  elsewhere: { covered: s.counts.covered ?? 0, waiting: s.counts.waiting ?? 0, playbooks: s.counts.playbooks ?? 0, notFollowed: s.counts.notFollowed ?? 0 },
-});
-
-/** The terminal for the interactive review: single keys in raw mode, and a line editor for edits. */
-function terminalPrompt(): Prompt {
-  const input = process.stdin;
-  emitKeypressEvents(input);
-  return {
-    out: (text) => void process.stdout.write(`${text}\n`),
-    key: (keys) =>
-      new Promise((resolve) => {
-        input.setRawMode(true);
-        input.resume();
-        const onKey = (str: string | undefined, k: { name?: string; ctrl?: boolean } | undefined) => {
-          const quit = k?.name === 'escape' || (k?.ctrl && (k.name === 'c' || k.name === 'd'));
-          const c = (str ?? '').toLowerCase();
-          if (!quit && !(c.length === 1 && keys.includes(c))) return;
-          input.off('keypress', onKey);
-          input.setRawMode(false);
-          input.pause();
-          resolve(quit ? 'q' : c);
-        };
-        input.on('keypress', onKey);
-      }),
-    line: (question, initial) =>
-      new Promise((resolve) => {
-        const rl = createInterface({ input, output: process.stdout });
-        let answer: string | null = null;
-        rl.once('close', () => {
-          input.pause();
-          resolve(answer?.trim() ? answer.trim() : null);
-        });
-        // Without a listener, Ctrl-C would only pause the line and leave the review waiting.
-        rl.once('SIGINT', () => rl.close());
-        rl.question(question, (a) => {
-          answer = a;
-          rl.close();
-        });
-        rl.write(initial);
-      }),
-  };
-}
 
 /** Opens a link in the browser; false when there is nothing to open it with (a server, a container). */
 function openUrl(url: string): Promise<boolean> {
@@ -240,11 +109,11 @@ function uiDir(): string | undefined {
 }
 
 async function main(argv: string[]): Promise<number> {
-  const { command, args, has, help, version } = parse(argv);
+  const { command, args, has, value, help, topic, version } = parse(argv);
   const json = has('json');
   if (version) return print(JLM_VERSION, false), 0;
   if (help || !command) {
-    process.stdout.write(USAGE);
+    process.stdout.write(topic ? `${HELP[topic]}\n` : USAGE);
     return help ? 0 : 2;
   }
 
@@ -334,25 +203,87 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'review': {
       const [verb, id] = args;
-      const inbox = await openInbox();
+      // The words are checked before the data is opened: a mistake changes nothing, and makes no data folder.
+      if (verb && verb !== 'list' && !(VERBS as readonly string[]).includes(verb)) throw new UsageError(`review: unknown action ${verb} (list, accept, skip or reject)`);
+      if (verb && verb !== 'list' && !id) throw new UsageError(`review ${verb} needs a suggestion id (jlm review list shows them)`);
+      if (verb === 'list' && id) throw new UsageError(`review: unexpected argument ${id}`);
+      const svc = await connect();
       if (verb && verb !== 'list') {
-        if (!(VERBS as readonly string[]).includes(verb)) throw new UsageError(`review: unknown action ${verb} (list, accept, skip or reject)`);
-        if (!id) throw new UsageError(`review ${verb} needs a suggestion id (jlm review list shows them)`);
-        const c = await decideOne(inbox, verb as Verb, id);
+        const c = await decideOne(svc, verb as Verb, id);
         const done = { accept: 'Accepted', skip: 'Not now', reject: 'Rejected' }[verb as Verb];
         print(json ? { ok: true, id: c.id, decision: verb } : `${done}: ${c.text}${verb === 'accept' ? '\nIt reaches your agents when you apply: jlm apply' : ''}`, json);
         return 0;
       }
-      if (id) throw new UsageError(`review: unexpected argument ${id}`);
       // Listed when asked, or when nobody is there to press keys (a pipe, a script, an agent).
-      if (verb === 'list' || json || !process.stdin.isTTY || !process.stdout.isTTY) {
-        const [l, { titles, elsewhere }] = await Promise.all([inbox.list(), inbox.context()]);
-        const ds = decisions(l);
-        if (json) return print({ decisions: ds, ...elsewhere }, true), 0;
-        print(describeList(ds, titles, elsewhere), false);
+      if (verb === 'list' || json || !canAsk()) {
+        const { decisions, titles, elsewhere } = await listing(svc);
+        if (json) return print({ decisions, ...elsewhere }, true), 0;
+        print(describeList(decisions, titles, elsewhere), false);
         return 0;
       }
-      await interactive(inbox, terminalPrompt());
+      await interactive(svc, terminalPrompt());
+      return 0;
+    }
+    case 'rules': {
+      const [verb, id] = args;
+      if (verb && verb !== 'list' && !(RULE_VERBS as readonly string[]).includes(verb)) throw new UsageError(`rules: unknown action ${verb} (list, hold, send or delete)`);
+      if (verb && verb !== 'list' && !id) throw new UsageError(`rules ${verb} needs a rule id (jlm rules list shows them)`);
+      if (verb === 'list' && id) throw new UsageError(`rules: unexpected argument ${id}`);
+      // Deleting asks first in a terminal; from a script or an agent it must be said with --yes.
+      if (verb === 'delete' && !has('yes') && (json || !canAsk())) throw new UsageError('rules delete asks first, and cannot here: add --yes to go ahead');
+      const svc = await connect();
+      if (verb && verb !== 'list') {
+        const ask = async (r: { text: string }) => has('yes') || (await confirm(`Delete "${r.text}"? Learning will not suggest it again.`));
+        const { rule, done } = await changeRule(svc, verb as RuleVerb, id, ask);
+        if (!done) return process.stderr.write('Nothing was deleted.\n'), 1;
+        print(json ? { ok: true, id: rule.id, action: verb } : `${changed[verb as RuleVerb]}: ${rule.text}`, json);
+        return 0;
+      }
+      const cwd = has('here') ? process.cwd() : undefined;
+      if (verb === 'list' || json || !canAsk()) {
+        const [books, status, repos] = await Promise.all([svc.playbooks(), svc.status(), cwd ? svc.repos() : []]);
+        const shownBooks = rulesFor(books, cwd);
+        if (json) return print({ playbooks: shownBooks.map(({ id: pid, title, rules }) => ({ id: pid, title, rules })) }, true), 0;
+        print(describeRules(shownBooks, status, cwd ? (repoAt(repos, cwd) ?? null) : undefined), false);
+        return 0;
+      }
+      await browseRules(svc, terminalPrompt(), cwd);
+      return 0;
+    }
+    case 'add': {
+      const svc = await connect();
+      const io = json || !canAsk() ? null : terminalPrompt();
+      const added = await addRule(svc, io, { text: args.join(' '), playbook: value('playbook'), type: value('type'), here: has('here'), cwd: process.cwd() });
+      // Given up in a menu (q, Esc) or with no words typed: nothing to add, and nothing wrong with how it was typed.
+      if (!added) return process.stderr.write('Nothing was added.\n'), 1;
+      const { rule, playbook } = added;
+      print(json ? rule : `Added to ${playbook}: ${rule.text} (${TYPES[rule.type] ?? rule.type}, ${scopeWords(rule.scope).toLowerCase()})\nIt reaches your agents when you apply: jlm apply`, json);
+      return 0;
+    }
+    case 'config': {
+      const [verb, key, raw] = args;
+      if (verb && !['list', 'get', 'set'].includes(verb)) throw new UsageError(`config: unknown action ${verb} (list, get or set)`);
+      if (verb === 'get' && !key) throw new UsageError('config get needs a setting (jlm config list shows them)');
+      if (verb === 'set' && (!key || raw === undefined)) throw new UsageError('config set needs a setting and a value: jlm config set minQuotes 3');
+      if ((!verb || verb === 'list') && key) throw new UsageError(`config: unexpected argument ${key}`);
+      if (verb === 'get' && raw !== undefined) throw new UsageError(`config: unexpected argument ${raw}`);
+      const svc = await connect();
+      if (verb === 'get') {
+        const v = get(await svc.config(), key);
+        print(json ? { key, value: v ?? null } : shown(setting(key), v), json);
+        return 0;
+      }
+      if (verb === 'set') {
+        const { value: v, note } = await set(svc, key, raw);
+        print(json ? { key, value: v ?? null } : `${key} = ${shown(setting(key), v)}${note ? `\n${note}` : ''}`, json);
+        return 0;
+      }
+      if (verb === 'list' || json || !canAsk()) {
+        const c = await svc.config();
+        print(json ? c : describeSettings(c), json);
+        return 0;
+      }
+      await editSettings(svc, terminalPrompt());
       return 0;
     }
     case 'apply': {
@@ -467,6 +398,12 @@ process.stdout.on('error', (e: NodeJS.ErrnoException) => {
   throw e;
 });
 
+/** The command named on a command line, if it is one jlm has. */
+function parsedCommand(argv: string[]): string | undefined {
+  const name = argv.find((a) => !a.startsWith('-'));
+  return name && Object.hasOwn(HELP, name) ? name : undefined;
+}
+
 const argv = process.argv.slice(2);
 main(argv).then(
   (code) => {
@@ -476,7 +413,11 @@ main(argv).then(
     const usage = e instanceof UsageError;
     // Asked for JSON, a failure is JSON too.
     if (argv.includes('--json')) print({ error: e.message }, true);
-    else process.stderr.write(`jlm: ${e.message}\n${usage ? 'Run jlm --help for the commands and their options.\n' : ''}`);
+    else {
+      // A mistake in a command's own words points to that command's help.
+      const named = parsedCommand(argv);
+      process.stderr.write(`jlm: ${e.message}\n${usage ? `Run jlm ${named ? `${named} ` : ''}--help for ${named ? 'its forms and options' : 'the commands and their options'}.\n` : ''}`);
+    }
     process.exitCode = usage ? 2 : 1;
   },
 );

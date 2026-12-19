@@ -116,6 +116,9 @@ jlm doctor             에이전트(Claude Code, Codex, Gemini CLI, Cursor, GitH
 jlm learn              새 세션을 지금 읽고 학습(앱의 '지금 실행'처럼 에이전트를 사용)
 jlm review             대기 중인 제안 검토: 수락, 편집, 나중에, 거절을 키 하나로
 jlm review list        제안을 ID와 함께 나열(jlm review accept|skip|reject <id>로 하나씩 결정)
+jlm rules              수락한 규칙: 열어서 편집, 보류, 보내기, 적용 범위 변경, 삭제(--here: 이 폴더의 규칙만)
+jlm add "<규칙>"       직접 규칙을 추가하고 바로 수락(플레이북과 종류를 주지 않으면 물어봄)
+jlm config             설정: 골라서 변경(또는 config list, get <설정>, set <설정> <값>)
 jlm apply --dry-run    에이전트에 기록될 내용 보기
 jlm apply              기록하기(`jlm undo <id>`용 id 출력)
 jlm undo <id>          적용 되돌리기
@@ -124,9 +127,9 @@ jlm uninstall          JustLikeMe가 기록한 모든 것을 제거하고, 로�
 jlm uninstall --keep-data   위와 같지만 ~/.justlikeme(규칙, 플레이북, 기록)는 유지
 ```
 
-`daemon`을 제외한 모든 명령은 기계가 읽을 수 있는 출력을 위한 `--json`을 지원하며, 모든 명령이 `-h` / `--help`를 지원합니다. id 없이 `jlm undo`를 실행하면 최근 적용 목록이 표시되고, `jlm uninstall`은 터미널에서 먼저 확인을 요청합니다(`--yes`로 생략, 스크립트에서는 필수).
+`daemon`을 제외한 모든 명령은 기계가 읽을 수 있는 출력을 위한 `--json`을 지원하며, 모든 명령이 `-h` / `--help`를 지원하며, 해당 명령의 형식, 옵션, 키를 보여 줍니다. id 없이 `jlm undo`를 실행하면 최근 적용 목록이 표시되고, `jlm uninstall`은 터미널에서 먼저 확인을 요청합니다(`--yes`로 생략, 스크립트에서는 필수).
 
-앱이나 `jlm daemon`이 실행 중이면 `jlm review`, `jlm apply`, `jlm undo`는 그것을 통해 실행됩니다. `jlm uninstall`은 먼저 종료해야 합니다. 적용이 기록해 둔 모든 블록, 규칙 파일, 프로젝트 파일, 스킬 링크, 무시 항목(그리고 현재 규칙이 기록할 JustLikeMe의 모든 항목)을 제거하지만, JustLikeMe의 마커가 남아 있는 곳에서만 제거합니다. 이후 직접 관리하게 된 파일은 남겨 둔 항목으로 표시되며 건드리지 않습니다. macOS와 Linux에서는 앱의 로그인 항목을 제거하고, Windows에서는 이를 끄는 위치를 알려 줍니다. 그런 다음 제거한 것과 남긴 것을 출력하며, 앱 자체는 직접 휴지통으로 옮기면 됩니다.
+앱이나 `jlm daemon`이 실행 중이면 무언가를 바꾸는 모든 `jlm` 명령은 그것을 통해 실행됩니다. `jlm uninstall`은 먼저 종료해야 합니다. 적용이 기록해 둔 모든 블록, 규칙 파일, 프로젝트 파일, 스킬 링크, 무시 항목(그리고 현재 규칙이 기록할 JustLikeMe의 모든 항목)을 제거하지만, JustLikeMe의 마커가 남아 있는 곳에서만 제거합니다. 이후 직접 관리하게 된 파일은 남겨 둔 항목으로 표시되며 건드리지 않습니다. macOS와 Linux에서는 앱의 로그인 항목을 제거하고, Windows에서는 이를 끄는 위치를 알려 줍니다. 그런 다음 제거한 것과 남긴 것을 출력하며, 앱 자체는 직접 휴지통으로 옮기면 됩니다.
 
 ## 에이전트 추가
 

@@ -1,5 +1,7 @@
-import { basename } from 'node:path';
-import { bold, cyan, dim, green, plural, red, yellow } from './format.js';
+import { TYPES, bold, cyan, dim, green, plural, red, scopeWords, yellow } from './format.js';
+import { findById, shortId } from './ids.js';
+import type { Service, Status } from './service.js';
+import type { Prompt } from './tty.js';
 
 /** A suggestion as the Inbox lists it (server.ts GET /api/candidates): how many quotes back it, and the strongest one. */
 export interface Suggestion {
@@ -32,12 +34,22 @@ export interface Elsewhere {
   notFollowed: number;
 }
 
-/** The Inbox, through the running service or this process's own core. */
-export interface Inbox {
-  list(): Promise<Listing>;
-  /** Playbook titles by id, and what only the app decides. */
-  context(): Promise<{ titles: Map<string, string>; elsewhere: Elsewhere }>;
-  decide(id: string, action: Record<string, unknown>): Promise<void>;
+/** What the review reads and changes: through the running service, or this process's own core (service.ts). */
+export type ReviewService = Pick<Service, 'candidates' | 'review' | 'status'>;
+
+/** Playbook titles by id, and what only the app decides, from the status. */
+function contextOf(s: Status): { titles: Map<string, string>; elsewhere: Elsewhere } {
+  const c = s.counts;
+  return {
+    titles: new Map(s.playbooks.map((p) => [p.id, p.title])),
+    elsewhere: { covered: c.covered ?? 0, waiting: c.waiting ?? 0, playbooks: c.playbooks ?? 0, notFollowed: c.notFollowed ?? 0 },
+  };
+}
+
+/** Every decision waiting, with playbook titles and what only the app decides: what `jlm review list` shows. */
+export async function listing(svc: ReviewService): Promise<{ decisions: Decision[]; titles: Map<string, string>; elsewhere: Elsewhere }> {
+  const [l, s] = await Promise.all([svc.candidates(), svc.status()]);
+  return { decisions: decisions(l), ...contextOf(s) };
 }
 
 /**
@@ -92,21 +104,6 @@ export function decisions(l: Listing): Decision[] {
 /** A decision's suggestions, the first one leading. */
 const suggestionsOf = (d: Decision): Suggestion[] => (d.kind === 'pair' ? [d.newer, d.older] : [d.c]);
 
-/** Ids are UUIDs: the first eight characters are enough to tell them apart, and are what is shown. */
-export const shortId = (id: string): string => id.slice(0, 8);
-
-const TYPES: Record<string, string> = { rule: 'Rule', procedure: 'Procedure', environment: 'Setup', redline: 'Red line' };
-
-/** Where a rule applies, in words: projects by their folder's name (playbooks/scope.ts formats). */
-export function scopeWords(scope: string): string {
-  if (scope.startsWith('has:')) return `${scope.slice(4).split(',').join(' or ')} projects`;
-  if (scope.startsWith('project:')) {
-    const names = scope.slice(8).split('|').filter(Boolean).map((p) => basename(p.replace(/[\\/]+$/, '')) || p);
-    return names.length === 1 ? `Only ${names[0]}` : `${names[0]} + ${names.length - 1} more`;
-  }
-  return 'All projects';
-}
-
 /** One suggestion: what it is and where it applies, its text, and the quote it came from. */
 function card(c: Suggestion, titles: Map<string, string>, indent: string, ids: boolean): string {
   const type = TYPES[c.type] ?? c.type;
@@ -122,7 +119,7 @@ export function describeDecision(d: Decision, titles: Map<string, string>, ids =
     return `${yellow("These two disagree. Keep the one that's true now.")}\n${cyan('1')} ${dim('Newer')}\n${card(d.newer, titles, '  ', ids)}\n${cyan('2')} ${dim('Older')}\n${card(d.older, titles, '  ', ids)}`;
   const lines = [card(d.c, titles, '', ids)];
   if (d.c.conflictsRule) lines.unshift(yellow(`Contradicts your rule: ${d.c.conflictsRule.text}`));
-  if (d.members.length) lines.push(dim(`Combines ${plural(d.members.length, 'suggestion')} that say the same.`));
+  if (d.members.length) lines.push(dim(`Combines ${d.members.length === 1 ? '1 suggestion that says' : `${d.members.length} suggestions that say`} the same.`));
   return lines.join('\n');
 }
 
@@ -130,8 +127,8 @@ export function describeDecision(d: Decision, titles: Map<string, string>, ids =
 function elsewhereWords(e: Elsewhere): string | null {
   const parts = [
     e.playbooks && plural(e.playbooks, 'suggested playbook'),
-    e.notFollowed && plural(e.notFollowed, 'rule', 'rules') + ' your agents are not following',
-    e.covered && plural(e.covered, 'suggestion') + ' your rules already cover',
+    e.notFollowed && `${plural(e.notFollowed, 'rule')} your agents are not following`,
+    e.covered && `${plural(e.covered, 'suggestion')} your rules already cover`,
   ].filter(Boolean);
   return parts.length ? `Also in the app (jlm ui): ${parts.join(', ')}.` : null;
 }
@@ -145,20 +142,10 @@ export function describeList(ds: Decision[], titles: Map<string, string>, elsewh
   if (clashes.length) out.push(`${bold('Contradictions')}\n${clashes.map(item).join('\n\n')}`);
   if (fresh.length) out.push(`${bold('New rules')}\n${fresh.map(item).join('\n\n')}`);
   out.push(ds.length ? `${plural(ds.length, 'decision')} waiting. Run jlm review in a terminal to go through them, or jlm review accept|skip|reject <id>.` : 'Nothing to review.');
-  if (elsewhere.waiting) out.push(dim(`${plural(elsewhere.waiting, 'suggestion')} wait until you have said them more often.`));
+  if (elsewhere.waiting) out.push(dim(elsewhere.waiting === 1 ? '1 suggestion waits until you have said it more often.' : `${elsewhere.waiting} suggestions wait until you have said them more often.`));
   const more = elsewhereWords(elsewhere);
   if (more) out.push(more);
   return out.join('\n\n');
-}
-
-/** The pending suggestion an id (or the start of one) names. */
-export function findSuggestion(l: Listing, id: string): Suggestion {
-  const all = [...l.pending, ...l.waiting];
-  const exact = all.find((c) => c.id === id);
-  if (exact) return exact;
-  const hits = id.length >= 4 ? all.filter((c) => c.id.startsWith(id)) : [];
-  if (hits.length === 1) return hits[0];
-  throw new Error(hits.length ? `${id} names more than one suggestion: give more of its id` : `no suggestion waits with the id ${id} (jlm review list shows them)`);
 }
 
 /** The members a combined rule was written from (rejecting it rejects them too, as the app does). */
@@ -174,23 +161,14 @@ export const VERBS: readonly Verb[] = ['accept', 'skip', 'reject'];
 const KIND: Record<Verb, string> = { accept: 'accept', skip: 'dismiss', reject: 'reject' };
 
 /** One decision on one suggestion, from the command line. A suggestion that contradicts your rule needs the app or the interactive review. */
-export async function decideOne(inbox: Inbox, verb: Verb, id: string): Promise<Suggestion> {
-  const l = await inbox.list();
-  const c = findSuggestion(l, id);
+export async function decideOne(svc: ReviewService, verb: Verb, id: string): Promise<Suggestion> {
+  const l = await svc.candidates();
+  const c = findById([...l.pending, ...l.waiting], id, 'suggestion', 'jlm review list');
   if (verb === 'accept' && c.conflictsRule)
     throw new Error(`it contradicts your rule "${c.conflictsRule.text}": run jlm review to replace that rule or keep both`);
-  await inbox.decide(c.id, { kind: KIND[verb] });
-  if (verb === 'reject') for (const m of membersOf(l, c.id)) await inbox.decide(m.id, { kind: 'reject' });
+  await svc.review(c.id, { kind: KIND[verb] });
+  if (verb === 'reject') for (const m of membersOf(l, c.id)) await svc.review(m.id, { kind: 'reject' });
   return c;
-}
-
-/** The terminal, as the interactive review uses it (a script in tests). */
-export interface Prompt {
-  out(text: string): void;
-  /** One key from `keys`; Ctrl-C, Ctrl-D and Escape give 'q'. */
-  key(keys: string): Promise<string>;
-  /** A line of text, starting from `initial`; null when given up (Ctrl-C, Ctrl-D, empty). */
-  line(question: string, initial: string): Promise<string | null>;
 }
 
 export interface Tally {
@@ -201,9 +179,9 @@ export interface Tally {
 }
 
 /** The interactive review: each decision in turn, one key each. Returns what was decided. */
-export async function interactive(inbox: Inbox, io: Prompt): Promise<Tally> {
-  const { titles, elsewhere } = await inbox.context();
-  const queue = decisions(await inbox.list());
+export async function interactive(svc: ReviewService, io: Prompt): Promise<Tally> {
+  const { titles, elsewhere } = contextOf(await svc.status());
+  const queue = decisions(await svc.candidates());
   const tally: Tally = { accepted: 0, skipped: 0, rejected: 0, left: 0 };
   if (!queue.length) {
     io.out('Nothing to review.');
@@ -219,10 +197,10 @@ export async function interactive(inbox: Inbox, io: Prompt): Promise<Tally> {
       continue;
     }
     // Decided meanwhile (in the app, or with an earlier one here): skipped, as it is no longer asked.
-    const d = decisions(await inbox.list()).find((x) => suggestionsOf(x).map((c) => c.id).join() === suggestionsOf(queued).map((c) => c.id).join());
+    const d = decisions(await svc.candidates()).find((x) => suggestionsOf(x).map((c) => c.id).join() === suggestionsOf(queued).map((c) => c.id).join());
     if (!d) continue;
     io.out(`\n${dim(`${n + 1}/${queue.length}`)}\n${describeDecision(d, titles)}`);
-    const outcome = d.kind === 'pair' ? await askPair(d, inbox, io) : await askRule(d, inbox, io);
+    const outcome = d.kind === 'pair' ? await askPair(d, svc, io) : await askRule(d, svc, io);
     if (outcome === 'quit') {
       quit = true;
       tally.left++;
@@ -248,7 +226,7 @@ async function resolution(c: Suggestion, io: Prompt): Promise<Record<string, unk
   return k === 'r' ? { resolve: 'replace' } : k === 'k' ? { resolve: 'keep-both' } : null;
 }
 
-async function askRule(d: Extract<Decision, { kind: 'rule' }>, inbox: Inbox, io: Prompt): Promise<Outcome> {
+async function askRule(d: Extract<Decision, { kind: 'rule' }>, svc: ReviewService, io: Prompt): Promise<Outcome> {
   const keys = `${cyan('a')} accept   ${cyan('e')} edit   ${cyan('s')} not now   ${cyan('r')} reject   ${cyan('n')} next   ${cyan('q')} quit`;
   for (;;) {
     io.out(keys);
@@ -256,54 +234,54 @@ async function askRule(d: Extract<Decision, { kind: 'rule' }>, inbox: Inbox, io:
     if (k === 'q') return 'quit';
     if (k === 'n') return 'next';
     if (k === 's') {
-      await inbox.decide(d.c.id, { kind: 'dismiss' });
+      await svc.review(d.c.id, { kind: 'dismiss' });
       io.out(dim('Not now: it comes back if you keep saying it.'));
       return decided(0, 1, 0);
     }
     if (k === 'r') {
-      await inbox.decide(d.c.id, { kind: 'reject' });
-      for (const m of d.members) await inbox.decide(m.id, { kind: 'reject' });
+      await svc.review(d.c.id, { kind: 'reject' });
+      for (const m of d.members) await svc.review(m.id, { kind: 'reject' });
       io.out(red('✗ Rejected: it is never suggested again.'));
       return decided(0, 0, 1);
     }
     let text: string | null = null;
     if (k === 'e') {
       text = await io.line('Rule: ', d.c.text);
-      if (text === null) continue;
+      if (!text) continue;
     }
     const resolve = await resolution(d.c, io);
     if (!resolve) continue;
-    await inbox.decide(d.c.id, text !== null && text !== d.c.text ? { kind: 'edit', text, ...resolve } : { kind: 'accept', ...resolve });
+    await svc.review(d.c.id, text !== null && text !== d.c.text ? { kind: 'edit', text, ...resolve } : { kind: 'accept', ...resolve });
     io.out(green('✓ Accepted.'));
     return decided(1, 0, 0);
   }
 }
 
-async function askPair(d: Extract<Decision, { kind: 'pair' }>, inbox: Inbox, io: Prompt): Promise<Outcome> {
+async function askPair(d: Extract<Decision, { kind: 'pair' }>, svc: ReviewService, io: Prompt): Promise<Outcome> {
   io.out(`${cyan('1')} keep the newer   ${cyan('2')} keep the older   ${cyan('b')} keep both   ${cyan('s')} not now   ${cyan('r')} reject both   ${cyan('n')} next   ${cyan('q')} quit`);
   const k = await io.key('12bsrnq');
   if (k === 'q') return 'quit';
   if (k === 'n') return 'next';
   if (k === 's') {
-    for (const c of [d.newer, d.older]) await inbox.decide(c.id, { kind: 'dismiss' });
+    for (const c of [d.newer, d.older]) await svc.review(c.id, { kind: 'dismiss' });
     io.out(dim('Not now: they come back if you keep saying them.'));
     return decided(0, 2, 0);
   }
   if (k === 'r') {
-    for (const c of [d.newer, d.older]) await inbox.decide(c.id, { kind: 'reject' });
+    for (const c of [d.newer, d.older]) await svc.review(c.id, { kind: 'reject' });
     io.out(red('✗ Rejected both: they are never suggested again.'));
     return decided(0, 0, 2);
   }
   if (k === 'b') {
     // Once the first is a rule, the second contradicts it: keeping both is what was chosen.
-    await inbox.decide(d.newer.id, { kind: 'accept' });
-    await inbox.decide(d.older.id, { kind: 'accept', resolve: 'keep-both' });
+    await svc.review(d.newer.id, { kind: 'accept' });
+    await svc.review(d.older.id, { kind: 'accept', resolve: 'keep-both' });
     io.out(green('✓ Accepted both.'));
     return decided(2, 0, 0);
   }
   const [keep, drop] = k === '1' ? [d.newer, d.older] : [d.older, d.newer];
-  await inbox.decide(keep.id, { kind: 'accept' });
-  await inbox.decide(drop.id, { kind: 'reject' });
+  await svc.review(keep.id, { kind: 'accept' });
+  await svc.review(drop.id, { kind: 'reject' });
   io.out(green(`✓ Kept the ${k === '1' ? 'newer' : 'older'}, rejected the other.`));
   return decided(1, 0, 1);
 }

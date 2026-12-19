@@ -30,9 +30,11 @@ into the files each agent reads. There is no JustLikeMe server.
   from the official Node build named in `.node-version`): the daemon, run by the Tauri app with `--exit-with-stdin`,
   so it stops when the app does. The window opens at once on a "Starting" page; once the daemon answers, main.rs
   loads the UI with port and token in the URL fragment, which an initialization script turns into `window.__JLM__`.
-- **Review in the terminal** (`cli/src/review.ts`): `jlm review` orders the Inbox's decisions as the app does
-  (`pages/Inbox.tsx`; the UI bundle does not import core, so the grouping and order are kept in step by hand) and
-  decides them through `/api/candidates` while a service runs, through `Core` otherwise.
+- **The CLI's own screens** (`cli/src/review.ts`, `rules.ts`, `settings.ts`): `jlm review`, `rules`, `add` and
+  `config` go through the running service's API while there is one and through a `Core` of their own otherwise
+  (`cli/src/service.ts`), and ask in a terminal with menus (`cli/src/tty.ts`). `jlm review` orders the Inbox's
+  decisions as the app does (`pages/Inbox.tsx`; the UI bundle does not import core, so the grouping and order are kept
+  in step by hand). `jlm config` covers the settings the app shows, listed in `settings.ts`.
 - **Upgrades** (`cli/src/upgrade.ts`): `jlm upgrade` replaces its own npm package and restarts a background service.
   For the desktop app it posts to `/api/app-update`; the sidecar passes that to main.rs on stdout and hears back on
   stdin (`core/src/appupdate.ts`), so the app's own updater, which checks signatures, is the only thing that installs it.

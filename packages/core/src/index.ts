@@ -6,7 +6,7 @@ export { alive, startDaemon, readDaemonInfo, runningDaemon, type DaemonInfo } fr
 export { latestVersion, newer } from './latest.js';
 export type { AppUpdateState } from './appupdate.js';
 export { installQuitHandlers } from './quit.js';
-export { loadConfig } from './config.js';
+export { LANGUAGES, LEARN_EVERY, MAX_SINCE_DAYS, THEMES, loadConfig } from './config.js';
 export { detectAgents } from './runner/detect.js';
 export { LEARNERS, type Learner } from './runner/run.js';
 export { PlaybookStore } from './playbooks/store.js';
@@ -15,3 +15,4 @@ export { AGENTS } from './agents/descriptors.js';
 export { uninstall, type UninstallResult } from './apply/uninstall.js';
 export type { RunRecord } from './runs.js';
 export { jlmHome } from './paths.js';
+export { appliesTo } from './playbooks/scope.js';

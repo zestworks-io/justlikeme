@@ -105,6 +105,10 @@ scripts/test-linux.sh                                            # typecheck + t
 - Tests never touch your real agent folders or call a real model. Use a temporary `JLM_HOME`, the fixtures in
   `packages/core/test/fixtures`, and `setExec` or a fake runner for agent CLIs.
 - Results must not depend on what's installed on your machine: CI has no agent CLIs.
+- The CLI's interactive screens (`jlm review`, `rules`, `add`, `config`) are tested end to end in a pseudo-terminal:
+  `packages/cli/test/interactive.test.ts` runs the built `jlm` through `test/drive_tty.py`, which waits for text on
+  the screen and then presses keys. It needs `python3` and a POSIX system, and is skipped elsewhere (Windows). Wait for
+  a menu's last line (`q back`) before pressing keys in it: keys sent before a menu reads them are lost.
 - CI runs on macOS, Windows and Linux. Paths are where the platforms differ most: Windows has drive letters,
   backslashes and 8.3 short names (`C:\Users\RUNNER~1`), and no POSIX file modes. Compare paths after `realpath`, and
   take the platform as a parameter where behavior differs so it can be tested anywhere.

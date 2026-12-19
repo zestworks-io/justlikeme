@@ -263,7 +263,7 @@ shows everything that is sent. The rest is fixed, because JustLikeMe needs it to
 ## Command line
 
 The `jlm` command comes with `npm install -g justlikeme`. It uses the same data as the app, and while the app (or
-`jlm daemon`) is running, `review`, `apply` and `undo` go through it.
+`jlm daemon`) is running, every command that changes something goes through it, so the app shows the change at once.
 
 | Command | What it does |
 |---|---|
@@ -274,13 +274,17 @@ The `jlm` command comes with `npm install -g justlikeme`. It uses the same data 
 | `jlm learn` | Read new sessions and learn from them now (like *Run now*) |
 | `jlm review` | Go through the suggestions waiting for you in the terminal, one key each; see [Review in the terminal](#review-in-the-terminal) |
 | `jlm review list` | List them with their ids, for `jlm review accept`, `skip` or `reject <id>` |
+| `jlm rules [--here]` | Your accepted rules, to edit, hold back, send, rescope or delete; `--here`: only those that apply in this folder. See [Rules, add and settings in the terminal](#rules-add-and-settings-in-the-terminal) |
+| `jlm rules list` | List them with their ids, for `jlm rules hold`, `send` or `delete <id>` (`delete` asks first; `--yes` skips that) |
+| `jlm add "<rule>"` | Add a rule of your own, accepted at once; `--playbook`, `--type` and `--here` say where it goes |
+| `jlm config` | Your settings, to change one; `config list`, `get <setting>` and `set <setting> <value>` for scripts |
 | `jlm apply --dry-run` | Show what would be written, as a diff |
 | `jlm apply` | Write it; prints an id for `jlm undo` |
 | `jlm undo <applyId>` | Put an apply's files back; without an id, lists the recent applies |
 | `jlm upgrade [--check]` | Upgrade `jlm` with its web UI, and the desktop app if it's open; `--check` only looks. See [Upgrade](#upgrade) |
 | `jlm uninstall [--keep-data]` | Remove everything JustLikeMe wrote; asks first (`--yes` skips that); see [Uninstall](#uninstall) |
 
-Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`; `jlm --version`
+Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`, which shows that command's forms, options and keys (`jlm help <command>` too); `jlm --version`
 prints the version. An option or argument a command doesn't know stops it before it does anything. With `--json`, a
 command that can't run prints `{"error": "…"}`.
 
@@ -333,6 +337,26 @@ Suggested playbooks, rules your agents are not following, and suggestions a rule
 app; `jlm review` says when any wait there. Without a terminal (in a script, or from an agent), `jlm review` lists
 instead, and `jlm review accept|skip|reject <id>` decides one by its id or the start of it. Accepted rules reach your
 agents with the next `jlm apply`.
+
+### Rules, add and settings in the terminal
+
+In a terminal, `jlm rules`, `jlm add` and `jlm config` ask for what they need with menus: move with ↑ and ↓, choose
+with Enter, and go back with q or Escape. From a script or an agent nothing is asked: give everything on the command
+line.
+
+- **`jlm rules`** lists your accepted rules, with each one's type, playbook and scope. Choose one to edit its wording, hold it back
+  (it stays in its playbook but is not sent to your agents) or send it again, change where it applies, or delete it.
+  Deleting means learning won't suggest it again. `--here` shows only the rules that apply in the current folder (held-back ones are marked).
+- **`jlm add "Keep pull requests under 400 lines"`** adds a rule of your own, accepted at once, with no need to
+  have said it four times. It asks for the playbook and the type (rule, red line, procedure or setup), and, inside a
+  project JustLikeMe knows, whether it is for every project or only this one. From a script, `--playbook` is needed
+  (an id or a title, or the start of one); the type defaults to a rule and the scope to every project, or this project with
+  `--here`. Your agents can run it too, when you tell one to remember something.
+- **`jlm config`** lists every setting from Settings, with its value. Choose one to change it: a switch or a choice
+  from a menu, a number or text typed. `jlm config set minQuotes 3` does the same from a script; `none` empties an optional setting such as
+  `model` or `monthlyBudgetUsd`, which then goes back to its default.
+
+Added and changed rules reach your agents with the next `jlm apply`.
 
 ## Troubleshooting
 
