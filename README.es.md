@@ -47,7 +47,7 @@ jlm doctor                  # comprueba tus agentes y gh, y te dice qué instala
 jlm ui                      # abre la app: la configuración inicial y luego la primera ejecución de aprendizaje
 ```
 
-Revisa las sugerencias en la bandeja de entrada y luego pulsa Aplicar (o usa `jlm apply --dry-run` para ver antes el diff, `jlm apply` para escribirlo y `jlm undo <id>` para revertirlo).
+Revisa las sugerencias en la bandeja de entrada (o en la terminal: `jlm review`) y luego pulsa Aplicar (o usa `jlm apply --dry-run` para ver antes el diff, `jlm apply` para escribirlo y `jlm undo <id>` para revertirlo).
 
 ## Privacidad
 
@@ -114,6 +114,8 @@ jlm daemon             Ejecuta el servicio en segundo plano, pero en primer plan
 jlm status             Qué se ha aprendido y si el servicio en segundo plano está en ejecución
 jlm doctor             Comprueba tus agentes (Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Kilo Code, Cline, Antigravity) y la GitHub CLI
 jlm learn              Lee las sesiones nuevas y aprende de ellas ahora (usa tu agente, como Ejecutar ahora en la app)
+jlm review             Revisa las sugerencias pendientes: aceptar, editar, ahora no o rechazar, una tecla cada una
+jlm review list        Lístalas con sus ids (jlm review accept|skip|reject <id> decide una)
 jlm apply --dry-run    Muestra lo que se escribiría para tus agentes
 jlm apply              Lo escribe (imprime un id para `jlm undo <id>`)
 jlm undo <id>          Revierte una aplicación
@@ -124,7 +126,7 @@ jlm uninstall --keep-data   Lo mismo, pero conserva ~/.justlikeme (reglas, manua
 
 Todos los comandos salvo `daemon` aceptan `--json` para obtener una salida legible por máquinas, y todos aceptan `-h` / `--help`. `jlm undo` sin id muestra las aplicaciones recientes, y `jlm uninstall` pide confirmación en una terminal (`--yes` la omite y es obligatorio en scripts).
 
-Mientras la app o `jlm daemon` están en ejecución, `jlm apply` y `jlm undo` pasan por ellos. `jlm uninstall` requiere cerrarlos antes. Quita todos los bloques, archivos de reglas, archivos de proyecto, enlaces de skills y líneas de exclusión de git que registró una aplicación (y cualquier cosa nuestra que escribirían las reglas actuales), pero solo donde nuestro marcador sigue presente: un archivo que desde entonces has hecho tuyo se indica como dejado atrás, sin tocarlo. En macOS y Linux quita el elemento de inicio de sesión de la app; en Windows te indica dónde desactivarlo. Después muestra lo que quitó y lo que dejó, y la app en sí la mueves tú a la Papelera.
+Mientras la app o `jlm daemon` están en ejecución, `jlm review`, `jlm apply` y `jlm undo` pasan por ellos. `jlm uninstall` requiere cerrarlos antes. Quita todos los bloques, archivos de reglas, archivos de proyecto, enlaces de skills y líneas de exclusión de git que registró una aplicación (y cualquier cosa nuestra que escribirían las reglas actuales), pero solo donde nuestro marcador sigue presente: un archivo que desde entonces has hecho tuyo se indica como dejado atrás, sin tocarlo. En macOS y Linux quita el elemento de inicio de sesión de la app; en Windows te indica dónde desactivarlo. Después muestra lo que quitó y lo que dejó, y la app en sí la mueves tú a la Papelera.
 
 ## Añadir un agente
 

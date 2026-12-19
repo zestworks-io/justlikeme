@@ -286,7 +286,7 @@ describe('jlm end to end', () => {
     const r = jlm('learn');
     expect(r.all).toContain('1 new suggestion\n');
     expect(r.code).toBe(0);
-    expect(r.out).toContain('in the Inbox: jlm ui');
+    expect(r.out).toContain('waiting for you: jlm review');
     expect(r.out).not.toMatch(/distill|candidates/);
     expect(jlm('status').out).toMatch(/Inbox +1 suggestion to review/);
   });

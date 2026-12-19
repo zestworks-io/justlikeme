@@ -8,7 +8,7 @@ export const dim = paint(2);
 export const red = paint(31);
 export const green = paint(32);
 export const yellow = paint(33);
-const cyan = paint(36);
+export const cyan = paint(36);
 
 /** "1 file", "2 files". */
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
@@ -112,7 +112,7 @@ export function learnSummary(output: string): string {
       const n = Number(/^(\d+) candidates/.exec(parts[0] ?? '')?.[1] ?? 0);
       const rest = n ? parts.slice(1) : parts;
       out.push(`${n ? plural(n, 'new suggestion') : 'No new suggestions'}${rest.length ? ` (${singular(rest.join(', '))})` : ''}`);
-      if (n) out.push('The ones you have said often enough are in the Inbox: jlm ui');
+      if (n) out.push('The ones you have said often enough are waiting for you: jlm review');
     } else out.push(singular(line));
   }
   return out.join('\n');

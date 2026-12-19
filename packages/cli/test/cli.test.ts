@@ -116,8 +116,8 @@ describe('jlm', () => {
 
   it('help lists exactly the commands it has; others are unknown', { timeout: 30_000 }, () => {
     const help = jlm('--help').out;
-    const cmds = [...help.matchAll(/^  ([a-z]+)\b/gm)].map((m) => m[1]);
-    expect(cmds).toEqual(['ui', 'learn', 'apply', 'undo', 'status', 'doctor', 'daemon', 'upgrade', 'uninstall']);
+    const cmds = [...new Set([...help.matchAll(/^  ([a-z]+)\b/gm)].map((m) => m[1]))];
+    expect(cmds).toEqual(['ui', 'learn', 'review', 'apply', 'undo', 'status', 'doctor', 'daemon', 'upgrade', 'uninstall']);
     expect(jlm('help').out).toBe(help);
     expect(jlm('nope').code).toBe(2);
     expect(jlm('--version').out.trim()).toBe(JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')).version);

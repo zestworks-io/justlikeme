@@ -47,7 +47,7 @@ jlm doctor                  # エージェントと gh を確認し、インス�
 jlm ui                      # アプリを開く：オンボーディングのあと、最初の学習を実行
 ```
 
-受信トレイで提案をレビューしてから、適用します（先に差分を見るなら `jlm apply --dry-run`、書き込むなら `jlm apply`、元に戻すなら `jlm undo <id>`）。
+受信トレイ（またはターミナルで `jlm review`）で提案をレビューしてから、適用します（先に差分を見るなら `jlm apply --dry-run`、書き込むなら `jlm apply`、元に戻すなら `jlm undo <id>`）。
 
 ## プライバシー
 
@@ -114,6 +114,8 @@ jlm daemon             バックグラウンドサービスをフォアグラウ
 jlm status             学習した内容と、バックグラウンドサービスが動作中かどうか
 jlm doctor             エージェント（Claude Code、Codex、Gemini CLI、Cursor、GitHub Copilot、OpenCode、Kilo Code、Cline、Antigravity）と GitHub CLI を確認
 jlm learn              新しいセッションを読み取り、今すぐ学習する（アプリの「今すぐ実行」と同じく、エージェントを使用）
+jlm review             待っている提案を確認する：承認、編集、後で、却下をそれぞれキー 1 つで
+jlm review list        提案を ID 付きで一覧表示（jlm review accept|skip|reject <id> で 1 件ずつ決定）
 jlm apply --dry-run    エージェントに書き込まれる内容を表示
 jlm apply              書き込む（`jlm undo <id>` 用の id を表示）
 jlm undo <id>          適用を元に戻す
@@ -124,7 +126,7 @@ jlm uninstall --keep-data   同上。ただし ~/.justlikeme（ルール、プ�
 
 `daemon` 以外のコマンドは機械可読な出力用の `--json` を受け付けます。`-h` / `--help` はすべてのコマンドで使えます。id なしの `jlm undo` は最近の適用を一覧表示し、`jlm uninstall` はターミナルでは先に確認します（`--yes` で省略、スクリプトでは必須）。
 
-アプリまたは `jlm daemon` が動作している間は、`jlm apply` と `jlm undo` はそれを経由して実行されます。`jlm uninstall` は、先にそれを終了しておく必要があります。適用時に記録されたすべてのブロック、ルールファイル、プロジェクトファイル、スキルのリンク、除外設定の行（および現在のルールで書き込まれるはずの JustLikeMe のもの）を取り除きますが、JustLikeMe のマーカーが残っている場所に限ります：その後あなたが自分のものにしたファイルは、残したものとして一覧に表示され、手を加えません。macOS と Linux ではアプリのログイン項目を削除し、Windows ではそれをオフにする場所を案内します。最後に削除したものと残したものを表示します。アプリ本体はご自分でゴミ箱に移してください。
+アプリまたは `jlm daemon` が動作している間は、`jlm review`、`jlm apply`、`jlm undo` はそれを経由して実行されます。`jlm uninstall` は、先にそれを終了しておく必要があります。適用時に記録されたすべてのブロック、ルールファイル、プロジェクトファイル、スキルのリンク、除外設定の行（および現在のルールで書き込まれるはずの JustLikeMe のもの）を取り除きますが、JustLikeMe のマーカーが残っている場所に限ります：その後あなたが自分のものにしたファイルは、残したものとして一覧に表示され、手を加えません。macOS と Linux ではアプリのログイン項目を削除し、Windows ではそれをオフにする場所を案内します。最後に削除したものと残したものを表示します。アプリ本体はご自分でゴミ箱に移してください。
 
 ## エージェントを追加する
 

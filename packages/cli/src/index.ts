@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { request } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createInterface } from 'node:readline';
+import { createInterface, emitKeypressEvents } from 'node:readline';
 import {
   AGENTS, Core, LEARNERS, PlaybookStore, alive, detectAgents, getSetting, installQuitHandlers, latestVersion, listApplies, loadConfig, openDb, readDaemonInfo, runningDaemon, startDaemon, uninstall,
   type ApplyChange, type RunRecord,
@@ -11,6 +11,7 @@ import {
 } from '@justlikeme/core';
 import { parse, UsageError } from './args.js';
 import { bold, describeChange, describeUninstall, dim, green, learnSummary, plural, reasonWords, red, yellow } from './format.js';
+import { decideOne, decisions, describeList, interactive, VERBS, type Inbox, type Listing, type Prompt, type Suggestion, type Verb } from './review.js';
 import { describePart, startBackground, upgrade } from './upgrade.js';
 
 /** Set by build.mjs from package.json. */
@@ -24,6 +25,11 @@ const USAGE = `Usage: jlm <command> [options]
 Learn and apply:
   ui                  Open the app in your browser (starts the background service if needed)
   learn               Read new sessions and learn from them now, through your agent
+  review              Go through the suggestions waiting for you: accept, edit, not now or reject,
+                      one key each
+  review list         List them, with their ids
+  review accept|skip|reject <id>
+                      Decide one (skip is "Not now": it comes back if you keep saying it)
   apply [--dry-run]   Write accepted rules for your agents; --dry-run only shows the changes
   undo <applyId>      Put back the files an apply changed (without an id: lists recent applies)
 
@@ -110,6 +116,73 @@ const AGENT_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'COPILO
 function localCore(): Core {
   const db = openDb();
   return new Core({ db, store: new PlaybookStore(db), config: loadConfig() });
+}
+
+/** The Inbox through the running service (it owns the database while it runs, and tells the app), or here. */
+async function openInbox(): Promise<Inbox> {
+  const daemon = await runningDaemon();
+  if (daemon)
+    return {
+      list: () => viaDaemon<Listing>(daemon, '/api/candidates', 'GET'),
+      context: async () => contextOf(await viaDaemon<StatusLike>(daemon, '/api/status', 'GET')),
+      decide: async (id, action) => void (await viaDaemon(daemon, `/api/candidates/${encodeURIComponent(id)}`, 'POST', action)),
+    };
+  const core = localCore();
+  const slim = ({ evidenceIds, ...c }: Omit<Suggestion, 'evidenceCount'> & { evidenceIds: string[] }): Suggestion => ({ ...c, evidenceCount: evidenceIds.length });
+  return {
+    list: async () => {
+      const { pending, waiting, conflicts } = core.candidates({ quotes: true });
+      return { pending: pending.map(slim), waiting: waiting.map(slim), conflicts: conflicts as [string, string][] };
+    },
+    context: async () => contextOf(await core.status()),
+    decide: async (id, action) => void core.review(id, action as never),
+  };
+}
+
+type StatusLike = { playbooks: { id: string; title: string }[]; counts: { covered?: number; waiting?: number; playbooks?: number; notFollowed?: number } };
+const contextOf = (s: StatusLike) => ({
+  titles: new Map(s.playbooks.map((p) => [p.id, p.title])),
+  elsewhere: { covered: s.counts.covered ?? 0, waiting: s.counts.waiting ?? 0, playbooks: s.counts.playbooks ?? 0, notFollowed: s.counts.notFollowed ?? 0 },
+});
+
+/** The terminal for the interactive review: single keys in raw mode, and a line editor for edits. */
+function terminalPrompt(): Prompt {
+  const input = process.stdin;
+  emitKeypressEvents(input);
+  return {
+    out: (text) => void process.stdout.write(`${text}\n`),
+    key: (keys) =>
+      new Promise((resolve) => {
+        input.setRawMode(true);
+        input.resume();
+        const onKey = (str: string | undefined, k: { name?: string; ctrl?: boolean } | undefined) => {
+          const quit = k?.name === 'escape' || (k?.ctrl && (k.name === 'c' || k.name === 'd'));
+          const c = (str ?? '').toLowerCase();
+          if (!quit && !(c.length === 1 && keys.includes(c))) return;
+          input.off('keypress', onKey);
+          input.setRawMode(false);
+          input.pause();
+          resolve(quit ? 'q' : c);
+        };
+        input.on('keypress', onKey);
+      }),
+    line: (question, initial) =>
+      new Promise((resolve) => {
+        const rl = createInterface({ input, output: process.stdout });
+        let answer: string | null = null;
+        rl.once('close', () => {
+          input.pause();
+          resolve(answer?.trim() ? answer.trim() : null);
+        });
+        // Without a listener, Ctrl-C would only pause the line and leave the review waiting.
+        rl.once('SIGINT', () => rl.close());
+        rl.question(question, (a) => {
+          answer = a;
+          rl.close();
+        });
+        rl.write(initial);
+      }),
+  };
 }
 
 /** Opens a link in the browser; false when there is nothing to open it with (a server, a container). */
@@ -230,7 +303,7 @@ async function main(argv: string[]): Promise<number> {
       print(
         table([
           ['Rules', `${c.rules}${c.unapplied ? ` (${c.unapplied} not applied yet: jlm apply)` : ''}`],
-          ['Inbox', c.pending ? `${plural(c.pending, 'suggestion')} to review (jlm ui)` : 'nothing to review'],
+          ['Inbox', c.pending ? `${plural(c.pending, 'suggestion')} to review (jlm review)` : 'nothing to review'],
           ['Quotes', `${c.evidence} from your sessions`],
           ['Service', daemon ? `running on port ${daemon.port}` : stuck && alive(stuck.pid) ? `not answering (pid ${stuck.pid})` : 'not running'],
           ...(s.onboarded ? [] : [['Setup', 'not finished: jlm ui'] as [string, string]]),
@@ -258,6 +331,29 @@ async function main(argv: string[]): Promise<number> {
       else if (run.error) process.stderr.write(`jlm: ${learnFailure(run.error)}\n`);
       else print(learnSummary(run.output ?? ''), false);
       return run.status === 'failed' ? 1 : 0;
+    }
+    case 'review': {
+      const [verb, id] = args;
+      const inbox = await openInbox();
+      if (verb && verb !== 'list') {
+        if (!(VERBS as readonly string[]).includes(verb)) throw new UsageError(`review: unknown action ${verb} (list, accept, skip or reject)`);
+        if (!id) throw new UsageError(`review ${verb} needs a suggestion id (jlm review list shows them)`);
+        const c = await decideOne(inbox, verb as Verb, id);
+        const done = { accept: 'Accepted', skip: 'Not now', reject: 'Rejected' }[verb as Verb];
+        print(json ? { ok: true, id: c.id, decision: verb } : `${done}: ${c.text}${verb === 'accept' ? '\nIt reaches your agents when you apply: jlm apply' : ''}`, json);
+        return 0;
+      }
+      if (id) throw new UsageError(`review: unexpected argument ${id}`);
+      // Listed when asked, or when nobody is there to press keys (a pipe, a script, an agent).
+      if (verb === 'list' || json || !process.stdin.isTTY || !process.stdout.isTTY) {
+        const [l, { titles, elsewhere }] = await Promise.all([inbox.list(), inbox.context()]);
+        const ds = decisions(l);
+        if (json) return print({ decisions: ds, ...elsewhere }, true), 0;
+        print(describeList(ds, titles, elsewhere), false);
+        return 0;
+      }
+      await interactive(inbox, terminalPrompt());
+      return 0;
     }
     case 'apply': {
       // While the service runs it does the apply (one at a time, its database); otherwise it is done here.

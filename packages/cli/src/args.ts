@@ -7,6 +7,7 @@ export const COMMANDS = {
   status: { options: ['json'], args: 0 },
   doctor: { options: ['json'], args: 0 },
   learn: { options: ['json'], args: 0 },
+  review: { options: ['json'], args: 2 },
   apply: { options: ['dry-run', 'json'], args: 0 },
   undo: { options: ['json'], args: 1 },
   upgrade: { options: ['check', 'json'], args: 0 },

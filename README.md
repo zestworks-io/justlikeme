@@ -47,7 +47,7 @@ jlm doctor                  # checks your agents and gh, and says what to instal
 jlm ui                      # opens the app: onboarding, then the first learning run
 ```
 
-Review the suggestions in the Inbox, then Apply (or `jlm apply --dry-run` to see the diff first, `jlm apply` to write it, `jlm undo <id>` to revert).
+Review the suggestions in the Inbox (or in the terminal: `jlm review`), then Apply (or `jlm apply --dry-run` to see the diff first, `jlm apply` to write it, `jlm undo <id>` to revert).
 
 ## Privacy
 
@@ -114,6 +114,8 @@ jlm daemon             Run the background service in the foreground
 jlm status             What was learned, and whether the background service is running
 jlm doctor             Check your agents (Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Kilo Code, Cline, Antigravity) and the GitHub CLI
 jlm learn              Read new sessions and learn from them now (uses your agent, like Run now in the app)
+jlm review             Go through the suggestions waiting for you: accept, edit, not now or reject, one key each
+jlm review list        List them with their ids (jlm review accept|skip|reject <id> decides one)
 jlm apply --dry-run    Show what would be written to your agents
 jlm apply              Write it (prints an id for `jlm undo <id>`)
 jlm undo <id>          Revert an apply
@@ -124,7 +126,7 @@ jlm uninstall --keep-data   The same, but keep ~/.justlikeme (rules, playbooks, 
 
 Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`. `jlm undo` without an id lists recent applies, and `jlm uninstall` asks first in a terminal (`--yes` skips that, and scripts need it).
 
-While the app or `jlm daemon` runs, `jlm apply` and `jlm undo` go through it. `jlm uninstall` needs it quit first. It takes out every block, rule file, project file, skill link and ignore line an apply recorded (and anything of ours the current rules would write), but only where our marker is still there: a file you have since made your own is listed as left behind, not touched. On macOS and Linux it removes the app's login item; on Windows it tells you where to turn that off. Then it prints what it removed and what it left, and the app itself you move to the Trash.
+While the app or `jlm daemon` runs, `jlm review`, `jlm apply` and `jlm undo` go through it. `jlm uninstall` needs it quit first. It takes out every block, rule file, project file, skill link and ignore line an apply recorded (and anything of ours the current rules would write), but only where our marker is still there: a file you have since made your own is listed as left behind, not touched. On macOS and Linux it removes the app's login item; on Windows it tells you where to turn that off. Then it prints what it removed and what it left, and the app itself you move to the Trash.
 
 ## Add an agent
 

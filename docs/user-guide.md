@@ -263,7 +263,7 @@ shows everything that is sent. The rest is fixed, because JustLikeMe needs it to
 ## Command line
 
 The `jlm` command comes with `npm install -g justlikeme`. It uses the same data as the app, and while the app (or
-`jlm daemon`) is running, `apply` and `undo` go through it.
+`jlm daemon`) is running, `review`, `apply` and `undo` go through it.
 
 | Command | What it does |
 |---|---|
@@ -272,6 +272,8 @@ The `jlm` command comes with `npm install -g justlikeme`. It uses the same data 
 | `jlm status` | What was learned, and whether the background service is running |
 | `jlm doctor` | Check your agents and the GitHub CLI, and say what to install or sign in to |
 | `jlm learn` | Read new sessions and learn from them now (like *Run now*) |
+| `jlm review` | Go through the suggestions waiting for you in the terminal, one key each; see [Review in the terminal](#review-in-the-terminal) |
+| `jlm review list` | List them with their ids, for `jlm review accept`, `skip` or `reject <id>` |
 | `jlm apply --dry-run` | Show what would be written, as a diff |
 | `jlm apply` | Write it; prints an id for `jlm undo` |
 | `jlm undo <applyId>` | Put an apply's files back; without an id, lists the recent applies |
@@ -288,7 +290,7 @@ that left files, a learning run that failed, or `doctor` finding no agent ready 
 ```sh
 $ jlm status
 Rules    15 (2 not applied yet: jlm apply)
-Inbox    1 suggestion to review (jlm ui)
+Inbox    1 suggestion to review (jlm review)
 Quotes   22 from your sessions
 Service  running on port 65272
 
@@ -302,6 +304,35 @@ $ jlm apply --dry-run
 
 1 file would change. Nothing was written: run jlm apply to write it.
 ```
+
+### Review in the terminal
+
+`jlm review` asks the Inbox's decisions one at a time, in the same order as the app: suggestions that disagree, ones
+that contradict a rule you accepted, then new rules, red lines first. Each shows its type, playbook, scope, how many
+quotes back it and the strongest one.
+
+```
+$ jlm review
+3 decisions waiting. One key each; q stops, and the rest wait for next time.
+
+1/3
+Red line · Work style · All projects · 4 quotes
+Never push to the remote without explicit approval.
+"don't push until I say so, I want to look at the diff first"
+a accept   e edit   s not now   r reject   n next   q quit
+✓ Accepted.
+```
+
+- **a** accepts it, and **e** lets you edit the wording first (Enter saves, Ctrl-C goes back).
+- **s** is *Not now*: it leaves the Inbox and comes back if you keep saying it. **r** rejects it for good.
+- **n** leaves it for next time, and **q** (or Ctrl-C) stops.
+- Accepting one that contradicts your rule asks whether to **replace** that rule or **keep both**. For two
+  suggestions that disagree, **1** keeps the newer, **2** the older, **b** both.
+
+Suggested playbooks, rules your agents are not following, and suggestions a rule already covers are decided in the
+app; `jlm review` says when any wait there. Without a terminal (in a script, or from an agent), `jlm review` lists
+instead, and `jlm review accept|skip|reject <id>` decides one by its id or the start of it. Accepted rules reach your
+agents with the next `jlm apply`.
 
 ## Troubleshooting
 
