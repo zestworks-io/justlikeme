@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openDb, PlaybookStore, type Rule } from '@justlikeme/core';
 import { addRule, browseRules } from '../src/rules.js';
@@ -12,7 +12,10 @@ import { script } from './script.js';
 const rule = (id: string, o: Partial<HeldRule> = {}): HeldRule => ({ id, domain: 'workstyle', type: 'rule', scope: 'global', text: `text ${id}`, evidenceIds: [], confidence: 1, updatedAt: 'x', ...o });
 
 /** A service in memory that records every change. */
-function memoryService(rules: HeldRule[], repos = [{ root: '/code/shop', name: 'shop' }]) {
+/** A repo's folder, written as this platform writes it (repoAt compares folders by its separator). */
+const SHOP = join(sep, 'code', 'shop');
+
+function memoryService(rules: HeldRule[], repos = [{ root: SHOP, name: 'shop' }]) {
   const calls: unknown[][] = [];
   let config = { minQuotes: 4, review: 'manual', model: 'opus', agents: { claude: { learn: true, rules: true } } } as unknown as Config;
   const svc: Partial<Service> = {
@@ -38,12 +41,12 @@ function memoryService(rules: HeldRule[], repos = [{ root: '/code/shop', name: '
 describe('jlm rules, in a terminal', () => {
   it('opens a rule and edits, holds, rescopes and deletes it; Back and q change nothing', async () => {
     const { svc, calls } = memoryService([rule('a'), rule('b', { held: true })]);
-    const io = script(['y'], ['new words'], ['a', 'edit', 'b', 'send', 'a', 'scope', 'project:/code/shop', 'a', 'back', 'a', 'delete', null]);
+    const io = script(['y'], ['new words'], ['a', 'edit', 'b', 'send', 'a', 'scope', `project:${SHOP}`, 'a', 'back', 'a', 'delete', null]);
     await browseRules(svc, io);
     expect(calls).toEqual([
       ['edit', 'a', { text: 'new words' }],
       ['hold', 'b', false],
-      ['edit', 'a', { scope: 'project:/code/shop' }],
+      ['edit', 'a', { scope: `project:${SHOP}` }],
       ['delete', 'a'],
     ]);
     expect(io.menus[0]).toBe('Your rules (2)');
@@ -60,10 +63,10 @@ describe('jlm rules, in a terminal', () => {
 describe('jlm add', () => {
   it('asks for what is missing: the words, the playbook, the type, and where it applies inside a known project', async () => {
     const { svc, calls } = memoryService([]);
-    const io = script([], ['Keep pull requests small'], ['release', 'redline', 'project:/code/shop']);
-    const r = await addRule(svc, io, { here: false, cwd: '/code/shop/src' });
+    const io = script([], ['Keep pull requests small'], ['release', 'redline', `project:${SHOP}`]);
+    const r = await addRule(svc, io, { here: false, cwd: join(SHOP, 'src') });
     expect(io.menus).toEqual(['Playbook', 'Type', 'Applies to']);
-    expect(calls).toEqual([['add', { domain: 'release', type: 'redline', text: 'Keep pull requests small', scope: 'project:/code/shop' }]]);
+    expect(calls).toEqual([['add', { domain: 'release', type: 'redline', text: 'Keep pull requests small', scope: `project:${SHOP}` }]]);
     expect(r?.playbook).toBe('Release');
   });
 
@@ -71,16 +74,16 @@ describe('jlm add', () => {
     const { svc, calls } = memoryService([]);
     expect(await addRule(svc, script([], ['']), { here: false, cwd: '/' })).toBeNull();
     expect(await addRule(svc, script([], ['Ship it'], [null]), { here: false, cwd: '/' })).toBeNull();
-    expect(await addRule(svc, script([], ['Ship it'], ['release', 'rule', null]), { here: false, cwd: '/code/shop' })).toBeNull();
+    expect(await addRule(svc, script([], ['Ship it'], ['release', 'rule', null]), { here: false, cwd: SHOP })).toBeNull();
     expect(calls).toEqual([]);
   });
 
   it('asks nothing given everything; from a script the playbook is needed, and the rest defaults', async () => {
     const { svc, calls } = memoryService([]);
     const io = script([], [], []);
-    await addRule(svc, io, { text: 'Ship it', playbook: 'Work', type: 'setup', here: true, cwd: '/code/shop' });
-    expect(calls.at(-1)).toEqual(['add', { domain: 'workstyle', type: 'environment', text: 'Ship it', scope: 'project:/code/shop' }]);
-    await addRule(svc, null, { text: 'Ship it', playbook: 'release', here: false, cwd: '/code/shop' });
+    await addRule(svc, io, { text: 'Ship it', playbook: 'Work', type: 'setup', here: true, cwd: SHOP });
+    expect(calls.at(-1)).toEqual(['add', { domain: 'workstyle', type: 'environment', text: 'Ship it', scope: `project:${SHOP}` }]);
+    await addRule(svc, null, { text: 'Ship it', playbook: 'release', here: false, cwd: SHOP });
     expect(calls.at(-1)).toEqual(['add', { domain: 'release', type: 'rule', text: 'Ship it', scope: 'global' }]);
     await expect(addRule(svc, null, { text: 'Ship it', here: false, cwd: '/' })).rejects.toThrow('add needs --playbook: workstyle (Work style), release (Release)');
     await expect(addRule(svc, null, { text: 'Ship it', playbook: 'release', type: 'law', here: false, cwd: '/' })).rejects.toThrow('use rule, procedure, setup or redline');

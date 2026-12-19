@@ -45,10 +45,21 @@ function launch() {
   };
   return { home, env, quitFile: env.JLM_SMOKE_QUIT_FILE };
 }
+/** When the app was started: each line of its output is stamped with the time since, to see where a slow quit waits. */
+let t0 = 0;
+const since = () => `+${Date.now() - t0} ms`;
 const start = (env) => {
   log = '';
+  t0 = Date.now();
   proc = spawn(exe, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  for (const s of [proc.stdout, proc.stderr]) s.on('data', (b) => (log += b));
+  for (const s of [proc.stdout, proc.stderr]) {
+    let partial = '';
+    s.on('data', (b) => {
+      const lines = (partial + b).split('\n');
+      partial = lines.pop();
+      for (const l of lines) log += `[${since()}] ${l}\n`;
+    });
+  }
   const exited = new Promise((r) => proc.on('exit', () => r(Date.now())));
   return { proc, exited };
 };
@@ -89,8 +100,9 @@ const within = (p, ms) => Promise.race([p, sleep(ms).then(() => undefined)]);
   console.log('[quit] NODE_OPTIONS ignored by the sidecar');
   const quitAt = Date.now();
   writeFileSync(quitFile, '');
+  const asked = since();
   const appExit = await within(exited, 8000);
-  if (!appExit) fail('the app did not exit within 8 s of Quit');
+  if (!appExit) fail(`the app did not exit within 8 s of Quit (asked at ${asked})`);
   if (alive(info.pid)) fail(`sidecar ${info.pid} still running after the app quit`);
   if (existsSync(join(env.JLM_HOME, 'daemon.json'))) fail(`[quit] daemon.json left behind ${appExit - quitAt} ms after Quit: the sidecar did not stop gracefully`);
   console.log(`[quit] sidecar stopped gracefully, app exited ${appExit - quitAt} ms after Quit`);
