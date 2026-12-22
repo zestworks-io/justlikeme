@@ -144,6 +144,64 @@ describe('Onboarding AgentCheck', () => {
 describe('Activity', () => {
   const run = (over: object) => ({ playbookVersions: {}, status: 'done', ...over });
   const learnLog = 'scan: 1 new sessions, 0 review comments\ndistill: 3 candidates, 0 dropped';
+  const rule = (text: string, over: object = {}) => ({ id: text, domain: 'release', type: 'rule', scope: 'global', text, ...over });
+
+  it('shows the rules a run learned: the first ones on its row, all of them in its panel, with those that gained evidence', async () => {
+    const learned = { new: [rule('Bump the version first'), rule('Thank users in the notes'), rule('Build with the project scripts'), rule('Never push without approval', { type: 'redline' })], more: [rule('Keep release notes concise')] };
+    // Three were found and one more came of combining: the log's count is not what reached the inbox.
+    responses['/api/runs'] = [run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', output: learnLog, learned })];
+    responses['/api/runs/r1'] = { now: { 'Bump the version first': { state: 'accepted', domain: 'release' }, 'Thank users in the notes': { state: 'waiting' }, 'Never push without approval': { state: 'rejected' } } };
+    const onOpenInbox = vi.fn();
+    const onOpenPlaybook = vi.fn();
+    render(<Runs onOpenInbox={onOpenInbox} onOpenPlaybook={onOpenPlaybook} />);
+    const row = await screen.findByRole('button', { name: /Learning/ });
+    expect(row.textContent).toContain('Read 1 new session · 4 new rules for your inbox');
+    expect([...row.querySelectorAll('.arow-rule:not(.more)')].map((x) => x.textContent)).toEqual(['Bump the version first', 'Thank users in the notes', 'Build with the project scripts']);
+    expect(row.textContent).toContain('1 more');
+    fireEvent.click(row);
+    const panel = await screen.findByRole('dialog', { name: 'Run' });
+    const fresh = within(panel).getByRole('region', { name: 'New rules' });
+    expect(within(fresh).getAllByRole('listitem')).toHaveLength(4);
+    expect(within(fresh).getByText('Never push without approval')).toBeTruthy();
+    // What became of each since, with a way to it.
+    fireEvent.click(await within(fresh).findByRole('button', { name: 'Waiting for more evidence' }));
+    expect(onOpenInbox).toHaveBeenCalledWith('Thank users in the notes');
+    fireEvent.click(within(fresh).getByRole('button', { name: 'Accepted' }));
+    expect(onOpenPlaybook).toHaveBeenCalledWith('release');
+    expect(within(fresh).getByText('Rejected')).toBeTruthy();
+    expect(within(within(panel).getByRole('region', { name: 'More evidence found' })).getByText('Keep release notes concise')).toBeTruthy();
+  });
+
+  it('says what learning started from the app found, though its log has no reading in it', async () => {
+    responses['/api/runs'] = [run({ id: 'r1', task: 'learn', manual: true, startedAt: '2026-11-23T10:00:00Z', output: 'distill: 2 candidates, 0 dropped', learned: { new: [], more: [] } })];
+    render(<Runs />);
+    expect(await screen.findByText('No new rules')).toBeTruthy();
+  });
+
+  it('says what did not finish, and shows contradictions and playbooks to decide', async () => {
+    const output = `scan: 1 new sessions, 0 review comments (GitHub fetch failed: timeout)\ndistill: 0 candidates\ndedupe skipped: all: timeout\n2 messages set aside after failing twice\n`;
+    const learned = { new: [], more: [], clashes: [{ id: 'c1', text: 'Use tabs', againstId: 'c2', against: 'Use spaces' }], playbooks: [{ id: 'p1', title: 'Payments' }] };
+    responses['/api/runs'] = [run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', output, learned }), run({ id: 'r2', task: 'learn', startedAt: '2026-11-23T09:00:00Z', output: learnLog })];
+    responses['/api/runs/r1'] = { now: { c1: { state: 'inbox' }, p1: { state: 'inbox' } } };
+    render(<Runs />);
+    const [row] = await screen.findAllByRole('button', { name: /Learning/ });
+    expect(document.querySelectorAll('.arow-problem')).toHaveLength(1);
+    fireEvent.click(row);
+    const panel = await screen.findByRole('dialog', { name: 'Run' });
+    expect([...panel.querySelectorAll('.run-problems p')].map((x) => x.textContent)).toEqual([
+      "Couldn't read GitHub review comments. The next run tries again.", '2 messages set aside after failing twice.', "Combining similar rules didn't finish. The next run tries again.",
+    ]);
+    expect(within(within(panel).getByRole('region', { name: 'Contradictions' })).getByText('Use spaces')).toBeTruthy();
+    expect(within(panel).getByText('Payments')).toBeTruthy();
+    expect(await within(panel).findAllByRole('button', { name: 'In your Inbox' })).toHaveLength(2);
+  });
+
+  it('names the rules a run only found more evidence for', async () => {
+    responses['/api/runs'] = [run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', output: 'scan: 0 new sessions, 0 review comments\ndistill: 2 candidates', learned: { new: [], more: [rule('Keep release notes concise')] } })];
+    render(<Runs />);
+    expect(await screen.findByText('More evidence for 1 rule')).toBeTruthy();
+    expect(document.querySelector('.arow-rule')?.textContent).toBe('Keep release notes concise');
+  });
 
   it('lists runs by day, each named in words, and opens one in a panel with its log', async () => {
     responses['/api/runs'] = [run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', output: learnLog })];
@@ -191,7 +249,7 @@ describe('Activity', () => {
     const learn = screen.getByRole('group', { name: 'Learning' });
     expect(learn.textContent).toContain('Every hour');
     // Run now says what the run found, from its log.
-    responses['POST /api/jobs/learn/run'] = { id: 'r1', task: 'learn', status: 'done', output: 'scan: 2 new sessions\ndistill: 3 candidates, 0 dropped\n' };
+    responses['POST /api/jobs/learn/run'] = { id: 'r1', task: 'learn', status: 'done', learned: { new: [rule('a'), rule('b'), rule('c')], more: [] } };
     fireEvent.click(within(learn).getByRole('button', { name: 'Run now' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/jobs/learn/run')).toBe(true));
     expect(await within(learn).findByText('Done: 3 suggestions found.')).toBeTruthy();

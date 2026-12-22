@@ -27,6 +27,20 @@ async function accept(id: string, rest: object[]) {
 }
 
 describe('Inbox: ten at a time', () => {
+  it('opens on the suggestion a link names, though it is not in the batch or its group starts folded', async () => {
+    serve(many(13));
+    const { unmount } = render(<Inbox target="n13" status={null} refreshStatus={() => {}} />);
+    await screen.findByRole('region', { name: 'Inbox items' });
+    expect(rows()).toHaveLength(11);
+    await waitFor(() => expect(list().querySelector('[aria-current]')?.getAttribute('data-key')).toBe('n13'));
+    // The batch itself is as it was.
+    expect(screen.getByText('0 of 10 decided')).toBeTruthy();
+    unmount();
+    responses['/api/candidates'] = { pending: many(2), waiting: [c('w1', 0.4)], conflicts: [] };
+    render(<Inbox target="w1" status={null} refreshStatus={() => {}} />);
+    await waitFor(() => expect(document.querySelector('[data-key="w1"]')?.getAttribute('aria-current')).toBeTruthy());
+  });
+
   it('asks the ten most important of a long Inbox; what arrives meanwhile waits; then done, next, or done for now', async () => {
     let pending = many(13);
     serve(pending);

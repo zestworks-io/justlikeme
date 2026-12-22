@@ -63,8 +63,9 @@ async function loadHealth(): Promise<{ unfollowed: { r: Rule; nf: NotFollowed }[
  * New rules can be decided from the list itself (tick several, hover, or A / R), so the short ones need no click.
  * Rules your agents don't follow, and rules gone stale, are decided here too. Accepted rules reach the agents only on
  * Apply: while some have not, a reminder offers it here (the status's counts, in rules), and the done screens lead with it.
+ * `target`: the suggestion to open on (a link from Activity), listed even when it is not in the batch.
  */
-export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApply = () => {} }: { status: Status | null; refreshStatus: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void }) {
+export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, onOpenApply = () => {} }: { target?: string; status: Status | null; refreshStatus: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void }) {
   const [cands, setCands] = useState<{ pending: Candidate[]; waiting?: Candidate[]; conflicts: [string, string][]; dismissed?: Candidate[] } | null>(null);
   const { cfg, put } = useConfig();
   /** The "Decide for me" button: asking, then the outcome of the pass. */
@@ -82,11 +83,12 @@ export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApp
   const [loadError, setLoadError] = useState<string | null>(null);
   /** The selected row, and on a narrow window whether its detail has the screen. */
   const [sel, setSel] = useState<string | null>(null);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(!!target);
   /** On a wide window the detail pane can be closed for a full-width list; selecting a row opens it again. */
   /** The keyboard shortcuts, listed under the bar (the button beside the view switch, or ?). */
   const [keysOpen, setKeysOpen] = useState(false);
   const [paneClosed, setPaneClosed] = useState(() => {
+    if (target) return false;
     try {
       return localStorage.getItem('jlm-inbox-pane') === 'closed';
     } catch {
@@ -194,7 +196,6 @@ export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApp
   const queued = decisions - inBatch.size;
   // An Inbox of ten or fewer is listed as it is; once more than ten wait, batches go on until it is empty.
   const batchMode = !showAll && (decisions > BATCH || batch.keys !== null);
-  const batchDone = batchMode && batch.keys !== null && !inBatch.size && decisions > 0;
   useEffect(() => {
     if (!cands) return;
     if (showAll || !decisions) setBatch({ keys: null, left: null, quietAt: null, resting: false });
@@ -221,12 +222,16 @@ export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApp
     { id: 'waiting', section: 'waiting' as const, title: t('Waiting for more evidence'), items: waiting.map(rule('waiting')) },
     { id: 'skipped', section: 'skipped' as const, title: t('Skipped'), items: (cands?.dismissed ?? []).map((c): Item => ({ key: `sk:${c.id}`, kind: 'skipped', c })) },
   ].filter((g) => g.items.length);
+  const targetIs = (i: Item) => (i.kind === 'pair' ? i.newer.id === target || i.older.id === target : i.kind === 'playbook' ? i.s.id === target : i.kind === 'rule' && i.c.id === target);
+  const targetGroup = target ? allGroups.find((g) => g.items.some(targetIs)) : undefined;
+  const targetKey = targetGroup?.items.find(targetIs)?.key;
+  const batchDone = batchMode && batch.keys !== null && !inBatch.size && decisions > 0 && !targetKey;
   // In a batch only its decisions are listed. What only adds quotes, may be stale or waits for more evidence stays
   // below them, folded, as it is no decision of the batch's.
   const isDecision = (g: Group) => g.section === 'playbooks' || g.section === 'clash' || g.section === 'unfollowed' || g.section === 'new';
   const byCategory = !batchMode
     ? allGroups
-    : allGroups.map((g) => (isDecision(g) ? { ...g, items: g.items.filter((i) => inBatch.has(i.key)) } : g)).filter((g) => g.items.length);
+    : allGroups.map((g) => (isDecision(g) ? { ...g, items: g.items.filter((i) => inBatch.has(i.key) || i.key === targetKey) } : g)).filter((g) => g.items.length);
   // Newest first: the decisions under day headings; what only adds quotes, may be stale or waits stays below, folded.
   const groups: Group[] =
     view === 'category'
@@ -241,7 +246,7 @@ export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApp
   const newCount = groups.filter((g) => g.section === 'new').reduce((n, g) => n + g.items.length, 0);
   // What waits for more evidence and what may be stale start folded, and so does what is already covered while
   // anything else is left.
-  const folded = foldedSet ?? new Set(['waiting', 'stale', 'skipped', ...(decisions || suggested.length ? ['covered'] : [])]);
+  const folded = foldedSet ?? new Set(['waiting', 'stale', 'skipped', ...(decisions || suggested.length ? ['covered'] : [])].filter((id) => id !== targetGroup?.id));
   // Rows that can be selected: those in open groups.
   const order = groups.filter((g) => !folded.has(g.id)).flatMap((g) => g.items);
   // Red lines among what waits on you, pairs that disagree included (a covered one is already a rule you accepted).
@@ -249,7 +254,7 @@ export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApp
 
   // The selection follows the list: a decided row is replaced by the one now in its place; the first decision is
   // selected to start with.
-  const current = order.find((i) => i.key === sel) ?? order[Math.min(lastAt.current, order.length - 1)] ?? null;
+  const current = order.find((i) => i.key === sel) ?? order.find((i) => i.key === targetKey) ?? order[Math.min(lastAt.current, order.length - 1)] ?? null;
   // After every render, on purpose (no dependency list): the list can change under the selection at any time. It
   // settles, as it sets the selection only when it differs.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -258,6 +263,12 @@ export function Inbox({ status, refreshStatus, onOpenLearningSettings, onOpenApp
     if (current && current.key !== sel) setSel((s) => (s === sel ? current.key : s));
     if (current) lastAt.current = order.indexOf(current);
   });
+
+  useEffect(() => {
+    if (!targetKey) return;
+    const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-key]') ?? [];
+    [...rows].find((el) => el.dataset.key === targetKey)?.scrollIntoView?.({ block: 'center' });
+  }, [targetKey]);
 
   // Keys pressed with nothing focused (the Inbox just opened, or after a click on empty space) go to the list too.
   // Not while a dialog is open, and the arrows keep scrolling the page.

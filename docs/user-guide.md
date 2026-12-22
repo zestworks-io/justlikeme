@@ -192,9 +192,12 @@ selected agent you see:
 
 ![Activity: learning runs by day, what each read and found, and the tokens it used](images/activity.png)
 
-Activity lists everything JustLikeMe did with your agent: each learning run, with what it read, how many rules it
-found, how long it took and the tokens it used. A run with nothing new to read calls no model and uses no tokens.
-Open a run to see its details, search runs, or show only failed ones. **Schedule** lists every scheduled job, each
+Activity lists everything JustLikeMe did with your agent: each learning run, with what it read, the rules it found,
+how long it took and the tokens it used. A run with nothing new to read calls no model and uses no tokens. A
+line in amber says when part of a run didn't finish; the next one tries that part again. Open a run to read
+everything it found, as it read when the run ended: contradictions, suggested playbooks, new rules, and the rules you
+have that it found more evidence for. Each says what became of it since, with a link to it in your Inbox or playbook.
+Search runs, by a rule's words too, or show only failed ones. **Schedule** lists every scheduled job, each
 with **Run now**.
 
 ## Sessions: search, and leave things out

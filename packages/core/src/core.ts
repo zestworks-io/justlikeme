@@ -12,6 +12,7 @@ import { combineAgain, combiningTemplate, dedupe } from './distill/dedupe.js';
 import { expireCandidates, extract, isWaiting, knownProjects, listCandidates, pruneCandidates, readAnswer, rejectedTexts, settleFailures, type FailedBatch, type StoredCandidate } from './distill/extract.js';
 import { buildExtractionPrompt, CANDIDATES_SCHEMA, readingTemplate, type KnownRule } from './distill/prompt.js';
 import { describePrompts, sayWith, withDraft, type PromptView } from './distill/prompts.js';
+import { learnedNow, learnedSince, snapshot, type Clash, type Learned, type LearnedNow } from './distill/learned.js';
 import { pool } from './distill/pool.js';
 import { needsReview, notTheirWords } from './distill/validate.js';
 import { ownWords } from './pasted.js';
@@ -35,7 +36,7 @@ import type { PlaybookStore } from './playbooks/store.js';
 import { detectGh, detectLocalAgents, type AgentStatus, type AgentStatuses } from './runner/detect.js';
 import { pathReady } from './shellpath.js';
 import { READ_MODEL, runAgent, type RunError } from './runner/run.js';
-import { getRun, listRuns, monthStart, pruneRuns, runSummary, spentSince, type RunFilter, type RunRecord, startRun, finishRun, syntheticRun } from './runs.js';
+import { forgetLearned, getRun, listRuns, monthStart, pruneRuns, runSummary, spentSince, type RunFilter, type RunRecord, startRun, finishRun, syntheticRun } from './runs.js';
 import { Scheduler } from './scheduler.js';
 import { agentKey, allSources, sourceOf } from './sources/index.js';
 import { backfillEditedFiles } from './backfill.js';
@@ -127,6 +128,8 @@ export interface DistillResult {
   expired?: number;
   /** This month's learning budget was used up: the run stopped (or never started) calling the model. */
   budgetReached?: boolean;
+  /** The rules, contradictions and playbooks this run found, and the rules it found more quotes for. */
+  learned?: Learned;
 }
 
 export interface CoreOptions {
@@ -144,6 +147,7 @@ function learnedRecord(d: DistillResult): Partial<RunRecord> & { output: string 
   return {
     agentCalled: (d.usage?.calls ?? 0) > 0,
     ...(d.usage?.calls ? { modelUsage: d.usage } : {}),
+    ...(d.learned ? { learned: d.learned } : {}),
     output: `${d.budgetReached ? "stopped: this month's learning budget is used up\n" : ''}${d.expired ? `${d.expired} suggestions left undecided too long were cleared from the Inbox\n` : ''}distill: ${d.candidates} candidates, ${d.dropped} dropped, ${d.merged} merged, ${d.folded ? `${d.folded} combined into ${d.combined} rules, ` : ''}${d.conflicts} conflicts, ${d.promotions} promotions\n${d.dedupeError ? `dedupe skipped: ${d.dedupeError}\n` : ''}${d.suggested ? `${d.suggested} new playbooks suggested\n` : ''}${d.suggestError ? `playbook suggestions skipped: ${d.suggestError}\n` : ''}${d.strongerError ? `firmer wording skipped: ${d.strongerError}\n` : ''}${d.batchErrors ? `batches skipped: ${d.batchErrors}\n` : ''}${d.quarantined ? `${d.quarantined} messages set aside after failing twice\n` : ''}`,
   };
 }
@@ -438,6 +442,7 @@ export class Core extends EventEmitter {
       this.emit('event', { type: 'distill', result: out });
       return out;
     }
+    const before = snapshot(this.db, this.store.list(), this.clashes());
     const say = sayWith(this.config.prompts);
     const bs = batches(this.db, { since });
     // Progress counts messages, including ones learned before a quit, so a resumed run shows where it really is.
@@ -532,6 +537,7 @@ export class Core extends EventEmitter {
       ...(budgetReached ? { budgetReached } : {}), ...(expired ? { expired } : {}),
       ...(dedupeError ? { dedupeError } : {}), ...(suggested ? { suggested } : {}), ...(suggestError ? { suggestError } : {}), ...(strongerError ? { strongerError } : {}),
       ...(batchErrors.length ? { batchErrors: batchErrors.join('; ') } : {}), ...(quarantined ? { quarantined } : {}),
+      learned: learnedSince(before, this.db, this.store.list(), this.clashes()),
       usage: metered.usage(),
     };
     this.emit('event', { type: 'distill', result: out });
@@ -715,6 +721,18 @@ export class Core extends EventEmitter {
       return quote ? { ...c, quote } : c;
     };
     return { pending: pending.map(withQuote).map(withRules), waiting: waiting.map(withQuote).map(withRules), conflicts };
+  }
+
+  /** The contradictions the Inbox asks about: between two suggestions (the newer one first), or with an accepted rule. */
+  private clashes(): Clash[] {
+    const { pending, waiting, conflicts } = this.listCandidatesNow(false);
+    const folded = foldedUnderCombined([...pending, ...waiting]);
+    const byId = new Map(pending.map((c) => [c.id, c]));
+    const paired = new Set(conflicts.flat());
+    return [
+      ...conflicts.map(([a, b]) => ({ id: a, text: byId.get(a)!.text, againstId: b, against: byId.get(b)!.text })),
+      ...pending.flatMap((c) => (c.conflictsRule && !folded.has(c.id) && !paired.has(c.id) ? [{ id: c.id, text: c.text, againstId: c.conflictsRule.id, against: c.conflictsRule.text }] : [])),
+    ];
   }
 
   /** The accepted rule a pending suggestion contradicts, if any (see againstRules). */
@@ -1481,8 +1499,11 @@ export class Core extends EventEmitter {
   runSummary(days = 7) {
     return runSummary(this.db, new Date(this.clock().getTime() - days * 86400000).toISOString());
   }
-  getRun(id: string) {
-    return getRun(this.db, id);
+  /** A run, with what became since of what it learned (`now`, by id). */
+  getRun(id: string): (RunRecord & { now?: Record<string, LearnedNow> }) | undefined {
+    const r = getRun(this.db, id);
+    if (!r?.learned) return r;
+    return { ...r, now: learnedNow(r.learned, this.db, this.store.list(), new Set(this.candidates().waiting.map((c) => c.id))) };
   }
   // ---- config, sessions ---------------------------------------------------
   /**
@@ -1560,6 +1581,7 @@ export class Core extends EventEmitter {
     if (on) {
       addExclusion(this.db, kind, value);
       pruneCandidates(this.db);
+      forgetLearned(this.db, new Set([...listCandidates(this.db), ...this.store.list(), ...suggestions(this.db)].map((r) => r.id)));
     } else removeExclusion(this.db, kind, value);
     this.changed();
   }

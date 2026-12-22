@@ -204,8 +204,8 @@ function PlaybookSections({ pb, onWhy, onChanged, onEditFile }: { pb: Playbook; 
 const noop = () => {};
 const NOTHING = { n: 0, words: '', known: false };
 
-/** `waiting`: what an apply would change (the status's counts, format.ts waitingToApply), shown on the Apply button. */
-export function Playbooks({ waiting = NOTHING, refreshStatus = noop, onOpenLearningSettings, onOpenApply = noop }: { waiting?: { n: number; words: string; known?: boolean }; refreshStatus?: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void } = {}) {
+/** `waiting`: what an apply would change (the status's counts, format.ts waitingToApply), shown on the Apply button. `target`: the playbook to open. */
+export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onOpenLearningSettings, onOpenApply = noop }: { target?: DomainId; waiting?: { n: number; words: string; known?: boolean }; refreshStatus?: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void } = {}) {
   const unapplied = waiting.n;
   const [pbs, setPbs] = useState<Playbook[] | null>(null);
   const [health, setHealth] = useState<RuleHealth>({ notFollowed: [], stale: [] });
@@ -218,7 +218,7 @@ export function Playbooks({ waiting = NOTHING, refreshStatus = noop, onOpenLearn
       () => {},
     );
   }, [waiting.n, waiting.words, pbs]);
-  const [domain, setDomain] = useState<DomainId | 'all'>('all');
+  const [domain, setDomain] = useState<DomainId | 'all'>(target ?? 'all');
   const [editing, setEditing] = useState<string | null>(null);
   /** The rule whose quotes the drawer shows, with its wording on top. */
   const [why, setWhy] = useState<Rule | null>(null);

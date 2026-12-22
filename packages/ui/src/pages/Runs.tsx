@@ -5,35 +5,63 @@ import { Drawer, Empty, Icon, InlineError, PageHead, Segmented, Skeleton } from 
 import { UsageSummary, tokens } from '../components/Usage';
 import { byDay, dayLabel, decidedSummary, plural, soon } from '../format';
 import { list, locale, t } from '../i18n';
-import { AGENT_NAMES, playbookTitle, type Learner, type RunRecord, type Status } from '../types';
+import { AGENT_NAMES, noteProjectScopes, playbookTitle, type DomainId, type Learned, type LearnedNow, type LearnedRule, type Learner, type RunRecord, type Status } from '../types';
 import { JobLine, describeCron, learnNow } from '../components/settings';
+import { RuleHead } from '../components/RuleHealthCard';
 import { Marked } from './Sessions';
 
 /** A run's name: Learning, Decided for you, or the task name as it is for runs of features JustLikeMe no longer has. */
 const runName = (r: RunRecord) => (r.task === 'learn' ? t('Learning') : r.task === AUTO ? t('Decided for you') : r.task === TRY ? t('Tried a prompt') : r.task);
 
-/** A learning run's result in words, from its "scan: … / distill: …" lines; null when they are not there. */
-function learned(output: string): string | null {
+/**
+ * A learning run's result in words: what it read, from its "scan: …" line, and what it learned (runs from before that
+ * was kept: from their "distill: …" line). Null when it says neither.
+ */
+function learned(r: RunRecord): string | null {
+  const output = r.output ?? '';
   const scan = output.match(/scan: (\d+) new sessions?, (\d+) review comments?/);
-  if (!scan) return null;
+  const more = r.learned?.more.length ?? 0;
+  // New rules are the news; more evidence is said only when it is all there was (the panel lists both).
+  const say = (rules: number) => (rules ? t('{rules} for your inbox', { rules: plural(rules, 'new rule') }) : more ? t('more evidence for {rules}', { rules: plural(more, 'rule') }) : t('no new rules'));
+  const alone = (s: string) => s.charAt(0).toLocaleUpperCase(locale()) + s.slice(1);
+  // Learning started from the app reads nothing itself, so its log has no "scan" line.
+  if (!scan) return r.learned ? alone(say(r.learned.new.length)) : null;
   const sessions = Number(scan[1]);
   const comments = Number(scan[2]);
-  const rules = Number(output.match(/distill: (\d+) candidates/)?.[1] ?? 0);
+  const rules = r.learned?.new.length ?? Number(output.match(/distill: (\d+) candidates/)?.[1] ?? 0);
   const read = sessions || comments
     ? t('Read {what}', { what: [sessions ? plural(sessions, 'new session') : '', comments ? plural(comments, 'review comment') : ''].filter(Boolean).join(t(' and ')) })
     : t('Nothing new to read');
   if (/distill skipped/.test(output)) return read;
-  const found = rules ? t('{rules} for your inbox', { rules: plural(rules, 'new rule') }) : t('no new rules');
+  const found = say(rules);
   // Rules can come from what an earlier run read; then there is nothing to say about reading.
-  if (!sessions && !comments) return rules ? found : t('Nothing new to read');
+  if (!sessions && !comments) return rules || more ? alone(found) : t('Nothing new to read');
   return `${read} · ${found}`;
+}
+
+/**
+ * What did not go well in a learning run that still finished, from its log (core learnedRecord and learn): each step
+ * that stopped is tried again by the next run, and why it stopped is in the log.
+ */
+function problems(r: RunRecord): string[] {
+  const o = r.task === LEARN ? (r.output ?? '') : '';
+  const aside = Number(o.match(/^(\d+) messages set aside/m)?.[1] ?? 0);
+  return [
+    /^stopped: this month's learning budget/m.test(o) ? t("Stopped at this month's learning budget.") : '',
+    /^scan: .*review comments.* \(.+\)$/m.test(o) ? t("Couldn't read GitHub review comments. The next run tries again.") : '',
+    /^batches skipped:/m.test(o) ? t("Some messages couldn't be read. The next run tries again.") : '',
+    aside ? t('{messages} set aside after failing twice.', { messages: plural(aside, 'message') }) : '',
+    /^dedupe skipped:/m.test(o) ? t("Combining similar rules didn't finish. The next run tries again.") : '',
+    /^playbook suggestions skipped:/m.test(o) ? t("Looking for new playbooks didn't finish. The next run tries again.") : '',
+    /^firmer wording skipped:/m.test(o) ? t("Firmer wording for rules not followed didn't finish. The next run tries again.") : '',
+  ].filter(Boolean);
 }
 
 /** What a learning run, or a "decide for me" pass, did in a few words: its result, else the first line of its log. */
 function subject(r: RunRecord): string | null {
   const first = r.output?.split('\n')[0].trim() || null;
   if (r.task === AUTO) return decidedSummary(r.output) ?? first;
-  return r.task === 'learn' && r.output ? (learned(r.output) ?? first) : null;
+  return r.task === 'learn' && r.output ? (learned(r) ?? first) : null;
 }
 
 /** How long a run took: "45 s", "3 min", "1 h 5 min". */
@@ -92,12 +120,81 @@ function ComingUp({ status, refreshStatus, onOpenSettings }: { status: Status | 
   );
 }
 
+/** Opens an Inbox item by its suggestion's id, or a playbook. */
+interface Openers {
+  onOpenInbox?: (id: string) => void;
+  onOpenPlaybook?: (domain: DomainId) => void;
+}
+
+/** What became of something a run learned; a link while it waits in the Inbox, and to the playbook once accepted. */
+function NowState({ id, now, onOpenInbox, onOpenPlaybook }: { id: string; now?: LearnedNow } & Openers) {
+  if (!now) return null;
+  const { state, domain } = now;
+  if (state === 'inbox' || state === 'waiting')
+    return <button className="link sm push" onClick={() => onOpenInbox?.(id)}>{state === 'inbox' ? t('In your Inbox') : t('Waiting for more evidence')}</button>;
+  if (state === 'accepted' && domain) return <button className="link sm push" onClick={() => onOpenPlaybook?.(domain)}>{t('Accepted')}</button>;
+  const label = { accepted: t('Accepted'), rejected: t('Rejected'), skipped: t('Skipped'), cleared: t('Cleared from the Inbox'), combined: t('Combined into another rule'), deleted: t('Deleted'), gone: t('Merged or removed') }[state];
+  return <span className="faint push">{label}</span>;
+}
+
+/** One part of what a run learned, under its title and count. */
+function Part<T extends { id: string }>({ title, items, children }: { title: string; items: T[] | undefined; children: (x: T) => ReactNode }) {
+  if (!items?.length) return null;
+  return (
+    <section className="run-rules" aria-label={title}>
+      <h3>{title} <span className="faint">{items.length}</span></h3>
+      <ul className="plain list">{items.map((x) => <li key={x.id}>{children(x)}</li>)}</ul>
+    </section>
+  );
+}
+
+/** What a learning run learned, in full: what needs a decision first, then its rules. */
+function LearnedParts({ learned: l, now, ...open }: { learned: Learned; now?: Record<string, LearnedNow> } & Openers) {
+  const state = (id: string) => <NowState id={id} now={now?.[id]} {...open} />;
+  const rule = (x: LearnedRule) => (
+    <>
+      <RuleHead r={x}>{state(x.id)}</RuleHead>
+      <p>{x.text}</p>
+    </>
+  );
+  return (
+    <>
+      <Part title={t('Contradictions')} items={l.clashes}>
+        {(x) => (
+          <>
+            <div className="entry-meta"><span>{t('These two disagree')}</span>{state(x.id)}</div>
+            <p>{x.text}</p>
+            <p>{x.against}</p>
+          </>
+        )}
+      </Part>
+      <Part title={t('Suggested playbooks')} items={l.playbooks}>
+        {(x) => <div className="entry-meta run-playbook"><span>{x.title}</span>{state(x.id)}</div>}
+      </Part>
+      <Part title={t('New rules')} items={l.new}>{rule}</Part>
+      <Part title={t('More evidence found')} items={l.more}>{rule}</Part>
+    </>
+  );
+}
+
 /** A run opened: what it worked on, with which agent and rules, and what went wrong. */
-function RunDetail({ r }: { r: RunRecord }) {
+function RunDetail({ r, ...open }: { r: RunRecord } & Openers) {
   const areas = Object.keys(r.playbookVersions ?? {}).map((d) => playbookTitle(d));
+  const result = r.task === LEARN ? learned(r) : null;
+  const wrong = problems(r);
+  // Decisions made since the run are looked up as it opens; without them (a failed request) the rules still show.
+  const [now, setNow] = useState<RunRecord['now']>();
+  useEffect(() => {
+    if (!r.learned) return;
+    let on = true;
+    api.get<RunRecord>(`/api/runs/${encodeURIComponent(r.id)}`).then((x) => on && setNow(x.now), () => {});
+    return () => void (on = false);
+  }, [r.id, r.learned]);
   return (
     <div className="run-detail">
-      {r.task === 'learn' && r.output && learned(r.output) ? <p className="run-learned">{learned(r.output)}</p> : null}
+      {result ? <p className="run-learned">{result}</p> : null}
+      {wrong.length ? <div className="callout run-problems">{wrong.map((x) => <p key={x}>{x}</p>)}</div> : null}
+      {r.learned ? <LearnedParts learned={r.learned} now={now} {...open} /> : null}
       <dl className="run-facts">
         {r.agent ? (
           <>
@@ -111,12 +208,16 @@ function RunDetail({ r }: { r: RunRecord }) {
             <dd>{r.manual ? t('You') : t('On schedule')}</dd>
           </>
         ) : null}
-        <dt>{t('Rules it followed')}</dt>
-        <dd>{areas.length ? list(areas) : t('None')}</dd>
+        {areas.length ? (
+          <>
+            <dt>{t('Rules it followed')}</dt>
+            <dd>{list(areas)}</dd>
+          </>
+        ) : null}
       </dl>
       {r.status === 'failed' && r.error ? <InlineError>{r.error}</InlineError> : null}
       {r.modelUsage?.calls ? <UsageSummary usage={r.modelUsage} open cost={false} /> : null}
-      {r.task === 'learn' && r.output && learned(r.output) ? (
+      {result && r.output ? (
         <>
           <details className="run-log">
             <summary>{t('Log')}</summary>
@@ -181,9 +282,15 @@ function StatusPill({ r }: { r: RunRecord }) {
   return null;
 }
 
+/** Rules a run's row shows; the rest are in its panel. */
+const ROW_RULES = 3;
+
 /** One run in the timeline: when, what, what it worked on, how long and how many tokens it used; search words marked. */
 function RunRow({ r, icon, terms, onOpen }: { r: RunRecord; icon: string; terms: string[]; onOpen: () => void }) {
   const what = subject(r);
+  // What it learned: the new rules, or with none the ones it found more evidence for.
+  const rules = (r.learned?.new.length ? r.learned.new : r.learned?.more) ?? [];
+  const wrong = r.status === 'failed' ? [] : problems(r);
   const time = new Date(r.startedAt).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
   return (
     <li className={`arow ${r.status === 'failed' ? 'failed' : ''}`}>
@@ -191,6 +298,9 @@ function RunRow({ r, icon, terms, onOpen }: { r: RunRecord; icon: string; terms:
       <button className="arow-open" onClick={onOpen}>
         <span className="arow-name"><span className="arow-icon"><Icon name={icon} size={14} /></span><Marked text={runName(r)} terms={terms} /> <StatusPill r={r} /></span>
         {r.status === 'failed' && r.error ? <span className="arow-error"><Marked text={r.error} terms={terms} /></span> : what ? <span className="arow-subject"><Marked text={what} terms={terms} /></span> : null}
+        {wrong.length ? <span className="arow-subject arow-problem">{wrong.join(' ')}</span> : null}
+        {rules.slice(0, ROW_RULES).map((x) => <span key={x.id} className="arow-rule"><Marked text={x.text} terms={terms} /></span>)}
+        {rules.length > ROW_RULES ? <span className="arow-rule more">{t('{n} more', { n: rules.length - ROW_RULES })}</span> : null}
       </button>
       <span className="arow-side">
         {took(r) ? <span>{took(r)}</span> : null}
@@ -200,12 +310,12 @@ function RunRow({ r, icon, terms, onOpen }: { r: RunRecord; icon: string; terms:
   );
 }
 
-export function Runs({ onOpenSettings, status = null, refreshStatus }: { onOpenSettings?: () => void; status?: Status | null; refreshStatus?: () => void } = {}) {
+export function Runs({ onOpenSettings, status = null, refreshStatus, ...open }: { onOpenSettings?: () => void; status?: Status | null; refreshStatus?: () => void } & Openers = {}) {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [runs, setRuns] = useState<RunRecord[] | null>(null);
   const [more, setMore] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [openId, setOpen] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
 
@@ -254,7 +364,8 @@ export function Runs({ onOpenSettings, status = null, refreshStatus }: { onOpenS
   const clearAll = () => setFilters(NO_FILTERS);
   const groups = useMemo(() => byDay(runs ?? [], (r) => r.startedAt), [runs]);
   const terms = useMemo(() => filters.q.trim().split(/\s+/).filter(Boolean), [filters.q]);
-  const opened = runs?.find((r) => r.id === open);
+  noteProjectScopes(runs?.flatMap((r) => [...(r.learned?.new ?? []), ...(r.learned?.more ?? [])].map((x) => x.scope)) ?? []);
+  const opened = runs?.find((r) => r.id === openId);
   const filtered = filters.failed || filters.q.trim() !== '';
 
   return (
@@ -280,7 +391,7 @@ export function Runs({ onOpenSettings, status = null, refreshStatus }: { onOpenS
         </div>
 
         <div className="activity-tools">
-          <SearchBox className="activity-search" q={filters.q} onSearch={(q) => set({ q })} placeholder={t('Search runs: what it worked on, or an error')} label={t('Search runs')} paused={!!open} />
+          <SearchBox className="activity-search" q={filters.q} onSearch={(q) => set({ q })} placeholder={t('Search runs: what it worked on, or an error')} label={t('Search runs')} paused={!!openId} />
           <Segmented<'all' | 'failed'> name={t('Result')} value={filters.failed ? 'failed' : 'all'} options={[['all', t('All')], ['failed', t('Failed')]]} onChange={(v) => set({ failed: v === 'failed' })} />
         </div>
         <div className="activity-found" aria-live="polite">
@@ -336,7 +447,7 @@ export function Runs({ onOpenSettings, status = null, refreshStatus }: { onOpenS
             </div>
           }
         >
-          <RunDetail r={opened} />
+          <RunDetail key={opened.id} r={opened} {...open} />
         </Drawer>
       ) : null}
     </main>

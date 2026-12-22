@@ -775,7 +775,12 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .arow-open:hover .arow-name { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--line-2); }
 .arow-subject, .arow-error { color: var(--ink-3); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .arow-error { color: var(--red); }
-.arow-side { display: flex; align-items: center; align-self: center; gap: 1rem; color: var(--ink-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* After .timeline .arow-subject, whose colour it replaces */
+.timeline .arow-problem { color: var(--amber); }
+.arow-rule { position: relative; margin-left: 1.95rem; padding-left: 0.85rem; color: var(--ink-2); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arow-rule.more { color: var(--ink-3); }
+.arow-rule:not(.more)::before { content: '•'; position: absolute; left: 0; color: var(--ink-3); }
+.arow-side { display: flex; align-items: center; align-self: start; min-height: 1.45rem; gap: 1rem; color: var(--ink-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .arow-tokens { min-width: 5.75rem; text-align: right; }
 .drawer.run-drawer { width: min(40rem, calc(100vw - 1rem)); padding: 1.5rem 1.75rem; }
 .run-drawer .drawer-head { align-items: flex-start; }
@@ -789,6 +794,14 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 }
 .drawer-title { min-width: 0; }
 .run-learned { margin: 0; font-weight: 500; }
+.run-rules { width: 100%; }
+.run-problems { display: grid; gap: 0.25rem; width: 100%; margin: 0; font-size: var(--fs-sm); }
+.run-problems p { margin: 0; }
+.run-rules .entry-meta .link { margin-right: 0; padding-right: 0; }
+.run-playbook > :first-child { color: var(--ink); font-weight: 500; }
+.run-rules h3 { margin: 0.25rem 0 0.4rem; font-size: var(--fs-sm); font-weight: 600; }
+.run-rules li { padding: 0.6rem 0.9rem; }
+.run-rules p { margin: 0.25rem 0 0; overflow-wrap: anywhere; }
 .run-detail > * { max-width: 100%; min-width: 0; }
 .run-detail .usage { overflow-x: auto; }
 .run-log { width: 100%; }

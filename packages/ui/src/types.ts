@@ -123,6 +123,28 @@ export interface RunUsage extends ModelUsage {
   byModel: Record<string, ModelUsage>;
 }
 
+/** What a learning run learned, as it read when the run ended (core distill/learned.ts). */
+export interface LearnedRule {
+  id: string;
+  domain: DomainId;
+  type: RuleType;
+  scope: string;
+  text: string;
+}
+export interface Learned {
+  new: LearnedRule[];
+  /** Rules and suggestions there already that gained quotes. */
+  more: LearnedRule[];
+  /** A suggestion and what it contradicts. */
+  clashes?: { id: string; text: string; againstId: string; against: string }[];
+  playbooks?: { id: string; title: string }[];
+}
+/** What became since of something a run learned (core learnedNow). */
+export interface LearnedNow {
+  state: 'inbox' | 'waiting' | 'accepted' | 'rejected' | 'skipped' | 'cleared' | 'combined' | 'deleted' | 'gone';
+  /** The playbook an accepted rule is in. */
+  domain?: DomainId;
+}
 export interface RunRecord {
   id: string;
   task: string;
@@ -134,6 +156,9 @@ export interface RunRecord {
   usage?: { inputTokens?: number; outputTokens?: number; costUsd?: number };
   /** Learning runs: what the model calls used, in total and per model. */
   modelUsage?: RunUsage;
+  learned?: Learned;
+  /** Only from /api/runs/:id: what became of what it learned, by id. */
+  now?: Record<string, LearnedNow>;
   /** The model was called (only such runs count toward the daily limit). */
   agentCalled?: boolean;
   error?: string;

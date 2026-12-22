@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { plural, shortDate } from '../format';
 import { useAction } from '../hooks/useAction';
@@ -12,12 +12,13 @@ type OnChanged = () => unknown;
 const ruleUrl = (r: Rule, action = '') => `/api/rules/${encodeURIComponent(r.id)}${action}`;
 
 /** The rule as the agents have it: type, playbook, where it applies, its wording. */
-function RuleHead({ r }: { r: Rule }) {
+export function RuleHead({ r, children }: { r: Pick<Rule, 'type' | 'domain' | 'scope'>; children?: ReactNode }) {
   return (
     <div className="entry-meta">
       <span className={`tag tag-${r.type}`}>{TYPE_LABEL[r.type]}</span>
       <span>{playbookTitle(r.domain)}</span>
       {r.scope !== 'global' ? <span className="inbox-chip">{scopeLabel(r.scope)}</span> : null}
+      {children}
     </div>
   );
 }

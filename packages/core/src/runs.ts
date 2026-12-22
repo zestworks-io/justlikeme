@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import { join } from 'node:path';
 import type { Db } from './db.js';
 import { jlmHome } from './paths.js';
+import type { Learned } from './distill/learned.js';
 import type { Learner, Usage } from './runner/run.js';
 
 import type { RunUsage } from './runner/meter.js';
@@ -24,6 +25,8 @@ export interface RunRecord {
   manual?: boolean;
   /** Learning runs: what the model calls used, in total and per model. */
   modelUsage?: RunUsage;
+  /** Learning runs: the rules, contradictions and playbooks it found, and the rules it found more quotes for. */
+  learned?: Learned;
 }
 
 /** The run's folder under JLM_HOME (records, outputs, logs). Only for runs that exist (ids JustLikeMe made). */
@@ -87,12 +90,15 @@ export interface RunFilter {
   failed?: boolean;
   /** Leave out learning checks that did not need the model. */
   hideQuiet?: boolean;
-  /** Words to find, case-insensitive, in a run's name, error and output. */
+  /** Words to find, case-insensitive, in a run's name, error, output and the rules it learned. */
   q?: string;
 }
 
 /** The text of a run that search looks in. */
-const SEARCH_SQL = `lower(${['$.task', '$.error', '$.output'].map((p) => `COALESCE(json_extract(record, '${p}'), '')`).join(" || ' ' || ")})`;
+const SEARCH_SQL = `lower(${[
+  ...['$.task', '$.error', '$.output'].map((p) => `COALESCE(json_extract(record, '${p}'), '')`),
+  ...['$.learned.new', '$.learned.more'].map((p) => `COALESCE((SELECT group_concat(json_extract(value, '$.text'), ' ') FROM json_each(record, '${p}')), '')`),
+].join(" || ' ' || ")})`;
 
 /** Newest runs first. `task` matches exactly, or as a prefix when it ends with `*`. */
 export function listRuns(db: Db, limit = 50, task?: string, filter: RunFilter = {}): RunRecord[] {
@@ -155,6 +161,26 @@ export function runSummary(db: Db, since: string): RunSummary {
     tokens,
     tasks,
   };
+}
+
+/**
+ * After something is left out: runs forget what they learned that is no longer there (its suggestion was deleted, as
+ * what was said there is), in the database and in the run's folder.
+ */
+export function forgetLearned(db: Db, kept: ReadonlySet<string>): void {
+  const rows = db.prepare("SELECT record FROM runs WHERE json_extract(record, '$.learned') IS NOT NULL").all() as { record: string }[];
+  for (const row of rows) {
+    const r = JSON.parse(row.record) as RunRecord;
+    const was = r.learned!;
+    const has = (x: { id: string }) => kept.has(x.id);
+    const learned: Learned = {
+      new: was.new.filter(has),
+      more: was.more.filter(has),
+      ...(was.clashes ? { clashes: was.clashes.filter((c) => has(c) && kept.has(c.againstId)) } : {}),
+      ...(was.playbooks ? { playbooks: was.playbooks.filter(has) } : {}),
+    };
+    if (JSON.stringify(learned) !== JSON.stringify(was)) persist(db, { ...r, learned });
+  }
 }
 
 /** What learning used since a time, as the agents estimate it (see config monthlyBudgetUsd). */

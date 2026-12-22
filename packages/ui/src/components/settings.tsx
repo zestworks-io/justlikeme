@@ -93,8 +93,7 @@ export function JobLine({ job, on, onRun }: { job?: Status['jobs'][number]; on: 
 export async function learnNow(): Promise<string> {
   const run = await api.post<RunRecord>('/api/jobs/learn/run');
   if (run?.status === 'failed') throw new Error(run.error ?? t('Failed'));
-  // The learning job's log says how many suggestions it made ("distill: 3 candidates, …").
-  const found = Number(/distill: (\d+) candidates/.exec(run?.output ?? '')?.[1] ?? 0);
+  const found = run?.learned?.new.length ?? 0;
   if (run?.output?.includes("stopped: this month's learning budget is used up"))
     return found ? t("Stopped at this month's budget: {suggestions} found.", { suggestions: plural(found, 'suggestion') }) : t("Not run: this month's learning budget is used up.");
   return found ? t('Done: {suggestions} found.', { suggestions: plural(found, 'suggestion') }) : t('Done. Nothing new to learn.');

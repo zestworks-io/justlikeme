@@ -55,7 +55,11 @@ export function App() {
   const [page, setPageState] = useState<Page>('inbox');
   // The Settings section to open: General from the sidebar, Learning from Playbooks, Activity and the Inbox.
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
-  const setPage = useCallback((p: Page) => (p === 'settings' && setSettingsSection('general'), setPageState(p)), []);
+  /** What a link from Activity opens: an Inbox item (its suggestion's id) or a playbook; any other way in clears it. */
+  const [target, setTarget] = useState<string | undefined>();
+  const setPage = useCallback((p: Page) => (p === 'settings' && setSettingsSection('general'), setTarget(undefined), setPageState(p)), []);
+  const openInbox = useCallback((id: string) => (setTarget(id), setPageState('inbox')), []);
+  const openPlaybook = useCallback((domain: string) => (setTarget(domain), setPageState('playbooks')), []);
   const openLearningSettings = useCallback(() => (setSettingsSection('learning'), setPageState('settings')), []);
   const openApply = useCallback(() => setPageState('apply'), []);
   // Bumped when macOS has answered every folder prompt: the open page reloads what it showed with those projects missing.
@@ -158,11 +162,11 @@ export function App() {
       </nav>
       <Fragment key={reload}>
       <Suspense fallback={pageLoading()}>
-      {page === 'inbox' ? <Inbox status={status} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
-      {page === 'playbooks' ? <Playbooks waiting={waitingToApply(status.counts)} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
+      {page === 'inbox' ? <Inbox target={target} status={status} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
+      {page === 'playbooks' ? <Playbooks target={target} waiting={waitingToApply(status.counts)} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
       {page === 'apply' ? <Apply waiting={waitingToApply(status.counts).n} /> : null}
       {page === 'agents' ? <Agents /> : null}
-      {page === 'runs' ? <Runs status={status} refreshStatus={refresh} onOpenSettings={openLearningSettings} /> : null}
+      {page === 'runs' ? <Runs status={status} refreshStatus={refresh} onOpenSettings={openLearningSettings} onOpenInbox={openInbox} onOpenPlaybook={openPlaybook} /> : null}
       {page === 'sessions' ? <Sessions /> : null}
       {page === 'settings' ? <Settings key={settingsSection} section={settingsSection} status={status} refreshStatus={refresh} /> : null}
       </Suspense>
