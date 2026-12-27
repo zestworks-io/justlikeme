@@ -270,7 +270,7 @@ function LookAgain({ id }: { id: PromptId }) {
     <>
       <p className="help">{againText(id)}</p>
       <p className="rebuild-row">
-        <button type="button" className="quiet sm" disabled={busy} onClick={() => void run(async () => {
+        <button type="button" className="ghost sm" disabled={busy} onClick={() => void run(async () => {
           const r = await api.post<{ ok: boolean }>(`/api/prompts/${id}/again`);
           setNote(r.ok ? t('The next learning run looks again with this prompt.') : t('Learning is already running. Try again when it finishes.'));
         })}>{t('Look again on the next run')}</button>

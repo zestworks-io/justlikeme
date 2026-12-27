@@ -12,12 +12,12 @@ import { Icon, Skeleton } from './ui';
 /** The review rows that take keyboard focus, in page order. */
 const rows = () => [...document.querySelectorAll<HTMLElement>('.entry[data-review]')];
 
-/** Whether quotes start open: the last choice, so they stay open while moving through the Inbox with J / K. */
+/** Whether quotes start open: yes, unless they were last closed, so they stay as they were while moving through the Inbox with J / K. */
 let quotesOpen = (() => {
   try {
-    return localStorage.getItem('jlm-quotes-open') === '1';
+    return localStorage.getItem('jlm-quotes-open') !== '0';
   } catch {
-    return false;
+    return true;
   }
 })();
 function rememberQuotes(open: boolean): boolean {
@@ -133,7 +133,7 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
           <p className="rule-text" data-testid="rule-text">{c.text}</p>
         )}
         {/* Why, at a glance: the most pointed thing you said. Every quote opens from the quotes button below. */}
-        {!editing && c.quote ? <p className="rule-quote"><span className="sr-only">{t('You said')}: </span>“{c.quote}”</p> : null}
+        {!editing && !showWhy && c.quote ? <p className="rule-quote"><span className="sr-only">{t('You said')}: </span>“{c.quote}”</p> : null}
         {c.conflictsRule ? (
           <div className="similar-rule conflict-rule" role="group" aria-label={t('Contradicts a rule you accepted')}>
             <p className="similar-head">{t('Contradicts a rule you accepted')} <span className="muted">· {playbookTitle(c.conflictsRule.domain)}</span></p>

@@ -67,7 +67,7 @@ export function Rebuild({ onDone }: { onDone: () => void }) {
         </div>
       ) : (
         <p className="rebuild-row">
-          <button className="quiet sm" onClick={() => void ask()}>{t('Rebuild from scratch…')}</button>
+          <button className="ghost sm" onClick={() => void ask()}>{t('Rebuild from scratch…')}</button>
         </p>
       )}
       {note ? <p className={note.ok ? 'muted' : 'error'} role="status">{note.text}</p> : null}

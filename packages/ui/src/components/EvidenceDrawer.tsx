@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
-import { plural, splitPasted } from '../format';
+import { plainLine, plural, splitPasted } from '../format';
 import { t, locale } from '../i18n';
 import type { Evidence } from '../types';
 import { Drawer, InlineError, Skeleton } from './ui';
@@ -26,11 +26,14 @@ export function Pasted({ text }: { text: string }) {
 }
 
 function Quote({ e }: { e: Evidence }) {
-  const { own, pasted } = splitPasted(e.text);
+  const { own: said, pasted } = splitPasted(e.text);
+  // The highlighter would mark a blank line as a sliver.
+  const own = said.replace(/\n\s*\n/g, '\n');
   const [all, setAll] = useState(own.length <= LONG);
+  const context = plainLine(e.context ?? '');
   return (
     <figure className="quote">
-      {e.context ? <p className="quote-context">{t('Replying to: {text}', { text: e.context.slice(0, 220) + (e.context.length > 220 ? '…' : '') })}</p> : null}
+      {context ? <p className="quote-context">{t('Replying to: {text}', { text: context.slice(0, 220) + (context.length > 220 ? '…' : '') })}</p> : null}
       {own ? (
         <blockquote>
           <mark>{all ? own : `${own.slice(0, LONG).trimEnd()}…`}</mark>

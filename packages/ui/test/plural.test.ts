@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { plural } from '../src/format';
+import { plainLine, plural } from '../src/format';
 import { loadLanguage, setLanguage } from '../src/i18n';
 
 afterEach(() => setLanguage('en'));
@@ -14,4 +14,8 @@ describe('plural()', () => {
     const expected = DICT.rules.includes('{n}') ? DICT.rules.replaceAll('{n}', '3') : `3 ${DICT.rules}`;
     expect(plural(3, 'rule')).toBe(expected);
   });
+});
+
+it('shows what an agent said on one line, without its Markdown marks', () => {
+  expect(plainLine('…## Done\n\n- **Fixed** the `build`\n> next')).toBe('Done Fixed the build next');
 });

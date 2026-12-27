@@ -52,4 +52,11 @@ describe('listing runs', () => {
     expect(runSummary(db, '2026-12-01T00:00:00Z').tokens).toBe(0);
     expect(runSummary(db, '2026-11-01T00:00:00Z').tokens).toBe(135);
   });
+
+  it('counts the new rules found per local day', () => {
+    const at = new Date(2026, 10, 20, 23, 30).toISOString();
+    const learned = { new: [{ id: 'a' }, { id: 'b' }], more: [], clashes: [], playbooks: [] };
+    db.prepare('INSERT INTO runs (id, task, status, started_at, record) VALUES (?, ?, ?, ?, ?)').run('day', 'learn', 'done', at, JSON.stringify({ id: 'day', task: 'learn', status: 'done', startedAt: at, learned }));
+    expect(runSummary(db, '2026-01-01T00:00:00Z').found).toEqual({ '2026-11-20': 2 });
+  });
 });

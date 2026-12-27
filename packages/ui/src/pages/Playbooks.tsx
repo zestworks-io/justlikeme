@@ -12,6 +12,9 @@ import { plural } from '../format';
 import { list, t } from '../i18n';
 import { AGENT_NAMES, playbookTitle, TYPE_LABEL, noteProjectScopes, type ApplyAgent, type DomainId, type Rule, type RuleHealth, type RuleType } from '../types';
 
+/** A rule at least this sure doesn't show how sure it is. */
+const SURE = 0.9;
+
 interface Playbook {
   domain: DomainId;
   title: string;
@@ -105,7 +108,8 @@ function RuleRow({ r, onWhy, onChanged }: { r: Rule; onWhy: (r: Rule) => void; o
       {editing ? null : <span className="rule-meta">
         <ScopePicker scope={r.scope} paths={r.paths} evidenceIds={r.evidenceIds} domain={r.domain} disabled={busy} onChange={(scope, p) => void save({ ...(scope !== r.scope ? { scope } : {}), ...(p !== undefined ? { paths: p } : {}) })} />
         {r.held ? <HeldPill /> : <><NotAppliedPill id={r.id} /><HealthPill id={r.id} /></>}
-        <span className="confidence"><Meter value={r.confidence} />{Math.round(r.confidence * 100)}%</span>
+        {/* Nearly every accepted rule is sure; only one that is not says so. */}
+        {r.confidence < SURE ? <span className="confidence"><Meter value={r.confidence} />{t('{n}% sure', { n: Math.round(r.confidence * 100) })}</span> : null}
         {r.evidenceIds.length ? (
           <button className="link" onClick={() => onWhy(r)}>{plural(r.evidenceIds.length, 'quote')}</button>
         ) : (

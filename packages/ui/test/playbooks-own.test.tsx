@@ -289,6 +289,15 @@ describe('Apply page: a skill in the way', () => {
     ]));
   });
 
+  it('many skipped skills fold into one line, each still replaced on its own', async () => {
+    responses['/api/apply/plan'] = [skip('.claude'), skip('.agents'), skip('.gemini')];
+    responses['/api/applies'] = [];
+    render(<Apply />);
+    const fold = (await screen.findByText('3 skills skipped')).closest('details')!;
+    expect(fold.open).toBe(false);
+    expect(within(fold).getAllByRole('button', { name: /^Replace /, hidden: true })).toHaveLength(3);
+  });
+
   it('a rule file of the user\'s own has no Replace', async () => {
     responses['/api/apply/plan'] = [{ target: '/w/app/.cursor/rules/justlikeme.mdc', kind: 'project-file', before: 'x', after: 'x', error: 'not-managed', agent: 'cursor' }];
     responses['/api/applies'] = [];

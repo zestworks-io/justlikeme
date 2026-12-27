@@ -79,7 +79,8 @@ Select a row to see it in full on the right. From there you can:
   then it waits, folded, under **Skipped** at the bottom of the Inbox, where you can put it back.
 - Change its **scope**: all projects, a platform (iOS, Android…), or one project. You can also limit it to files,
   such as `packages/ui/**`.
-- Move it to another **playbook**, or open its **quotes** to see exactly what you said.
+- Move it to another **playbook**, or read its **quotes**, exactly what you said, under it. Click the quotes
+  button to hide them; the next rule remembers.
 
 Keyboard: <kbd>J</kbd> / <kbd>K</kbd> move, <kbd>A</kbd> accepts, <kbd>S</kbd> is *Not now*, <kbd>R</kbd> rejects,
 <kbd>X</kbd> ticks a row so you can accept, set aside or reject several together. On a suggested playbook, <kbd>A</kbd> creates it and <kbd>R</kbd> declines it.
@@ -91,13 +92,13 @@ messages: it may have come from an agent reply or something you pasted. Everythi
 
 ## Playbooks: your accepted rules
 
-![Playbooks: accepted rules by area, each with its scope, confidence and quotes](images/playbooks.png)
+![Playbooks: accepted rules by area, each with its scope and quotes](images/playbooks.png)
 
 Accepted rules live in playbooks, one per area. Each rule shows:
 
 - its **type**: rule, procedure, setup or red line (something never to do);
 - its **scope**: *All projects*, *Only orders-api*, a platform, or a set of files;
-- how **confident** the evidence is;
+- how **sure** JustLikeMe is of it, when that is under 90%;
 - its **quotes**.
 
 What you can do here:
@@ -168,7 +169,9 @@ managed right there:
 Above the files, **Written for** names the agents getting rules; the **×** beside one stops giving it your rules (the same
 switch as on the Agents page), and its rules come out of its files on that apply.
 
-A skill marked *Skipped* has a skill of the same name in its place that JustLikeMe did not make, often one left from an
+Skill links, and skills that were skipped, fold into one line each when there are 3 or more: click it to see them.
+
+A *skipped* skill has a skill of the same name in its place that JustLikeMe did not make, often one left from an
 earlier install. **Replace** puts yours there (**Replace all** does every one); the old one is kept, and undoing it
 under Earlier applies brings it back.
 
@@ -193,6 +196,7 @@ The Agents page lists every supported agent, installed ones first. A dot marks t
 selected agent you see:
 
 - whether it's found and signed in;
+- skills it isn't getting because another skill has the same name, with a link to the Apply page to replace them;
 - rule changes waiting to reach it, with **Review changes** to apply them for that agent only;
 - two switches: **Learn from its sessions**, and **Give it my rules** (turning that off takes your rules out on the
   next apply);
@@ -202,9 +206,10 @@ selected agent you see:
 
 ![Activity: learning runs by day, what each read and found, and the tokens it used](images/activity.png)
 
-Activity lists everything JustLikeMe did with your agent: each learning run, with what it read, the rules it found,
+A small chart shows how many new rules were found on each of the last 7 days. Below it, Activity lists everything
+JustLikeMe did with your agent: each learning run, with what it read, the rules it found,
 how long it took and the tokens it used. A run with nothing new to read calls no model and uses no tokens. A
-line in amber says when part of a run didn't finish; the next one tries that part again. Open a run to read
+run that compared your rules says how many could be merged or contradict each other. A line in amber says when part of a run didn't finish; the next one tries that part again. Open a run to read
 everything it found, as it read when the run ended: contradictions, suggested playbooks, new rules, and the rules you
 have that it found more evidence for. Each says what became of it since, with a link to it in your Inbox or playbook.
 Search runs, by a rule's words too, or show only failed ones. **Schedule** lists every scheduled job, each

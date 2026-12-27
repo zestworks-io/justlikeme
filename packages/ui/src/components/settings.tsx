@@ -2,7 +2,7 @@
 import { useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { api } from '../api';
 import { t } from '../i18n';
-import { plural, when } from '../format';
+import { ago, plural, soon } from '../format';
 import type { RunRecord, Status } from '../types';
 
 /** An on/off setting, drawn as a switch (styles.css .switch); still a checkbox to assistive tech. */
@@ -75,13 +75,13 @@ export function JobLine({ job, on, onRun }: { job?: Status['jobs'][number]; on: 
       setBusy(false);
     }
   }
-  const next = on && job?.next && !job.paused ? t('Next {when}', { when: when(job.next) }) : job?.paused && on ? t('Paused: {reason}', { reason: job.pauseReason ?? '' }) : on ? null : t('Off');
+  const next = on && job?.next && !job.paused ? t('Next {when}', { when: soon(job.next) }) : job?.paused && on ? t('Paused: {reason}', { reason: job.pauseReason ?? '' }) : on ? null : t('Off');
   return (
     <span className="job-line">
       <span className="faint">
         {next}
         {next ? ' · ' : ''}
-        {job?.lastRunAt ? t('last {when}', { when: when(job.lastRunAt) }) : t('not run yet')}
+        {job?.lastRunAt ? t('last {when}', { when: ago(job.lastRunAt) }) : t('not run yet')}
       </span>
       {onRun ? <button type="button" className="ghost sm" disabled={busy || !on} onClick={run}>{busy ? t('Running…') : t('Run now')}</button> : null}
       {note ? <span className="muted job-note" role="status">{note}</span> : null}

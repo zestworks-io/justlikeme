@@ -52,7 +52,7 @@ export function LicensesRow() {
   const [open, setOpen] = useState(false);
   return (
     <Row label={t('Open-source licenses')} help={t('JustLikeMe includes software by others, used under their own licenses.')}>
-      <button type="button" onClick={() => setOpen(true)}>{t('View')}</button>
+      <button type="button" className="ghost" onClick={() => setOpen(true)}>{t('View')}</button>
       {open ? <LicensesDrawer onClose={() => setOpen(false)} /> : null}
     </Row>
   );

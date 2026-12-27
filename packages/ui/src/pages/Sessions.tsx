@@ -5,7 +5,7 @@ import { useCopy } from '../hooks/useAction';
 import { SearchBox } from '../components/SearchBox';
 import { ConfirmBox, Drawer, Empty, Icon, InlineError, PageHead, Segmented, Skeleton } from '../components/ui';
 import { MultiSelect } from '../components/MultiSelect';
-import { byDay, plural, splitPasted, tildify } from '../format';
+import { byDay, plainLine, plural, splitPasted, tildify } from '../format';
 import { list, locale, t } from '../i18n';
 import { parseScope, pathWithin } from '../types';
 
@@ -92,7 +92,7 @@ function searchTerms(q: string): string[] {
 
 /** A session's name in the list: Claude Code's, else the first line of the first thing the user typed (pasted text left out). */
 function firstWords(text: string | null | undefined): string | null {
-  const own = splitPasted(text ?? '').own.trim();
+  const own = splitPasted((text ?? '').replace(/^\s*<([a-z][\w-]*)>[\s\S]*?<\/\1>\s*/i, '')).own.trim();
   const line = own.split('\n').find((l) => l.trim())?.trim();
   return line ? (line.length > 120 ? `${line.slice(0, 120).trimEnd()}…` : line) : null;
 }
@@ -154,7 +154,7 @@ function Turn({ p, agent, terms }: { p: Opened['prompts'][number]; agent: string
       <div className="turn-body">
         {p.context ? (
           <button className={`turn-agent ${ctx ? 'open' : ''}`} aria-expanded={ctx} onClick={() => setCtx(!ctx)} title={ctx ? undefined : t('Show what {agent} said before this', { agent: agentName(agent) })}>
-            <span className="who">{agentName(agent)}</span> {p.context.replace(/^…/, '')}
+            <span className="who">{agentName(agent)}</span> {ctx ? p.context.replace(/^…/, '') : plainLine(p.context)}
           </button>
         ) : null}
         {own ? <p className="turn-text"><Marked text={own} terms={terms} /></p> : <p className="faint">{t('You only pasted this.')}</p>}
@@ -466,7 +466,7 @@ export function Sessions() {
 
   if (!page) {
     return (
-      <main className="page">
+      <main className="page wide">
         <PageHead title={t('Sessions')} />
         {error ? <InlineError>{error}</InlineError> : <Skeleton rows={4} />}
       </main>
@@ -483,7 +483,7 @@ export function Sessions() {
   const opened = page.sessions.find((s) => s.id === open);
 
   return (
-    <main className="page">
+    <main className="page wide">
       <PageHead title={t('Sessions')} sub={t('Everything JustLikeMe has read from your agents. Leave one out and what it learned from it is forgotten.')} />
 
       {!page.projects.length ? (

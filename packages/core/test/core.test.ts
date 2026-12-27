@@ -555,11 +555,11 @@ describe('opening a session', () => {
     db.prepare("INSERT INTO sessions (id, agent, file, project, started_at, ended_at, title) VALUES ('s1', 'claude-code', ?, '/p', 'a', 'b', 'Fix the release build')").run(join(home.root(), 'gone.jsonl'));
     const ev = db.prepare("INSERT INTO evidence (id, kind, text, project, ts, ref, session_id, created_at) VALUES (?, 'prompt', ?, '/p', ?, 'r', 's1', 'x')");
     ev.run('e2', 'then ship it', '2026-11-20T10:05:00Z');
-    ev.run('e1', 'build the release first', '2026-11-20T10:00:00Z');
+    ev.run('e1', '<context>\nThe person is looking at a page.\n</context>\n\nbuild the release first', '2026-11-20T10:00:00Z');
     expect(core.sessions().sessions.find((s) => s.id === 's1')).toMatchObject({ prompts: 2, firstPrompt: 'build the release first' });
     const s = core.session('s1');
     expect(s.title).toBe('Fix the release build');
-    expect(s.prompts.map((p) => p.text)).toEqual(['build the release first', 'then ship it']);
+    expect(s.prompts.map((p) => p.text)).toEqual(['<context>\nThe person is looking at a page.\n</context>\n\nbuild the release first', 'then ship it']);
     expect(s).not.toHaveProperty('file');
     expect(() => core.session('nope')).toThrow(/not found/);
   });

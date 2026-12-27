@@ -11,18 +11,18 @@
   --hover: #ececef;
   --ink: #18191c;
   --ink-2: #55585f;
-  --ink-3: #8a8d94;
+  --ink-3: #6a6d75;
   --line: #e7e7ea;
   --line-2: #d4d5da;
   --btn: #18191c;
   --btn-ink: #ffffff;
   --marker: #ffe36e;
   --marker-ink: #18191c;
-  --red: #d23b3b;
+  --red: #c22f2f;
   --red-soft: #fdecec;
-  --green: #1d8a4e;
+  --green: #16703e;
   --green-soft: #e6f4ec;
-  --amber: #b26a00;
+  --amber: #8f5400;
   --amber-soft: #fff4e0;
   --blue: #2f64d8;
   --focus: #2f64d8;
@@ -55,7 +55,7 @@
     --hover: #24252a;
     --ink: #ececee;
     --ink-2: #a4a6ad;
-    --ink-3: #74767e;
+    --ink-3: #8f9199;
     --line: #26272c;
     --line-2: #34353b;
     --btn: #ececee;
@@ -83,7 +83,7 @@
   --hover: #24252a;
   --ink: #ececee;
   --ink-2: #a4a6ad;
-  --ink-3: #74767e;
+  --ink-3: #8f9199;
   --line: #26272c;
   --line-2: #34353b;
   --btn: #ececee;
@@ -108,6 +108,10 @@
 html { font-size: 16px; }
 /* No rubber-band at the page's ends: in the desktop app it pulled the page off the sticky sidebar and showed blank space. */
 html, body { overscroll-behavior: none; }
+/* Nor in the sidebar, or in drawers, lists and menus. A box inside the page only stops sideways: up and down it
+   passes the scroll on to the page, which would otherwise stand still under the pointer. */
+.rail, .drawer, .picker, .repo-list, .select-menu, .scope-panel { overscroll-behavior: none; }
+.diff, .set-nav, .run-detail .usage, .output, .agent-preview, .inbox-detail, .pasted pre, .prompt-full pre { overscroll-behavior-x: none; }
 body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--sans); line-height: 1.5; -webkit-font-smoothing: antialiased; font-feature-settings: 'ss01' on; }
 h1 { font-size: var(--fs-2xl); line-height: 1.25; margin: 0; font-weight: 600; letter-spacing: -0.015em; }
 h2 { font-size: var(--fs-lg); line-height: 1.35; margin: 2rem 0 0.75rem; font-weight: 600; letter-spacing: -0.005em; }
@@ -322,7 +326,7 @@ kbd { display: inline-block; min-width: 1.35rem; padding: 0 0.3rem; border: 1px 
 .scrim { position: fixed; inset: 0; background: rgb(0 0 0 / 0.18); z-index: 9; animation: fade 0.15s ease-out; }
 .drawer {
   position: fixed; top: 0.5rem; right: 0.5rem; bottom: 0.5rem; width: min(32rem, calc(100vw - 1rem)); background: var(--raised);
-  border-radius: 10px; box-shadow: var(--shadow-pop); padding: 1.25rem 1.4rem; overflow-y: auto; overscroll-behavior: contain; z-index: 10; animation: slide 0.18s ease-out;
+  border-radius: 10px; box-shadow: var(--shadow-pop); padding: 1.25rem 1.4rem; overflow-y: auto; overscroll-behavior: none; z-index: 10; animation: slide 0.18s ease-out;
 }
 /* While a drawer is open the page behind it stays put: scrolling over the scrim or past the drawer's end moves nothing. */
 html:has(.scrim) { overflow: hidden; }
@@ -397,12 +401,17 @@ details.change > summary::-webkit-details-marker { display: none; }
 details.change > summary::before, .applied-toggle::before { content: ''; width: 0.4rem; height: 0.4rem; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: rotate(-45deg); transition: transform 0.15s; flex: none; align-self: center; }
 details.change[open] > summary::before, .applied-toggle[aria-expanded='true']::before { transform: rotate(45deg); }
 details.change > summary:hover { background: var(--sunken); }
+.change-fold-rows { border-top: 1px solid var(--line); background: var(--sunken); }
+.change-fold-rows > * + * { border-top: 1px solid var(--line); }
+.change-fold-rows > .change-row { padding-left: 2.05rem; }
+.change-fold > .change-row > .change-note { padding-left: 1.15rem; }
 details.change > .diff { margin: 0 0.9rem 0.9rem; max-height: 24rem; overflow: auto; }
 
 /* Onboarding */
 .onboarding { max-width: 50rem; margin: 0 auto; padding: 4.5rem 1.5rem 3rem; }
 .onboarding h1 { font-size: var(--fs-3xl); letter-spacing: -0.025em; margin-bottom: 0.75rem; }
 .onboarding .brand { margin-bottom: 2rem; }
+.onboarding > .wordmark { margin-left: 0; }
 .lede { font-size: var(--fs-lg); color: var(--ink-2); max-width: 42rem; line-height: 1.6; }
 .steps { display: flex; gap: 0.35rem; margin: 2rem 0 0.5rem; list-style: none; padding: 0; }
 .steps li { flex: 1; height: 3px; border-radius: 2px; background: var(--line-2); }
@@ -568,7 +577,7 @@ ol.list { list-style: none; padding: 0; margin: 0; counter-reset: n; }
 .set-nav { position: sticky; top: 1rem; display: flex; flex-direction: column; gap: 2px; }
 .set-nav button { all: unset; box-sizing: border-box; cursor: pointer; padding: 0.45rem 0.7rem; border-radius: var(--r-sm); color: var(--ink-2); font-size: var(--fs-md); font-weight: 500; }
 .set-nav button:hover { background: var(--hover); color: var(--ink); }
-.set-nav button.on { background: var(--sunken); color: var(--ink); box-shadow: inset 2px 0 0 var(--ink); }
+.set-nav button.on { background: var(--hover); color: var(--ink); }
 .set-nav button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .set-body { display: flex; flex-direction: column; gap: 1rem; min-width: 0; max-width: 46rem; }
 .set-head h2 { margin: 0; font-size: var(--fs-xl); }
@@ -616,7 +625,6 @@ button.prompt-row:hover:not(:disabled) { opacity: 1; background: var(--hover); }
 .prompt-try .usage { margin-top: 0.6rem; }
 .prompt-quote { display: block; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .prompt-again { gap: 0.4rem; }
-.prompt-again .rebuild-row button { margin-left: calc(-0.6rem - 1px); }
 .prompt-full pre { margin: 0.5rem 0 0; padding: 0.8rem 1rem; max-height: 32rem; overflow: auto; background: var(--sunken); border: 1px solid var(--line); border-radius: var(--r-sm); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.55; }
 .prompt-full mark { background: color-mix(in srgb, var(--focus) 16%, transparent); color: inherit; border-radius: 2px; }
 
@@ -625,7 +633,6 @@ button.prompt-row:hover:not(:disabled) { opacity: 1; background: var(--hover); }
   .settings { grid-template-columns: 1fr; gap: 1rem; }
   .set-nav { position: static; flex-direction: row; overflow-x: auto; gap: 0.25rem; padding-bottom: 0.25rem; }
   .set-nav button { white-space: nowrap; }
-  .set-nav button.on { box-shadow: inset 0 -2px 0 var(--ink); }
   .set-row { flex-direction: column; align-items: stretch; gap: 0.6rem; }
   .set-control { justify-content: flex-start; }
   /* As specific as the wide-screen rule above (with :not([type='range'])), so text fields span the row here too. */
@@ -758,6 +765,15 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .activity-head .runs-title { margin: 0; }
 .activity-week { margin: 0; font-size: var(--fs-sm); }
 .activity-failed { color: var(--red); }
+/* New rules found per day: one series, so the caption names it and each column carries its count. */
+.found-days { margin: 0 0 1.75rem; max-width: 30rem; }
+.found-days figcaption { margin-bottom: 0.5rem; color: var(--ink-2); font-size: var(--fs-sm); }
+.found-days ol { display: grid; grid-template-columns: repeat(7, 1fr); }
+.found-days li { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; min-height: 5.6rem; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.found-days i { width: 1.5rem; border-radius: 4px 4px 0 0; background: var(--blue); }
+.found-days li:hover i { opacity: 0.8; }
+.found-days .found-day { align-self: stretch; margin-top: 0; padding-top: 0.3rem; border-top: 1px solid var(--line-2); text-align: center; color: var(--ink-3); }
+.found-days .found-n { margin-bottom: 0.15rem; color: var(--ink); }
 .activity-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.6rem; --tool-h: 2.15rem; }
 .activity-tools .segmented { height: var(--tool-h); box-sizing: border-box; }
 .activity-tools .segmented label { height: 100%; box-sizing: border-box; }
@@ -893,8 +909,7 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .session-note { margin: -0.75rem 0 1.25rem; font-size: var(--fs-sm); }
 @media (max-width: 560px) { .turn { grid-template-columns: 1fr; gap: 0.2rem; } }
 /* Playbooks: each rule can be edited in place or deleted (asked in place first) */
-.rule-row .rule-actions { margin-left: auto; display: inline-flex; gap: 0.25rem; opacity: 0.55; transition: opacity 0.12s; }
-.rule-row:hover .rule-actions, .rule-row:focus-within .rule-actions { opacity: 1; }
+.rule-row .rule-actions { margin-left: auto; display: inline-flex; gap: 0.25rem; }
 .rule-row .edit { margin: 0 0 0.4rem; }
 .rule-row .edit textarea, .outgoing .edit textarea { width: 100%; }
 .rule-row .edit .actions, .outgoing .edit .actions { margin: 0.4rem 0 0; }
@@ -910,7 +925,6 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .playbook-pick .select-field:hover:not(:disabled) { background: var(--hover); }
 .rule-confirm { margin: 0.6rem 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .rule-confirm > span { flex: 1 1 18rem; }
-@media (hover: none) { .rule-row .rule-actions { opacity: 1; } }
 .set-card .learning-extras { margin-top: 0; padding-top: 0; border-top: 0; }
 
 /* macOS folder prompt notice (FolderNotice): over the page, never shifting its layout */
@@ -986,6 +1000,7 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .inbox-row.p-amber::before { background: var(--amber); }
 .inbox-row.p-blue::before { background: var(--blue); }
 .inbox-row.p-low .inbox-row-text { color: var(--ink-2); }
+.inbox-row.on .inbox-row-meta { color: var(--ink-2); }
 .inbox-row.p-red .tag-redline { color: var(--red); }
 .inbox-row-meta .strong { color: var(--ink); font-weight: 600; }
 .inbox-chip { display: inline-block; padding: 0 0.4rem; border-radius: 999px; background: var(--sunken); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--fs-xs, 0.72rem); line-height: 1.5; }
@@ -996,8 +1011,7 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .inbox-row-text .tag { margin-right: 0.35rem; font-size: var(--fs-xs, 0.72rem); }
 .inbox-row-text .tag:empty { display: none; }
 .inbox-row-meta { color: var(--ink-3); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.inbox-row-acts { display: flex; gap: 0.1rem; opacity: 0; transition: opacity 0.1s; }
-.inbox-row:hover .inbox-row-acts, .inbox-row.on .inbox-row-acts, .inbox-row:focus-within .inbox-row-acts { opacity: 1; }
+.inbox-row-acts { display: flex; }
 .inbox-row-acts button { padding: 0.3rem; }
 .inbox-detail { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; min-width: 0; scrollbar-gutter: stable; padding-right: 0.5rem; }
 .is-mac-desktop .inbox-detail { top: 2.6rem; max-height: calc(100vh - 3.2rem); }
@@ -1007,6 +1021,8 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 /* Closed: the list takes the width. */
 .inbox-split.pane-closed { grid-template-columns: minmax(0, 52rem); }
 .inbox-split.pane-closed .inbox-detail { display: none; }
+.inbox-detail .inline-quotes { margin-top: 0; border-top: 0; }
+.inbox-detail > .entry { border: 1px solid var(--line); border-radius: var(--r); overflow: clip; }
 .inbox-detail-empty { padding: 2rem 0; }
 .inbox-back { display: none; }
 .inbox-list .bulk-bar { margin-top: 0.75rem; }
@@ -1019,7 +1035,6 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
   .inbox-back { display: inline-flex; }
   .inbox-close { display: none; }
   .inbox-split.pane-closed { grid-template-columns: minmax(0, 1fr); }
-  .inbox-row-acts { opacity: 1; }
 }
 /* In the detail pane a card has room to read top to bottom: actions under the text, a pair one above the other. */
 .inbox-detail .review-row { grid-template-columns: minmax(0, 1fr); padding: 0.9rem 1.1rem 1rem; }
@@ -1052,12 +1067,13 @@ button.review-reject:hover:not(:disabled), button.act-reject:hover:not(:disabled
 button.act-skip, button.act-restore { background: var(--raised); color: var(--ink-2); border-color: var(--line-2); }
 button.act-skip:hover:not(:disabled), button.act-restore:hover:not(:disabled) { opacity: 1; background: var(--hover); color: var(--ink); }
 .inbox-skipped-only { max-width: 32rem; margin-top: 1rem; }
-.inbox-skipped-only .inbox-row-acts { opacity: 1; }
 .skipped-card { padding: 1rem 1.1rem; display: grid; gap: 0.6rem; }
 .skipped-card .rule-text { margin: 0; }
 .skipped-card .muted { margin: 0; font-size: 0.85rem; }
-.inbox-row-acts { gap: 0.3rem; }
+.inbox-row-acts { gap: 0.1rem; }
+/* Always there, and quiet, so the text keeps its place; each shows its colour under the pointer. */
 .inbox-row-acts button { padding: 0.3rem; border-radius: 6px; }
+.inbox-row-acts button:not(:hover) { background: transparent; color: var(--ink-3); border-color: transparent; }
 
 /* The Agents page: one card per agent */
 .agent-head { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.6rem; padding: 0.85rem 1.1rem 0.25rem; }
@@ -1072,12 +1088,11 @@ button.act-skip:hover:not(:disabled), button.act-restore:hover:not(:disabled) { 
 .agents-error { grid-column: 1 / -1; margin: 0; }
 .agents-list { display: flex; flex-direction: column; gap: 0.15rem; position: sticky; top: 1rem; }
 .agents-list button {
-  display: flex; align-items: center; gap: 0.5rem; width: 100%; text-align: left; padding: 0.5rem 0.65rem; border-radius: var(--r);
+  display: flex; align-items: center; gap: 0.5rem; width: 100%; text-align: left; padding: 0.5rem 0.65rem; border-radius: var(--r-sm);
   background: transparent; color: var(--ink); border: 1px solid transparent; font-weight: 400;
 }
 .agents-list button:hover:not(:disabled) { background: var(--hover); opacity: 1; }
-.agents-list button.on { background: var(--sunken); border-color: var(--line-2); font-weight: 500; }
-.agents-list button.on:hover:not(:disabled) { background: var(--sunken); }
+.agents-list button.on { background: var(--hover); font-weight: 500; }
 .agents-list button[data-status='off'] { color: var(--ink-3); }
 .agents-list .agents-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agents-list button { padding: 0.4rem 0.55rem; }
@@ -1094,7 +1109,7 @@ button.act-skip:hover:not(:disabled), button.act-restore:hover:not(:disabled) { 
 .agent-target + .agent-target { border-top: 1px solid var(--line); }
 .agent-target-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .agent-target-main { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
-.agent-target-main > code { font-size: var(--fs-sm); overflow-wrap: break-word; }
+.agent-target-main > code { align-self: flex-start; font-size: var(--fs-sm); overflow-wrap: break-word; }
 .agent-target-sub { margin: 0 -1.1rem -0.7rem; border-top: 1px solid var(--line); }
 .agent-target-sub .agent-target { padding-left: 1.6rem; }
 .agent-target-main .help code { font-size: var(--fs-xs); margin-left: 0.25rem; }

@@ -1,6 +1,6 @@
 import { rich } from '../rich';
 import { DiffView } from './DiffView';
-import { tildify } from '../format';
+import { plural, tildify } from '../format';
 import { t } from '../i18n';
 import { baseName, type ApplyAgent } from '../types';
 
@@ -38,10 +38,10 @@ function kindLabel(kind: string): string {
 }
 
 /** A skill in the way that JustLikeMe did not make: the user can have it replaced (POST /api/apply/replace). */
-export const replaceable = (c: Change): boolean => c.kind === 'skill-link' && c.error === 'not-managed';
+export const replaceable = (c: Pick<Change, 'kind' | 'error'>): boolean => c.kind === 'skill-link' && c.error === 'not-managed';
 
 /** Why an apply skipped a file, in words. */
-function skipReason(c: Change & { error: string }): string {
+export function skipReason(c: Pick<Change, 'target' | 'kind'> & { error: string }): string {
   const { error } = c;
   if (replaceable(c)) return t('another skill has this name, maybe from an earlier install. Replacing it can be undone.');
   if (error === 'not-managed') return t('a file with this name exists and was not made by JustLikeMe');
@@ -50,6 +50,9 @@ function skipReason(c: Change & { error: string }): string {
   if (error === 'symlink') return t('it is a symlink or points outside the project, so JustLikeMe will not write to it');
   return t('its JustLikeMe section is damaged; fix or remove the markers');
 }
+
+/** A file's name; every skill's file is called SKILL.md, so it is named with its folder. */
+const fileLabel = (path: string): string => /[^\\/]+[\\/]SKILL\.md$/.exec(path)?.[0] ?? baseName(path);
 
 /** Lines added and removed between two texts, counted by line content. */
 function lineDelta(before: string | null, after: string): { add: number; del: number } {
@@ -63,48 +66,67 @@ function lineDelta(before: string | null, after: string): { add: number; del: nu
   return { add, del };
 }
 
-/** The files an apply would change, each one opening to its diff. */
+/** From this many, rows of one kind fold into a single row that opens to them. */
+const FOLD_AT = 3;
+
+/** The files an apply would change, each one opening to its diff; many skill links, or skipped skills, fold into one row. */
 export function ChangeList({ changes, busy, onReplace }: { changes: Change[]; busy: boolean; onReplace: (targets: string[]) => void }) {
+  const isLink = (c: Change) => !c.error && c.kind.startsWith('skill-') && c.kind !== 'skill-unlink';
+  const links = changes.filter(isLink);
+  const skipped = changes.filter(replaceable);
+  const folds = [
+    { rows: links, title: t('{links} to your playbooks', { links: plural(links.length, 'skill link') }), note: null },
+    { rows: skipped, title: t('{skills} skipped', { skills: plural(skipped.length, 'skill') }), note: t('Another skill has this name, maybe from an earlier install. Replacing it can be undone.') },
+  ].filter((f) => f.rows.length >= FOLD_AT);
+  const folded = new Set(folds.flatMap((f) => f.rows));
+  const row = (c: Change, inFold = false) => {
+    const link = c.kind.startsWith('skill-') && c.kind !== 'skill-unlink';
+    const d = link || c.error ? null : lineDelta(c.before, c.after);
+    const name = fileLabel(c.target);
+    const head = (
+      <>
+        <span className="change-path" title={c.target}>
+          <strong className="mono">{name}</strong> <span className="faint mono">{tildify(c.target.slice(0, c.target.length - name.length))}</span>
+        </span>
+        <span className="faint change-kind">{c.before === null && !link && !c.error ? t('New file') : kindLabel(c.kind)}</span>
+        {d ? (
+          <span className="change-delta" aria-label={t('{add} lines added, {del} removed', { add: d.add, del: d.del })}>
+            {d.add ? <span className="add">+{d.add}</span> : null} {d.del ? <span className="del">−{d.del}</span> : null}
+          </span>
+        ) : null}
+      </>
+    );
+    if (c.error)
+      return (
+        <div key={c.target} className="change-row">
+          {head}
+          {replaceable(c) ? <button type="button" className="ghost sm" disabled={busy} aria-label={t('Replace {name}', { name: tildify(c.target) })} onClick={() => onReplace([c.target])}>{t('Replace')}</button> : null}
+          {inFold ? null : <span className="error change-note">{t('Skipped: {reason}', { reason: skipReason({ ...c, error: c.error }) })}</span>}
+        </div>
+      );
+    if (link)
+      return (
+        <div key={c.target} className="change-row">
+          {head}
+          <span className="muted change-note">{rich(t('Links to {path}'), { path: <code>{tildify(c.after)}</code> })}</span>
+        </div>
+      );
+    return (
+      <details key={c.target} className="change">
+        <summary className="change-row">{head}</summary>
+        <DiffView before={c.before} after={c.after} />
+      </details>
+    );
+  };
   return (
     <div className="list change-list">
-      {changes.map((c) => {
-        const link = c.kind.startsWith('skill-') && c.kind !== 'skill-unlink';
-        const d = link || c.error ? null : lineDelta(c.before, c.after);
-        const head = (
-          <>
-            <span className="change-path" title={c.target}>
-              <strong className="mono">{baseName(c.target)}</strong> <span className="faint mono">{tildify(c.target.slice(0, c.target.length - baseName(c.target).length))}</span>
-            </span>
-            <span className="faint change-kind">{c.before === null && !link && !c.error ? t('New file') : kindLabel(c.kind)}</span>
-            {d ? (
-              <span className="change-delta" aria-label={t('{add} lines added, {del} removed', { add: d.add, del: d.del })}>
-                {d.add ? <span className="add">+{d.add}</span> : null} {d.del ? <span className="del">−{d.del}</span> : null}
-              </span>
-            ) : null}
-          </>
-        );
-        if (c.error)
-          return (
-            <div key={c.target} className="change-row">
-              {head}
-              {replaceable(c) ? <button type="button" className="ghost sm" disabled={busy} aria-label={t('Replace {name}', { name: tildify(c.target) })} onClick={() => onReplace([c.target])}>{t('Replace')}</button> : null}
-              <span className="error change-note">{t('Skipped: {reason}', { reason: skipReason({ ...c, error: c.error }) })}</span>
-            </div>
-          );
-        if (link)
-          return (
-            <div key={c.target} className="change-row">
-              {head}
-              <span className="muted change-note">{rich(t('Links to {path}'), { path: <code>{tildify(c.after)}</code> })}</span>
-            </div>
-          );
-        return (
-          <details key={c.target} className="change">
-            <summary className="change-row">{head}</summary>
-            <DiffView before={c.before} after={c.after} />
-          </details>
-        );
-      })}
+      {changes.filter((c) => !folded.has(c)).map((c) => row(c))}
+      {folds.map((f) => (
+        <details key={f.title} className="change change-fold">
+          <summary className="change-row"><span className="change-path">{f.title}</span>{f.note ? <span className="muted change-note">{f.note}</span> : null}</summary>
+          <div className="change-fold-rows">{f.rows.map((c) => row(c, true))}</div>
+        </details>
+      ))}
     </div>
   );
 }

@@ -143,6 +143,8 @@ export interface RunSummary {
   quiet: number;
   /** Input + output tokens the runs used (prompt-cache reads and writes left out). */
   tokens: number;
+  /** New rules learning found, by local day (YYYY-MM-DD); days that found none are left out. */
+  found: Record<string, number>;
   /** Every task that has runs (all time), newest first. */
   tasks: { task: string }[];
 }
@@ -151,7 +153,15 @@ export interface RunSummary {
 export function runSummary(db: Db, since: string): RunSummary {
   const rows = db.prepare(`SELECT status, record, ${QUIET_SQL} AS quiet FROM runs WHERE started_at >= ?`).all(since) as { status: string; record: string; quiet: number }[];
   let tokens = 0;
-  for (const r of rows) tokens += runTokens(JSON.parse(r.record) as RunRecord);
+  const found: Record<string, number> = {};
+  for (const r of rows) {
+    const run = JSON.parse(r.record) as RunRecord;
+    tokens += runTokens(run);
+    const n = run.learned?.new.length ?? 0;
+    const at = new Date(run.startedAt);
+    const day = [at.getFullYear(), at.getMonth() + 1, at.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
+    if (n) found[day] = (found[day] ?? 0) + n;
+  }
   const tasks = (db.prepare(`SELECT task, MAX(started_at) AS last FROM runs GROUP BY task ORDER BY last DESC`).all() as { task: string }[]).map((t) => ({ task: t.task }));
   return {
     since,
@@ -159,6 +169,7 @@ export function runSummary(db: Db, since: string): RunSummary {
     failed: rows.filter((r) => r.status === 'failed').length,
     quiet: rows.filter((r) => r.quiet).length,
     tokens,
+    found,
     tasks,
   };
 }

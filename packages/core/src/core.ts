@@ -1299,8 +1299,8 @@ export class Core extends EventEmitter {
     const r = startRun(this.db, COMPARE_TASK, { agent: this.config.agent, manual: true, agentCalled: true });
     try {
       const guard = this.withinBudget(metered.run, () => metered.usage().costUsd ?? 0);
-      const { found, error } = await compareRules(this.db, this.config.agent, guard.run, () => this.sent(), { model: this.config.model, say: sayWith(this.config.prompts) });
-      finishRun(this.db, r.id, { status: error ? 'failed' : 'done', error, modelUsage: metered.usage(), output: `${found} overlaps between accepted rules\n` });
+      const { error } = await compareRules(this.db, this.config.agent, guard.run, () => this.sent(), { model: this.config.model, say: sayWith(this.config.prompts) });
+      finishRun(this.db, r.id, { status: error ? 'failed' : 'done', error, modelUsage: metered.usage(), output: ((o) => `${o.merges.length} to merge, ${o.clashes.length} contradictions\n`)(this.ruleOverlaps()) });
       return error ? { ok: false, reason: 'failed', error } : { ok: true };
     } catch (e) {
       finishRun(this.db, r.id, { status: 'failed', error: (e as Error).message, modelUsage: metered.usage() });

@@ -149,6 +149,10 @@ export function soon(iso: string, now = new Date()): string {
   return when(iso);
 }
 
+/** What an agent said, on one line for a preview: its Markdown marks and line breaks taken out. */
+export const plainLine = (md: string): string =>
+  md.replace(/^…/, '').replace(/\*\*|\\?`+/g, '').replace(/^\s*(?:#{1,6}|[-*>])\s+/gm, '').replace(/\s+/g, ' ').trim();
+
 /** Rows split into runs of the same day, in order. */
 export function byDay<T>(rows: T[], at: (r: T) => string): { day: string; rows: T[] }[] {
   const out: { day: string; rows: T[] }[] = [];

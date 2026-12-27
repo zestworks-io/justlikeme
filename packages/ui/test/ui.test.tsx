@@ -97,20 +97,19 @@ describe('Inline quotes on a rule', () => {
     responses['/api/evidence/e1'] = { id: 'e1', kind: 'prompt', text: 'keep release notes short', project: '/Users/me/keepic', ts: '2026-11-20T10:00:00Z', ref: '' };
     const { unmount } = render(<CandidateCard c={cand as never} onChanged={() => {}} />);
     const chip = screen.getByRole('button', { name: /1 quote/ });
-    expect(chip.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(chip);
     expect(chip.getAttribute('aria-expanded')).toBe('true');
     const section = screen.getByRole('region', { name: 'Where this came from' });
     expect(await within(section).findByText('keep release notes short')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy();
     unmount();
-    // The next rule opens with its quotes showing; closing it is remembered too.
+    // The next rule opens with its quotes showing; closing them is remembered.
     render(<CandidateCard c={{ ...cand, id: 'c2' } as never} onChanged={() => {}} />);
     expect(screen.getByRole('region', { name: 'Where this came from' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /1 quote/ }));
     expect(screen.queryByRole('region', { name: 'Where this came from' })).toBeNull();
     expect(localStorage.getItem('jlm-quotes-open')).toBe('0');
+    fireEvent.click(screen.getByRole('button', { name: /1 quote/ }));
   });
 });
 
@@ -208,6 +207,15 @@ describe('Settings', () => {
     expect(within(copilot).getByText(/would see each playbook twice/)).toBeTruthy();
     fireEvent.click(within(copilot).getByRole('button', { name: "Use Claude Code's skills only" }));
     await waitFor(() => expect(calls.at(-1)).toMatchObject({ url: '/api/agents/copilot/fix', method: 'POST', body: { problem: 'skills-twice', fix: 'claude-only' } }));
+  });
+
+  it('skills skipped for the same reason are one notice, not one each', async () => {
+    const bad = ['a', 'b', 'c'].map((n) => ({ id: 'cannot-write', detail: 'not-managed', target: `/Users/me/.copilot/skills/jlm-${n}`, fixes: [] }));
+    const list = await openAgents(agentsList.map((a) => (a.key === 'copilot' ? { ...a, problems: bad as never } : a)));
+    fireEvent.click(within(list).getByRole('button', { name: /GitHub Copilot/ }));
+    const copilot = screen.getByRole('region', { name: 'GitHub Copilot' });
+    expect(within(copilot).getAllByText(/skipped: another skill has that name/).map((x) => x.textContent)).toEqual(['3 skills skipped: another skill has that name, maybe from an earlier install.']);
+    expect(copilot.textContent).not.toMatch(/not-managed/);
   });
 
   it("OpenCode's CLAUDE.md choice, and Preview shows a file's exact text", async () => {
@@ -693,8 +701,8 @@ describe('FolderNotice', () => {
     const { container, rerender } = render(<FolderNotice folders={[]} recheck={() => {}} />);
     expect(container.textContent).toBe('');
     rerender(<FolderNotice folders={[{ folder: '/Users/me/Documents', state: 'asking' }, { folder: '/Volumes/Work', state: 'denied' }]} recheck={() => {}} />);
-    expect(screen.getByText(/asking whether JustLikeMe may open your Documents folder/)).toBeTruthy();
-    expect(screen.getByText(/can't open your Work folder.*Files & Folders/)).toBeTruthy();
+    expect(screen.getByText(/asking whether JustLikeMe may open: Documents\./)).toBeTruthy();
+    expect(screen.getByText(/can't open: Work\..*Files & Folders/)).toBeTruthy();
     expect(screen.getByText(/Already on\? Turn it off and on again/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open System Settings' }));
     expect(calls.some((c) => c.url === '/api/folders/open-settings' && c.method === 'POST')).toBe(true);

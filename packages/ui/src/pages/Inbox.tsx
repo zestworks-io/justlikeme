@@ -703,8 +703,8 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
               </p>
             )}
               <div className="inbox-bar-end">
-                <button type="button" className={`quiet sm inbox-keys-toggle${keysOpen ? ' on' : ''}`} aria-expanded={keysOpen} aria-controls="inbox-keys" onClick={() => setKeysOpen((o) => !o)} title={t('Keyboard shortcuts (?)')}>
-                  <Icon name="keyboard" size={15} />{t('Shortcuts')}
+                <button type="button" className={`quiet sm inbox-keys-toggle${keysOpen ? ' on' : ''}`} aria-expanded={keysOpen} aria-controls="inbox-keys" onClick={() => setKeysOpen((o) => !o)} aria-label={t('Keyboard shortcuts (?)')} title={t('Keyboard shortcuts (?)')}>
+                  <Icon name="keyboard" size={15} />
                 </button>
                 <Segmented<View> name={t('Arrange the Inbox')} value={view} options={[['category', t('By category')], ['time', t('Newest first')]]} onChange={setView} />
               </div>

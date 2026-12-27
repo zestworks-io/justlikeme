@@ -22,7 +22,6 @@ export const zh: Record<string, string> = {
   'By category': '按类别',
   'Newest first': '最新在前',
   'Keyboard shortcuts (?)': '键盘快捷键 (?)',
-  'Shortcuts': '快捷键',
   'Keyboard shortcuts': '键盘快捷键',
   'Next item': '下一项',
   'Previous item': '上一项',

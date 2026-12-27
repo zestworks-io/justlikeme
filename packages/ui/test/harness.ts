@@ -26,7 +26,7 @@ export const lastWrite = (): Call | undefined => calls.filter((c) => c.method !=
 /**
  * Canned responses, reset before each test. Keys are "METHOD /path" or "/path" (any method); an exact match with the
  * query string wins, then a key without one matches the path with any query. A string is served as text, an object
- * with `__status` as an error `{ error }`, anything else as JSON. Unmatched requests get `{ ok: true }`; GET
+ * with `__status` as an error `{ error }`, anything else as JSON. Unmatched requests get `{ ok: true }`, a quote a 404; GET
  * /api/apply/rules and GET /api/overlaps start empty.
  */
 export const responses: Record<string, unknown> = {};
@@ -69,7 +69,8 @@ function respond(path: string, method: string): Response {
   const bare = path.split('?')[0];
   const keys = Object.keys(responses);
   const key = keys.find((k) => k === `${method} ${path}`) ?? keys.find((k) => k === path) ?? keys.find((k) => k === `${method} ${bare}`) ?? keys.find((k) => k === bare);
-  const v = key ? responses[key] : { ok: true };
+  // A quote no test set up is gone, as the service says.
+  const v = key ? responses[key] : bare.startsWith('/api/evidence/') ? { __status: 404, error: 'not found' } : { ok: true };
   if (typeof v === 'string') return new Response(v, { status: 200, headers: { 'content-type': 'text/plain' } });
   const err = v as { __status?: number; error?: string } | null;
   if (err && err.__status) return new Response(JSON.stringify({ error: err.error }), { status: err.__status });

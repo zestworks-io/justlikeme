@@ -62,6 +62,11 @@ function problems(r: RunRecord): string[] {
 function subject(r: RunRecord): string | null {
   const first = r.output?.split('\n')[0].trim() || null;
   if (r.task === AUTO) return decidedSummary(r.output) ?? first;
+  if (r.task === COMPARE) {
+    const m = r.output?.match(/^(\d+) to merge, (\d+) contradictions/);
+    if (!m) return null;
+    return [Number(m[1]) ? plural(Number(m[1]), 'possible merge') : '', Number(m[2]) ? plural(Number(m[2]), 'contradiction') : ''].filter(Boolean).join(' · ') || t('No repeats or contradictions');
+  }
   return r.task === 'learn' && r.output ? (learned(r) ?? first) : null;
 }
 
@@ -239,12 +244,41 @@ interface Summary {
   quiet: number;
   /** Input + output tokens the runs used. */
   tokens: number;
+  /** New rules found, by local day (YYYY-MM-DD). */
+  found?: Record<string, number>;
 }
 
 interface Filters {
   failed: boolean;
   /** Words to find in what a run worked on and said. */
   q: string;
+}
+
+/** New rules found on each of the last 7 days, as columns with their counts; nothing when none were found. */
+function FoundByDay({ found }: { found: Record<string, number> }) {
+  const now = new Date();
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6 + i);
+    const key = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
+    return { key, n: found[key] ?? 0, name: d.toLocaleDateString(locale(), { weekday: 'short' }), full: dayLabel(d.toISOString()) };
+  });
+  const max = Math.max(...days.map((d) => d.n));
+  if (!max) return null;
+  return (
+    <figure className="found-days" aria-labelledby="found-days">
+      <figcaption id="found-days">{t('New rules found, last 7 days')}</figcaption>
+      <ol className="plain">
+        {days.map((d) => (
+          <li key={d.key} title={`${d.full}: ${plural(d.n, 'new rule')}`}>
+            <span className="found-n">{d.n || ''}</span>
+            <i style={{ height: `${(d.n / max) * 3}rem` }} aria-hidden="true" />
+            <span className="found-day">{d.name}</span>
+            <span className="sr-only">{plural(d.n, 'new rule')}</span>
+          </li>
+        ))}
+      </ol>
+    </figure>
+  );
 }
 
 const PAGE = 50;
@@ -300,7 +334,7 @@ function RunRow({ r, icon, terms, onOpen }: { r: RunRecord; icon: string; terms:
       <button className="arow-open" onClick={onOpen}>
         <span className="arow-name"><span className="arow-icon"><Icon name={icon} size={14} /></span><Marked text={runName(r)} terms={terms} /> <StatusPill r={r} /></span>
         {r.status === 'failed' && r.error ? <span className="arow-error"><Marked text={r.error} terms={terms} /></span> : what ? <span className="arow-subject"><Marked text={what} terms={terms} /></span> : null}
-        {wrong.length ? <span className="arow-subject arow-problem">{wrong.join(' ')}</span> : null}
+        {wrong.map((x) => <span key={x} className="arow-subject arow-problem">{x}</span>)}
         {rules.slice(0, ROW_RULES).map((x) => <span key={x.id} className="arow-rule"><Marked text={x.text} terms={terms} /></span>)}
         {rules.length > ROW_RULES ? <span className="arow-rule more">{t('{n} more', { n: rules.length - ROW_RULES })}</span> : null}
       </button>
@@ -371,9 +405,11 @@ export function Runs({ onOpenSettings, status = null, refreshStatus, ...open }: 
   const filtered = filters.failed || filters.q.trim() !== '';
 
   return (
-    <main className="page">
+    <main className="page wide">
       <PageHead title={t('Activity')} sub={t('Everything JustLikeMe did with your agent, and what runs next.')} />
       <ComingUp status={status} refreshStatus={refreshStatus} onOpenSettings={onOpenSettings} />
+
+      {summary?.found ? <FoundByDay found={summary.found} /> : null}
 
       <section aria-label={t('Past runs')}>
         <div className="activity-head">

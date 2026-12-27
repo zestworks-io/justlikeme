@@ -322,7 +322,7 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
       {changes && changes.length > 0 ? (
         <section id="apply-files" aria-label={t('Files')}>
           <div className="apply-files-head">
-            <Head title={t('Files')} n={changes.length} />
+            <Head title={t('Files')} n={ok.length} />
             {inTheWay.length > 1 ? <button type="button" className="ghost sm" disabled={busy} onClick={() => void apply(inTheWay)}>{t('Replace all {n} skipped skills', { n: inTheWay.length })}</button> : null}
           </div>
           <Targets agents={agents} onStopped={changed} />

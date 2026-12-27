@@ -63,6 +63,9 @@ function searchTerms(q: string | undefined): string[] {
   return [...(q ?? '').matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] ?? m[2]).trim()).filter(Boolean).slice(0, 8);
 }
 
+/** The start of what was typed, without the context block an app puts in front of it (`<context>…</context>`). */
+const typedStart = (text: string | null) => text && text.replace(/^\s*<([a-z][\w-]*)>[\s\S]*?<\/\1>\s*/i, '').slice(0, 400);
+
 /** The sessions JustLikeMe has read, newest first, narrowed by search and filters, a page at a time. */
 /**
  * Folders sessions ran in, grouped by repository: a subfolder or worktree joins its repo (projects.ts). A folder that
@@ -147,7 +150,7 @@ export function listSessions(db: Db, query: SessionQuery = {}): SessionPage {
     .prepare(
       `SELECT s.id, s.agent, s.title, s.project, COALESCE(s.started_at, '') AS startedAt, COALESCE(s.ended_at, '') AS endedAt,
               (SELECT COUNT(*) FROM evidence e WHERE e.session_id = s.id) AS prompts,
-              (SELECT substr(e.text, 1, 400) FROM evidence e WHERE e.session_id = s.id ORDER BY e.ts LIMIT 1) AS firstPrompt,
+              (SELECT substr(e.text, 1, 4000) FROM evidence e WHERE e.session_id = s.id ORDER BY e.ts LIMIT 1) AS firstPrompt,
               ${hitSql} AS hit
        FROM sessions s ${filter}
        ORDER BY COALESCE(NULLIF(s.ended_at, ''), s.started_at) DESC, s.id LIMIT ? OFFSET ?`,
@@ -159,6 +162,7 @@ export function listSessions(db: Db, query: SessionQuery = {}): SessionPage {
   const sessions = rows.map((r) => ({
     ...r,
     prompts: Number(r.prompts),
+    firstPrompt: typedStart(r.firstPrompt),
     leftOut: offSessions.has(r.id) ? ('session' as const) : coveredBy.has(r.project) ? ('project' as const) : null,
   }));
   const counted = db

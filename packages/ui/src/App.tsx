@@ -169,7 +169,7 @@ export function App() {
       {page === 'inbox' ? <Inbox target={target} status={status} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
       {page === 'playbooks' ? <Playbooks target={target} waiting={waitingToApply(status.counts)} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
       {page === 'apply' ? <Apply waiting={unapplied} overlapping={overlapping} /> : null}
-      {page === 'agents' ? <Agents /> : null}
+      {page === 'agents' ? <Agents onOpenApply={openApply} /> : null}
       {page === 'runs' ? <Runs status={status} refreshStatus={refresh} onOpenSettings={openLearningSettings} onOpenInbox={openInbox} onOpenPlaybook={openPlaybook} /> : null}
       {page === 'sessions' ? <Sessions /> : null}
       {page === 'settings' ? <Settings key={settingsSection} section={settingsSection} status={status} refreshStatus={refresh} /> : null}

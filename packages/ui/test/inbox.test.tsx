@@ -169,7 +169,7 @@ describe('Inbox: a list in groups beside the selected item', () => {
     setup({ pending: [c('d1', 'design')] });
     await screen.findByRole('region', { name: 'Inbox items' });
     expect(screen.queryByRole('region', { name: 'Keyboard shortcuts' })).toBeNull();
-    const toggle = screen.getByRole('button', { name: 'Shortcuts' });
+    const toggle = screen.getByRole('button', { name: 'Keyboard shortcuts (?)' });
     fireEvent.click(toggle);
     const keys = screen.getByRole('region', { name: 'Keyboard shortcuts' });
     expect(toggle.getAttribute('aria-expanded')).toBe('true');

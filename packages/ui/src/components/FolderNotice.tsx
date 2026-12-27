@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { api } from '../api';
-import { t } from '../i18n';
+import { list, t } from '../i18n';
 import type { FolderAccess } from '../types';
 
 /** The folder's name as Finder shows it: Documents, Desktop, Downloads, iCloud Drive, or a volume's name. */
@@ -25,15 +25,13 @@ export function FolderNotice({ folders, recheck }: { folders?: FolderAccess[]; r
     return () => clearInterval(id);
   }, [denied, recheck]);
   if (!folders?.length) return null;
+  const named = (state: FolderAccess['state']) => list(folders.filter((f) => f.state === state).map((f) => folderName(f.folder)));
+  const asking = named('asking');
+  const refused = named('denied');
   return (
     <div className="folder-notice" role="status">
-      {folders.map((f) => (
-        <p key={f.folder} className={`callout${f.state === 'denied' ? ' red' : ''}`}>
-          {f.state === 'asking'
-            ? t('macOS is asking whether JustLikeMe may open your {folder} folder. Click Allow in that dialog; until then, projects there are left out.', { folder: folderName(f.folder) })
-            : t("JustLikeMe can't open your {folder} folder, so projects there are left out. Turn it on in System Settings → Privacy & Security → Files & Folders.", { folder: folderName(f.folder) })}
-        </p>
-      ))}
+      {asking ? <p className="callout">{t('macOS is asking whether JustLikeMe may open: {folders}. Click Allow; until then, projects there are left out.', { folders: asking })}</p> : null}
+      {refused ? <p className="callout red">{t("JustLikeMe can't open: {folders}. Projects there are left out. Turn it on in System Settings → Privacy & Security → Files & Folders.", { folders: refused })}</p> : null}
       {denied ? (
         <p className="callout red">
           {t('Already on? Turn it off and on again: after an update, macOS may not recognize the new version.')}{' '}

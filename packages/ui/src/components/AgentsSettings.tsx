@@ -3,6 +3,7 @@ import { api, events } from '../api';
 import { ago, plural, tildify } from '../format';
 import { list, t } from '../i18n';
 import { AGENT_NAMES, type AgentInfo, type AgentProblem, type AgentTarget, type ApplyAgent, type Config } from '../types';
+import { skipReason } from './ChangeList';
 import { DiffView } from './DiffView';
 import { Select } from './Select';
 import { Row, Switch } from './settings';
@@ -114,7 +115,6 @@ function InstallHint({ hint }: { hint: string }) {
   );
 }
 
-/** One problem, said plainly, with the fixes it has. */
 /** The files an apply would change for this agent, as diffs, then Apply or Cancel. */
 function ReviewChanges({ a, busy, onApply, onCancel }: { a: AgentInfo; busy: boolean; onApply: () => void; onCancel: () => void }) {
   const pending = a.targets.filter((x) => x.pending && x.kind !== 'skills');
@@ -148,6 +148,10 @@ function ReviewChanges({ a, busy, onApply, onCancel }: { a: AgentInfo; busy: boo
   );
 }
 
+/** Skills not written as another skill has their name: one notice for them all, settled on the Apply page. */
+const skillInTheWay = (p: AgentProblem) => p.id === 'cannot-write' && p.detail === 'not-managed' && /[\\/]skills[\\/][^\\/]+$/.test(p.target ?? '');
+
+/** One problem, said plainly, with the fixes it has. */
 function Problem({ a, p, onFix, busy }: { a: AgentInfo; p: AgentProblem; onFix: (fix: string) => void; busy: boolean }) {
   const [reviewing, setReviewing] = useState(false);
   const name = nameOf(a);
@@ -180,7 +184,7 @@ function Problem({ a, p, onFix, busy }: { a: AgentInfo; p: AgentProblem; onFix: 
         {reviewing ? <ReviewChanges a={a} busy={busy} onApply={() => onFix('apply')} onCancel={() => setReviewing(false)} /> : null}
       </div>
     );
-  return <div className="callout red agent-problem"><span>{t('Cannot write {file}: {reason}', { file: tildify(p.target ?? ''), reason: p.detail ?? '' })}</span></div>;
+  return <div className="callout red agent-problem"><span>{t('Cannot write {file}: {reason}', { file: tildify(p.target ?? ''), reason: skipReason({ target: p.target ?? '', kind: '', error: p.detail ?? '' }) })}</span></div>;
 }
 
 /** One file (or skills folder) the agent reads, with a preview of its exact text. */
@@ -215,7 +219,7 @@ function TargetRow({ agent, x }: { agent: ApplyAgent; x: AgentTarget }) {
 }
 
 /** The selected agent: what is wrong, its switches, what it gets, and (for the learning agent) how learning runs. */
-function AgentDetail({ a, tracked, onTracked, onChange, onFix, onFallback, busy, onBack }: {
+function AgentDetail({ a, tracked, onTracked, onChange, onFix, onFallback, busy, onBack, onOpenApply }: {
   /** Also write each project's CLAUDE.md and AGENTS.md: one switch, shown on the two agents whose project file it writes. */
   tracked: boolean;
   onTracked: (on: boolean) => void;
@@ -225,8 +229,10 @@ function AgentDetail({ a, tracked, onTracked, onChange, onFix, onFallback, busy,
   onFallback: (v: 'keep' | 'own') => void;
   busy: boolean;
   onBack: () => void;
+  onOpenApply?: () => void;
 }) {
   const name = nameOf(a);
+  const skipped = a.problems.filter(skillInTheWay);
   return (
     <section className="agents-detail" aria-labelledby={`agent-${a.key}`}>
       <button type="button" className="quiet sm agents-back" onClick={onBack}><span aria-hidden="true">← </span>{t('All agents')}</button>
@@ -246,7 +252,13 @@ function AgentDetail({ a, tracked, onTracked, onChange, onFix, onFallback, busy,
         </div>
       ) : (
         <>
-          {a.problems.map((p) => <Problem key={p.id + (p.target ?? '')} a={a} p={p} busy={busy} onFix={(fix) => onFix(p.id, fix)} />)}
+          {skipped.length ? (
+            <div className="callout agent-problem">
+              <span>{t('{skills} skipped: another skill has that name, maybe from an earlier install.', { skills: plural(skipped.length, 'skill') })}</span>
+              <span className="agent-fixes"><button type="button" className="ghost sm" onClick={onOpenApply}>{t('Replace on the Apply page')}</button></span>
+            </div>
+          ) : null}
+          {a.problems.filter((p) => !skillInTheWay(p)).map((p) => <Problem key={p.id + (p.target ?? '')} a={a} p={p} busy={busy} onFix={(fix) => onFix(p.id, fix)} />)}
           <div className="set-card">
             <Row id={`agent-learn-${a.key}`} label={t('Learn from its sessions')} help={<code>{tildify(a.readsFrom)}</code>}>
               <Switch id={`agent-learn-${a.key}`} checked={a.learn} onChange={(e) => onChange(a.key, { learn: e.target.checked })} />
@@ -316,7 +328,7 @@ let lastAgents: AgentInfo[] | null = null;
 export const forgetAgents = () => void (lastAgents = null);
 
 /** `cfg` may still be on its way: the agents are asked at the same time, and the page shows once both are here. */
-export function AgentsSettings({ cfg, put }: { cfg: Config | null; put: Put }) {
+export function AgentsSettings({ cfg, put, onOpenApply }: { cfg: Config | null; put: Put; onOpenApply?: () => void }) {
   const [agents, setAgentsState] = useState<AgentInfo[] | null>(lastAgents);
   const setAgents: typeof setAgentsState = (v) =>
     setAgentsState((prev) => (lastAgents = typeof v === 'function' ? v(prev) : v));
@@ -405,7 +417,7 @@ export function AgentsSettings({ cfg, put }: { cfg: Config | null; put: Put }) {
           </Fragment>
         ))}
       </nav>
-      <AgentDetail a={current} tracked={cfg.writeTrackedFiles} onTracked={(on) => void put({ writeTrackedFiles: on }, (c) => ({ ...c, writeTrackedFiles: on })).then(() => load())} busy={busy} onChange={(k, p) => void change(k, p)} onFix={(p, f) => void fix(current.key, p, f)} onFallback={(v) => void fallback(v)} onBack={() => (setShowList(true), toTop())} />
+      <AgentDetail onOpenApply={onOpenApply} a={current} tracked={cfg.writeTrackedFiles} onTracked={(on) => void put({ writeTrackedFiles: on }, (c) => ({ ...c, writeTrackedFiles: on })).then(() => load())} busy={busy} onChange={(k, p) => void change(k, p)} onFix={(p, f) => void fix(current.key, p, f)} onFallback={(v) => void fallback(v)} onBack={() => (setShowList(true), toTop())} />
     </div>
   );
 }

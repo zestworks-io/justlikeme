@@ -185,7 +185,7 @@ describe('Activity', () => {
     responses['/api/runs/r1'] = { now: { c1: { state: 'inbox' }, p1: { state: 'inbox' } } };
     render(<Runs />);
     const [row] = await screen.findAllByRole('button', { name: /Learning/ });
-    expect(document.querySelectorAll('.arow-problem')).toHaveLength(1);
+    expect(document.querySelectorAll('.arow-problem')).toHaveLength(3); // one line each
     fireEvent.click(row);
     const panel = await screen.findByRole('dialog', { name: 'Run' });
     expect([...panel.querySelectorAll('.run-problems p')].map((x) => x.textContent)).toEqual([
@@ -194,6 +194,19 @@ describe('Activity', () => {
     expect(within(within(panel).getByRole('region', { name: 'Contradictions' })).getByText('Use spaces')).toBeTruthy();
     expect(within(panel).getByText('Payments')).toBeTruthy();
     expect(await within(panel).findAllByRole('button', { name: 'In your Inbox' })).toHaveLength(2);
+  });
+
+  it('draws the new rules found on each of the last 7 days, and says what comparing the rules found', async () => {
+    const d = new Date();
+    const key = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-');
+    responses['/api/activity'] = { runs: 1, failed: 0, quiet: 0, tokens: 10, found: { [key]: 3 } };
+    responses['/api/runs'] = [run({ id: 'r1', task: 'compare-rules', output: '7 to merge, 1 contradictions\n' }), run({ id: 'r2', task: 'compare-rules', output: '0 to merge, 0 contradictions\n' })];
+    render(<Runs />);
+    const chart = await screen.findByRole('figure', { name: 'New rules found, last 7 days' });
+    expect(within(chart).getAllByRole('listitem')).toHaveLength(7);
+    expect(within(chart).getAllByRole('listitem').at(-1)!.title).toBe('Today: 3 new rules');
+    expect(screen.getByText('7 possible merges · 1 contradiction')).toBeTruthy();
+    expect(screen.getByText('No repeats or contradictions')).toBeTruthy();
   });
 
   it('names the rules a run only found more evidence for', async () => {

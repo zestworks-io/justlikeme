@@ -68,7 +68,7 @@ export function LearnNotice({ agent }: { agent: string }) {
   return (
     <p className="callout" role="note">
       <span>
-        {t('Learning sends short excerpts of what you said to your {agent} account, with secrets redacted. Each run shows its token use under Activity, and the daily run limit is in Settings → Learning.', { agent })}
+        {t('Learning sends short excerpts of what you said to your {agent} account, with secrets redacted. Each run shows its token use under Activity, and you can set a monthly budget in Settings → Learning.', { agent })}
       </span>
     </p>
   );
