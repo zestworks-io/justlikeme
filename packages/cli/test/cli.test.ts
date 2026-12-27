@@ -135,7 +135,7 @@ describe('jlm', () => {
   it('status --json works without a daemon', () => {
     const r = jlm('status', '--json');
     expect(r.code).toBe(0);
-    expect(JSON.parse(r.out).counts).toEqual({ evidence: 0, pending: 0, covered: 0, waiting: 0, playbooks: 0, rules: 0, notFollowed: 0 });
+    expect(JSON.parse(r.out).counts).toEqual({ evidence: 0, pending: 0, covered: 0, waiting: 0, playbooks: 0, rules: 0, notFollowed: 0, overlaps: 0 });
   });
 
   it('uninstall leaves a JLM_HOME that is not JustLikeMe\'s, and creates nothing in it', { timeout: 30_000 }, () => {
