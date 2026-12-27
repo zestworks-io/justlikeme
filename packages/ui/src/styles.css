@@ -1013,13 +1013,13 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 .inbox-row-meta { color: var(--ink-3); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .inbox-row-acts { display: flex; }
 .inbox-row-acts button { padding: 0.3rem; }
-.inbox-detail { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; min-width: 0; scrollbar-gutter: stable; padding-right: 0.5rem; }
+.inbox-detail { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow: auto; min-width: 0; scrollbar-gutter: stable; }
 .is-mac-desktop .inbox-detail { top: 2.6rem; max-height: calc(100vh - 3.2rem); }
 .inbox-detail-head { display: flex; align-items: center; gap: 0.6rem; margin: 0 0 0.6rem; font-size: var(--fs-sm); min-height: 1.9rem; }
 .inbox-detail-head .faint { margin-left: auto; }
 .inbox-close { padding: 0.3rem; }
 /* Closed: the list takes the width. */
-.inbox-split.pane-closed { grid-template-columns: minmax(0, 52rem); }
+.inbox-split.pane-closed { grid-template-columns: minmax(0, 1fr); }
 .inbox-split.pane-closed .inbox-detail { display: none; }
 .inbox-detail .inline-quotes { margin-top: 0; border-top: 0; }
 .inbox-detail > .entry { border: 1px solid var(--line); border-radius: var(--r); overflow: clip; }
@@ -1034,7 +1034,6 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
   .inbox-split.detail-open .inbox-detail { display: block; }
   .inbox-back { display: inline-flex; }
   .inbox-close { display: none; }
-  .inbox-split.pane-closed { grid-template-columns: minmax(0, 1fr); }
 }
 /* In the detail pane a card has room to read top to bottom: actions under the text, a pair one above the other. */
 .inbox-detail .review-row { grid-template-columns: minmax(0, 1fr); padding: 0.9rem 1.1rem 1rem; }
