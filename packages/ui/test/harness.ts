@@ -27,7 +27,7 @@ export const lastWrite = (): Call | undefined => calls.filter((c) => c.method !=
  * Canned responses, reset before each test. Keys are "METHOD /path" or "/path" (any method); an exact match with the
  * query string wins, then a key without one matches the path with any query. A string is served as text, an object
  * with `__status` as an error `{ error }`, anything else as JSON. Unmatched requests get `{ ok: true }`; GET
- * /api/apply/rules starts empty.
+ * /api/apply/rules and GET /api/overlaps start empty.
  */
 export const responses: Record<string, unknown> = {};
 
@@ -85,6 +85,7 @@ export function useHarness(): void {
     for (const k of Object.keys(responses)) delete responses[k];
     // A list the Apply panel always asks for: none, unless a test says otherwise.
     responses['GET /api/apply/rules'] = { going: [], removing: [], held: [] };
+    responses['GET /api/overlaps'] = { merges: [], clashes: [], uncompared: 0 };
     clip.writeText.mockClear();
     FakeEventSource.open.clear();
     setConnection({ base: BASE, token: 'tok' });

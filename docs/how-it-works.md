@@ -65,6 +65,8 @@ The Agents page (in the sidebar) lists every agent beside the one you select (in
 
 Applying has its own page, **Apply** in the sidebar, whose badge counts the rules waiting to go in or come out (each one shows *Not applied yet* on Playbooks); the inbox shows a reminder with *Review and apply* (the first button once a batch is done or everything is decided) that opens it.
 
+Rules accepted or reworded one at a time can end up repeating or contradicting each other. After each learning run (only when a rule is new or changed, in one model call) your accepted rules are compared with each other, and the Apply page starts with what was found. Rules that say much the same come with one rule to replace them: edit it, then merge, and it keeps every quote behind the ones it replaces; or keep them separate. A pair that contradicts says why: edit, hold back or delete either, or keep both. Nothing is merged without you, also in *Decide for me*. When rules have changed since the last look, *Check now* compares them before you apply.
+
 The page lists the rules it adds and which agents each one goes to (new, changed since they reached your agents, or only a new place), each of which you can edit, hold back (kept in its playbook but not sent, until you send it again) or delete before it goes out; the lines it removes, from which agents and why (held back, reworded or deleted, a project folder that is gone, and so on); and the agents written for, each of which can be stopped there.
 
 You see the diff first, every earlier apply shows the rules it put in and took out, and every apply can be undone.
@@ -73,7 +75,7 @@ A file you edit between the preview and the apply keeps your edit: our section i
 
 ## 5. Is it working?
 
-Once a rule reached your agents, saying it again means the agent is not following it. A rule you said again in two or more agent sessions that started after it was applied (in projects where it applies) shows in the inbox as *Not followed*, with the quotes and firmer wording the model suggests (asked once per wording, during learning).
+Once a rule reached your agents, saying it again means the agent is not following it. A rule you said again in two or more agent sessions that started after it was applied (in projects where it applies) shows in the inbox as *Not followed*, with the quotes and firmer wording the model suggests (asked once per wording, during learning). The model sees your other rules when it writes it, and a second call checks the result against them: wording that contradicts another rule is never offered.
 
 Use that wording, make it a red line, edit it, or keep watching. Rewording a rule, changing its type or undoing the apply starts the count over.
 
@@ -87,7 +89,7 @@ A rule for everywhere is offered only after 120 days without anyone saying it (c
 
 Settings → Learning also holds a monthly learning budget, the model used for reading history, how long undecided suggestions stay in the Inbox (30 days by default) and how long Activity is kept (90 days by default; this month's always stays).
 
-**Prompts.** What each kind of call is told (reading history, combining rules, suggesting playbooks, firmer wording) is
+**Prompts.** What each kind of call is told (reading history, combining rules, comparing your rules, suggesting playbooks, firmer wording) is
 shown in full in Settings → Prompts, and its judgement can be edited: what to learn and skip, what counts as the same
 rule, and anything else you want to add. The rest is fixed, because the code reads or enforces it: rule types, the red line definition, limits, the answer
 format. Edits are redacted like everything else that is sent. With none, the prompts are the built-in ones.

@@ -1193,6 +1193,19 @@ button.act-skip:hover:not(:disabled), button.act-restore:hover:not(:disabled) { 
 .outgoing-meta { font-size: var(--fs-sm); }
 .outgoing-meta .tag { font-size: inherit; }
 .outgoing .undo-ask { margin-top: 0.35rem; }
+/* Apply page: rules that repeat or contradict each other, settled before they go out. */
+.overlap-list { display: flex; flex-direction: column; gap: 0.75rem; }
+.overlap-list > .overlap { padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: var(--r); }
+.overlap-list > .overlap.is-clash { border-color: color-mix(in srgb, var(--amber) 45%, var(--line)); }
+.overlap-head { margin: 0 0 0.4rem; font-weight: 600; }
+.overlap-why { margin: -0.2rem 0 0.6rem; color: var(--ink-2); }
+.overlap textarea { width: 100%; resize: none; }
+.overlap-sub { margin: 0.7rem 0 0; font-size: var(--fs-sm); color: var(--ink-2); }
+.overlap-rules { margin: 0.25rem 0 0; padding-left: 1.1rem; font-size: var(--fs-sm); line-height: 1.45; color: var(--ink-2); }
+.overlap-rules > li { padding: 0; }
+.overlap-rules > li + li { margin-top: 0.3rem; }
+.overlap > .actions { margin: 0.7rem 0 0; }
+.overlap-compare { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: 0.75rem 0 0; font-size: var(--fs-sm); }
 .apply-targets { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0.25rem 0 0.5rem; font-size: var(--fs-sm); }
 .target-pill { font-size: var(--fs-sm); padding: 0.1rem 0.25rem 0.1rem 0.6rem; color: var(--ink); }
 .target-pill.on { border-color: var(--red); }

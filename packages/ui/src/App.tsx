@@ -136,14 +136,18 @@ export function App() {
     : batch.quietAt !== null ? t('{n} new since your last batch · {total} waiting in all', { n: inboxCount, total: inboxTotal })
     : t('{n} in this batch · {total} waiting in all', { n: inboxCount, total: inboxTotal });
   // Rules going into agents' files or coming out on the next apply: counted on Apply, Playbooks and the Inbox.
-  const { n: unapplied, words: unappliedWords } = waitingToApply(status.counts);
+  const { n: unapplied, words: unappliedWords, known } = waitingToApply(status.counts);
   const unappliedHint = t('{changes} not applied yet', { changes: unappliedWords });
+  // With nothing to apply, the badge counts the rules there to settle (repeats and contradictions) instead.
+  const overlapping = status.counts.overlaps ?? 0;
+  const applyCount = unapplied || (known ? overlapping : 0);
+  const applyHint = unapplied ? unappliedHint : t('Repeats and contradictions');
   const item = ([p, label, icon]: [Page, string, string]) => (
     <button key={p} className={page === p ? 'on' : ''} aria-current={page === p ? 'page' : undefined} onClick={() => setPage(p)} title={label}>
       <Icon name={icon} />
       <span className="label">{label}</span>
       {p === 'inbox' && inboxCount ? <><span className="count hot" title={inboxHint} aria-hidden="true">{inboxCount}</span><span className="sr-only">{`, ${inboxHint ?? inboxCount}`}</span></> : null}
-      {p === 'apply' && unapplied ? <><span className="count warn" title={unappliedHint} aria-hidden="true">{unapplied}</span><span className="sr-only">{`, ${unappliedHint}`}</span></> : null}
+      {p === 'apply' && applyCount ? <><span className="count warn" title={applyHint} aria-hidden="true">{applyCount}</span><span className="sr-only">{`, ${unapplied ? applyHint : `${applyHint}: ${overlapping}`}`}</span></> : null}
     </button>
   );
   return (
@@ -164,7 +168,7 @@ export function App() {
       <Suspense fallback={pageLoading()}>
       {page === 'inbox' ? <Inbox target={target} status={status} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
       {page === 'playbooks' ? <Playbooks target={target} waiting={waitingToApply(status.counts)} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
-      {page === 'apply' ? <Apply waiting={waitingToApply(status.counts).n} /> : null}
+      {page === 'apply' ? <Apply waiting={unapplied} overlapping={overlapping} /> : null}
       {page === 'agents' ? <Agents /> : null}
       {page === 'runs' ? <Runs status={status} refreshStatus={refresh} onOpenSettings={openLearningSettings} onOpenInbox={openInbox} onOpenPlaybook={openPlaybook} /> : null}
       {page === 'sessions' ? <Sessions /> : null}

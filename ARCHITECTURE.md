@@ -61,7 +61,8 @@ into the files each agent reads. There is no JustLikeMe server.
    left out, each item capped), `prompt.ts` builds the prompt (the parts users can edit
    are in `prompts.ts`), the runner asks your agent, and `extract.ts` validates
    the JSON, redacts it again, and stores `candidates`. `dedupe.ts` / `merge.ts` fold repeats and spot
-   contradictions with accepted rules, `suggest.ts` proposes new playbooks, `review.ts` decides the inbox when you
+   contradictions with accepted rules, `overlaps.ts` compares accepted rules with each other (merges and
+   contradictions to settle on the Apply page), `suggest.ts` proposes new playbooks, `review.ts` decides the inbox when you
    chose *Decide for me*.
 4. **Inbox** (the `candidates` table, `ui/src/pages/Inbox.tsx`): you accept, edit, rescope, reject, or set aside with
    *Not now*. Accepted rules go into a playbook: a Markdown file in `playbooks/` (`core/src/playbooks/store.ts`), with

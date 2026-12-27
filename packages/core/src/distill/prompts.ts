@@ -8,7 +8,7 @@
 import { CoreError } from '../errors.js';
 import { redact } from '../redact.js';
 
-export const PROMPT_IDS = ['reading', 'combining', 'playbooks', 'wording'] as const;
+export const PROMPT_IDS = ['reading', 'combining', 'comparing', 'playbooks', 'wording'] as const;
 export type PromptId = (typeof PROMPT_IDS)[number];
 
 interface Section {
@@ -53,6 +53,17 @@ const SECTIONS = {
     text: 'product decisions rather than the developer\'s working standards: what one app does or offers its users (its features, pricing or business model, trial lengths, onboarding steps, which options a screen has, its copy). How the developer works or the quality bar they hold across projects is not a product decision.',
   },
   'combining.extra': { prompt: 'combining', empty: 'extra', text: '' },
+  'comparing.merge': {
+    prompt: 'comparing',
+    empty: 'off',
+    text: 'groups of rules an agent would follow better as one: they say the same thing, or cover the same moment and the same kind of work (several audits to run after finishing, several ways to check a screen), so the agent has to piece one instruction together from several. Not rules that only share a topic.',
+  },
+  'comparing.conflicts': {
+    prompt: 'comparing',
+    empty: 'off',
+    text: 'where following one breaks the other in the same situation, e.g. "commit means commit only, never push" and "when asked to commit, push to main", or "bump the version for a release" and "never change the version without asking". Not a general rule and its stated exception.',
+  },
+  'comparing.extra': { prompt: 'comparing', empty: 'extra', text: '' },
   'playbooks.worth': {
     prompt: 'playbooks',
     text: '- no existing playbook already covers that theme (a rule filed in the wrong playbook is not a reason);\n- the theme carries over to other projects, not one product.',

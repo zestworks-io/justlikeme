@@ -134,6 +134,16 @@ exact diff:
 A line under the title sums it up: how many rules it adds, how many it removes, and how many files change; each part
 jumps to its list.
 
+**Repeats and contradictions** comes first when your accepted rules overlap. Settle these before you apply:
+
+- **Merge into one rule** shows the wording that would replace two or more rules. Edit it if you like, then **Merge**;
+  the quotes behind all of them are kept. **Keep separate** leaves them, and they are not offered again.
+- **These contradict each other** says what cannot both be done. Edit, hold back or delete either rule there, or
+  **Keep both as they are**.
+
+Rules are compared after each learning run. When some are new or changed since, **Check now** compares them right away
+(one model call on your plan).
+
 **Adding to your agents** lists each rule the apply puts into an agent's file, with where it goes ("To Claude Code,
 Codex"). A rule is marked *New*, or *Changed since it reached your agents*; one with no mark is already in some
 files and goes to a new place, such as an agent you just turned on or a project that now matches it. Each one can be
@@ -246,7 +256,7 @@ budget is used up, learning waits until next month and the Inbox says so.
 
 **Prompts:** what JustLikeMe tells the model, and how to change it. There are four: *Reading history* (what to learn,
 what to skip, how to word a rule), *Combining rules* (repeats, related rules, contradictions, product decisions to
-drop), *Suggesting playbooks* and *Firmer wording*. Each opens with its editable parts filled in; **The whole prompt**
+drop), *Comparing your rules* (which accepted rules to merge, contradictions), *Suggesting playbooks* and *Firmer wording*. Each opens with its editable parts filled in; **The whole prompt**
 shows everything that is sent. The rest is fixed, because JustLikeMe needs it to read the answer.
 
 - Press **Save** to use your text. Text you haven't saved is kept until you quit the app. **Reset to default** brings

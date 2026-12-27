@@ -292,6 +292,11 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
     ],
     ['POST', /^\/api\/rules\/([^/]+)\/keep-watching$/, (_r, [id]) => (core.keepWatching(id), { ok: true })],
     ['POST', /^\/api\/rules\/([^/]+)\/keep$/, (_r, [id]) => (core.keepRule(id), { ok: true })],
+    // Accepted rules that repeat or contradict each other (distill/overlaps.ts), and the user's answers.
+    ['GET', /^\/api\/overlaps$/, () => core.ruleOverlaps()],
+    ['POST', /^\/api\/overlaps\/compare$/, () => core.compareNow()],
+    ['POST', /^\/api\/overlaps\/([^/]+)\/merge$/, (_r, [id], b) => core.mergeRules(id, ruleText(optStr(b, 'text') ?? ''))],
+    ['POST', /^\/api\/overlaps\/([^/]+)\/keep$/, (_r, [id]) => (core.keepRulesApart(id), { ok: true })],
     ['GET', /^\/api\/apply\/plan$/, () => core.applyPlan()],
     ['GET', /^\/api\/apply\/rules$/, () => core.applyRules()],
     ['POST', /^\/api\/apply$/, (_r, _p, b) => core.apply(applyAgents(b))],

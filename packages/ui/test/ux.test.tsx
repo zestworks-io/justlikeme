@@ -9,7 +9,7 @@ import { Apply } from '../src/pages/Apply';
 import { Playbooks } from '../src/pages/Playbooks';
 import { Runs } from '../src/pages/Runs';
 import { playbookTitle, type Status } from '../src/types';
-import { calls, choose, responses, useHarness } from './harness';
+import { calls, choose, lastWrite, responses, useHarness } from './harness';
 
 useHarness();
 
@@ -440,6 +440,53 @@ describe('Apply page: what goes out', () => {
     expect(screen.getByText('Project folder not found: shop · From Codex').getAttribute('title')).toBe('~/code/shop');
     expect(screen.getByText('Held back · From GitHub Copilot')).toBeTruthy();
     expect(screen.getByText('Old wording or a deleted rule · From Claude Code, GitHub Copilot')).toBeTruthy();
+  });
+});
+
+describe('Apply page: repeats and contradictions', () => {
+  const rule = (id: string, text: string, type = 'rule') => ({ id, domain: 'workstyle', type, scope: 'global', text, evidenceIds: [], confidence: 0.9, updatedAt: 'x' });
+  const merge = { id: 'm1', rules: [rule('r1', 'Audit the change'), rule('r2', 'Audit after a change')], text: 'After every change, audit it', type: 'procedure', scope: 'global' };
+  const clash = { id: 'c1', rules: [rule('r3', 'Commit and push'), rule('r4', 'Never push unless told', 'redline')], why: 'One pushes on every commit.' };
+  const setup = (o: object) => {
+    responses['/api/applies'] = [];
+    responses['GET /api/apply/plan'] = [];
+    responses['GET /api/overlaps'] = { merges: [], clashes: [], uncompared: 0, ...o };
+    render(<Apply />);
+  };
+
+  it('merges with the wording as edited, or keeps the rules separate', async () => {
+    setup({ merges: [merge] });
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Merged rule' }), { target: { value: 'Audit it, then fix it' } });
+    expect(screen.getByText('Audit after a change')).toBeTruthy();
+    responses['POST /api/overlaps/m1/merge'] = { __status: 404, error: 'these rules have changed' };
+    fireEvent.click(screen.getByRole('button', { name: 'Merge 2 rules' }));
+    expect(await screen.findByText('these rules have changed')).toBeTruthy();
+    responses['GET /api/overlaps'] = { merges: [], clashes: [], uncompared: 1 };
+    responses['POST /api/overlaps/m1/merge'] = rule('r1', 'Audit it, then fix it');
+    fireEvent.click(screen.getByRole('button', { name: 'Merge 2 rules' }));
+    await waitFor(() => expect(lastWrite()).toMatchObject({ url: '/api/overlaps/m1/merge', body: { text: 'Audit it, then fix it' } }));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Merged rule' })).toBeNull());
+  });
+
+  it('a contradiction says why; either rule can be changed there, or both kept', async () => {
+    setup({ clashes: [clash] });
+    expect(await screen.findByText('One pushes on every commit.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit: Commit and push' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep both as they are' }));
+    await waitFor(() => expect(lastWrite()?.url).toBe('/api/overlaps/c1/keep'));
+  });
+
+  it('rules not checked yet: Check now compares them, and says why when it cannot', async () => {
+    setup({ uncompared: 2 });
+    expect(await screen.findByText('2 rules not checked yet for repeats and contradictions.')).toBeTruthy();
+    responses['POST /api/overlaps/compare'] = { ok: false, reason: 'running' };
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByText('Learning is already running. Try again when it finishes.')).toBeTruthy();
+    responses['POST /api/overlaps/compare'] = { ok: true };
+    responses['GET /api/overlaps'] = { merges: [merge], clashes: [], uncompared: 0 };
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByRole('textbox', { name: 'Merged rule' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
   });
 });
 

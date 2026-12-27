@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAction } from '../hooks/useAction';
 import { ChangeList, replaceable, type Change } from '../components/ChangeList';
-import { holdWhy, RuleEditor, type RulePatch } from '../components/RuleEditor';
+import { OverlapList, NO_OVERLAPS, type Overlaps } from '../components/Overlaps';
+import { RuleItem } from '../components/RuleItem';
 import { Icon, InlineError, PageHead, Skeleton } from '../components/ui';
 import { plural, tildify, waitingToApply, when } from '../format';
 import { list, t } from '../i18n';
@@ -42,60 +43,6 @@ function whyOut(w: RemovalWhy): string {
     case 'global': return t('Now applies everywhere');
     case 'moved': return t('Moved to another file');
   }
-}
-
-/**
- * One rule, managed in place: Edit (its wording, where it applies, its playbook), Hold back (kept in its playbook,
- * not sent; a held one gets Send to agents instead) or Delete (asked first: neither sent nor suggested again).
- */
-function RuleItem({ r, meta, held, onChanged }: { r: Rule; meta: string; held?: boolean; onChanged: () => unknown }) {
-  const [editing, setEditing] = useState(false);
-  const [ask, setAsk] = useState(false);
-  const { busy, error, run } = useAction();
-  const put = (patch: RulePatch | { held: boolean }) => run(async () => {
-    await api.put(`/api/rules/${encodeURIComponent(r.id)}`, patch);
-    setEditing(false);
-    await onChanged();
-  });
-  const remove = () => run(async () => {
-    await api.post(`/api/rules/${encodeURIComponent(r.id)}/delete`);
-    await onChanged();
-  });
-  return (
-    <li className={`outgoing${r.type === 'redline' ? ' is-redline' : ''}${held ? ' is-held' : ''}`}>
-      <div className="outgoing-body">
-        {editing ? (
-          <RuleEditor r={r} busy={busy} onSave={put} onCancel={() => setEditing(false)} />
-        ) : (
-          <>
-            <span className="outgoing-text">{r.text}</span>
-            <span className="faint outgoing-meta"><span className={`tag tag-${r.type}`}>{TYPE_LABEL[r.type]}</span> · {meta}</span>
-          </>
-        )}
-        {ask ? (
-          <span className="undo-ask" role="group" aria-label={t('Delete this rule?')}>
-            <span><strong>{t('Delete this rule?')}</strong> <span className="muted">{t("Your agents stop getting it the next time you apply, and it won't be suggested again.")}</span></span>{' '}
-            <button className="sm danger" autoFocus disabled={busy} onClick={() => void remove()}>{t('Delete')}</button>{' '}
-            <button className="ghost sm" disabled={busy} onClick={() => setAsk(false)}>{t('Cancel')}</button>
-          </span>
-        ) : null}
-        {error ? <InlineError>{error}</InlineError> : null}
-      </div>
-      {!ask && !editing ? (
-        <span className="outgoing-actions">
-          {held ? (
-            <button className="ghost sm" disabled={busy} onClick={() => void put({ held: false })} aria-label={t('Send to agents: {rule}', { rule: r.text })}>{t('Send to agents')}</button>
-          ) : (
-            <>
-              <button className="quiet sm" disabled={busy} onClick={() => setEditing(true)} aria-label={t('Edit: {rule}', { rule: r.text })}>{t('Edit')}</button>
-              <button className="quiet sm" disabled={busy} onClick={() => void put({ held: true })} aria-label={t('Hold back: {rule}', { rule: r.text })} title={holdWhy()}>{t('Hold back')}</button>
-              <button className="quiet sm" disabled={busy} onClick={() => setAsk(true)} aria-label={t('Delete: {rule}', { rule: r.text })}>{t('Delete')}</button>
-            </>
-          )}
-        </span>
-      ) : null}
-    </li>
-  );
 }
 
 /**
@@ -219,15 +166,17 @@ function AppliedItem({ h, busy, asking, onAsk, onUndo }: { h: Applied; busy: boo
 const Head = ({ title, n }: { title: string; n: number }) => <h2 className="apply-sub">{title} <span className="count">{n}</span></h2>;
 
 /**
- * Apply to your agents, a page of its own (opened from the sidebar, the Inbox's reminder and Playbooks): the rules
- * going out, each one can be edited, held back or deleted, with the agents it goes to; the lines coming out; the agents
+ * Apply to your agents, a page of its own (opened from the sidebar, the Inbox's reminder and Playbooks): rules that
+ * repeat or contradict each other, to settle first (components/Overlaps.tsx); the rules going out, each one can be edited, held back or deleted, with the agents it goes to; the lines coming out; the agents
  * written for (each one can be stopped) and the files, as diffs; then Apply. Below, the rules held back (each one can
  * be sent again) and earlier applies, each one undoable. An apply or undo updates the status (its event), so the
- * not-applied counts follow on their own; `waiting` is that count, and the page asks again when it moves.
+ * not-applied counts follow on their own; `waiting` is that count (`overlapping`, the overlaps to settle), and the page
+ * asks again when either moves.
  */
-export function Apply({ waiting: counted }: { waiting?: number } = {}) {
+export function Apply({ waiting: counted, overlapping }: { waiting?: number; overlapping?: number } = {}) {
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [rules, setRules] = useState<ApplyRules>(NONE);
+  const [overlaps, setOverlaps] = useState<Overlaps>(NO_OVERLAPS);
   /** Which agents still get rules (config): a stopped one's files may still change, its rules coming out. */
   const [giving, setGiving] = useState<Partial<Record<ApplyAgent, boolean>>>({});
   const [result, setResult] = useState<{ applyId: string; failed: { target: string; reason: string }[]; replaced?: boolean } | null>(null);
@@ -247,10 +196,11 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
   /** What would go out now: asked again after any change here (a rule edited, held, deleted, an agent stopped). */
   const loadPlan = async () => {
     const ask = ++planAsk.current;
-    const [plan, ruleList, config] = await Promise.all([
+    const [plan, ruleList, config, overlapping] = await Promise.all([
       api.get<Change[]>('/api/apply/plan').then((c) => ({ c }), (e: Error) => ({ error: e.message })),
       api.get<ApplyRules>('/api/apply/rules').catch(() => NONE),
       api.get<{ agents?: Partial<Record<ApplyAgent, { rules?: boolean }>> }>('/api/config').catch(() => null),
+      api.get<Overlaps>('/api/overlaps').catch(() => NO_OVERLAPS),
     ]);
     if (ask !== planAsk.current) return;
     // Set together, so the files and the rules shown always come from the same moment.
@@ -259,6 +209,7 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
       setPlanError(null);
     } else setPlanError(plan.error);
     setRules(ruleList);
+    setOverlaps(overlapping);
     if (config) setGiving(Object.fromEntries(Object.entries(config.agents ?? {}).map(([k, v]) => [k, v?.rules !== false])));
   };
   useEffect(() => {
@@ -267,7 +218,7 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
   // Asked again when the status's count moves while the page is open (a rule accepted in another window, learning).
   useEffect(() => {
     void loadPlan();
-  }, [counted]);
+  }, [counted, overlapping]);
   /** After a change made here, an earlier result or undo note no longer describes the page. */
   const changed = () => (setError(null), setResult(null), setUndoSkipped(null), loadPlan());
   const agents = [...new Set((changes ?? []).flatMap((c) => (c.agent && c.agent !== 'shared' && !c.error && giving[c.agent] ? [c.agent] : [])))].sort(byOrder);
@@ -339,6 +290,7 @@ export function Apply({ waiting: counted }: { waiting?: number } = {}) {
       ) : null}
       {!changes && !planError ? <Skeleton rows={3} label={t('Working out what would change…')} /> : null}
       {changes && changes.length === 0 && !result ? <p className="muted">{t('Your agents already have the latest rules.')}</p> : null}
+      {changes ? <OverlapList o={overlaps} onChanged={changed} /> : null}
       {changes && rules.going.length ? (
         <section id="apply-going" aria-label={t('Adding to your agents')}>
           <Head title={t('Adding to your agents')} n={rules.going.length} />

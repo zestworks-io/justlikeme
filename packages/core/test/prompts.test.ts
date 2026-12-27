@@ -164,7 +164,7 @@ describe('Settings: the prompts', () => {
 
   it('are listed whole: fixed text with each section in its place', () => {
     const ps = core.prompts();
-    expect(ps.map((p) => [p.id, p.sections.length])).toEqual([['reading', 4], ['combining', 5], ['playbooks', 2], ['wording', 2]]);
+    expect(ps.map((p) => [p.id, p.sections.length])).toEqual([['reading', 4], ['combining', 5], ['comparing', 3], ['playbooks', 2], ['wording', 2]]);
     for (const p of ps) expect(p.parts.filter((x) => 'section' in x).map((x) => (x as { section: string }).section)).toEqual(p.sections.map((s) => s.id));
     expect(JSON.stringify(ps[0].parts)).toContain('[your messages]');
   });
@@ -181,13 +181,13 @@ describe('Settings: the prompts', () => {
   it('look again clears only its own marks and calls no model', () => {
     setSetting(db, 'dedupe:v4:all', '["a"]');
     setSetting(db, 'playbook-suggest:seen', '["a"]');
-    setSetting(db, 'rules:stronger', '{"r1":{"forText":"a","text":"b"}}');
+    setSetting(db, 'rules:stronger:v2', '{"r1":{"forText":"a","text":"b"}}');
     expect(core.lookAgain('combining')).toEqual({ ok: true });
     expect([getSetting(db, 'dedupe:v4:all'), getSetting(db, 'playbook-suggest:seen')]).toEqual([undefined, '["a"]']);
     core.lookAgain('playbooks');
     expect(getSetting(db, 'playbook-suggest:seen')).toBe('[]'); // still a later look, not the first
     core.lookAgain('wording');
-    expect(JSON.parse(getSetting(db, 'rules:stronger')!)).toEqual({ r1: { forText: 'a', text: 'b', again: true } });
+    expect(JSON.parse(getSetting(db, 'rules:stronger:v2')!)).toEqual({ r1: { forText: 'a', text: 'b', again: true } });
     expect(() => core.lookAgain('reading')).toThrow('unknown prompt');
     expect(() => core.lookAgain('constructor')).toThrow('unknown prompt');
     expect(sent).toEqual([]);
@@ -202,7 +202,7 @@ describe('Settings: the prompts', () => {
     core.lookAgain('wording');
     await ask('{"rules":[]}');
     expect(sent).toHaveLength(2);
-    expect(JSON.parse(getSetting(db, 'rules:stronger')!)).toEqual({ r1: { forText: 'Run the tests', text: 'Run every test first' } });
+    expect(JSON.parse(getSetting(db, 'rules:stronger:v2')!)).toEqual({ r1: { forText: 'Run the tests', text: 'Run every test first' } });
   });
 
   it('Try reads the newest messages once, with the unsaved text, and saves no suggestion', async () => {

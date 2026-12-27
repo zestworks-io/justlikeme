@@ -14,6 +14,7 @@ type Section = PromptView['sections'][number];
 const promptText = (id: PromptId): { title: string; sub: string } => ({
   reading: { title: t('Reading history'), sub: t('What to learn from your messages, and how each rule is worded.') },
   combining: { title: t('Combining rules'), sub: t('Which suggestions repeat each other, belong together or contradict.') },
+  comparing: { title: t('Comparing your rules'), sub: t('Which accepted rules repeat or contradict each other.') },
   playbooks: { title: t('Suggesting playbooks'), sub: t('When a group of rules deserves a playbook of its own.') },
   wording: { title: t('Firmer wording'), sub: t("How to reword a rule your agents don't follow.") },
 })[id];
@@ -30,6 +31,9 @@ function sectionText(id: string): { label: string; lead?: string; hint?: string;
     case 'combining.related': return { label: t('Related rules'), lead: '"related":', hint: t('They are offered to you as one combined rule.') };
     case 'combining.conflicts': return { label: t('Contradictions'), lead: '"conflicts": exactly two items' };
     case 'combining.product': return { label: t('Product decisions to drop'), lead: '"product": ids of "candidate" items that are', hint: t('Suggestions that match are deleted.') };
+    case 'comparing.merge': return { label: t('Rules to merge'), lead: '"merge":', hint: t('You approve each merge on the Apply page.') };
+    case 'comparing.conflicts': return { label: t('Contradictions'), lead: '"conflicts": exactly two rules' };
+    case 'comparing.extra': return { ...extra(), example: t('For example: keep testing rules for phones and web apart.') };
     case 'playbooks.worth': return { label: t('When a playbook is worth it') };
     case 'wording.how': return { label: t('How to reword') };
     case 'reading.extra': return { ...extra(), example: t('For example: I mostly build games, so pay attention to performance habits.') };
@@ -254,6 +258,7 @@ function Try({ sections, blocked }: { sections: Record<string, string>; blocked:
 /** When an edit to a prompt is used, and what looking again covers (core lookAgain). */
 const againText = (id: PromptId) =>
   id === 'combining' ? t('Your changes are used for new suggestions. To use them on everything waiting in your inbox, look again: the next learning run then makes more model calls than usual.')
+  : id === 'comparing' ? t('Your changes are used the next time a rule is new or changed. To use them on every rule, look again: the next learning run then makes one more model call.')
   : id === 'playbooks' ? t('Your changes are used once enough new rules come in. To use them sooner, look again: the next learning run then makes one more model call.')
   : t("Your changes are used the next time a rule isn't followed. To use them on every rule your agents don't follow now, look again: the next learning run then makes one more model call.");
 

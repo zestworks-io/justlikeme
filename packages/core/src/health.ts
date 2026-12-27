@@ -12,7 +12,7 @@
  * What was applied, when, is recorded per rule with the wording, type and scope it was applied with: a rule changed
  * since counts as not applied until the next apply, so a reworded rule starts with a clean count.
  */
-import { getSetting, setSetting, type Db } from './db.js';
+import { deleteSetting, getSetting, setSetting, type Db } from './db.js';
 import { isDir } from './fsutil.js';
 import { appliesTo, parseScope } from './playbooks/scope.js';
 import { projectOf } from './projects.js';
@@ -33,7 +33,9 @@ const DAY = 86_400_000;
 const APPLIED = 'rules:applied';
 const WATCH = 'rules:watch';
 const KEPT = 'rules:kept';
-const STRONGER = 'rules:stronger';
+const STRONGER = 'rules:stronger:v2';
+/** Wording suggested before it was checked against the other rules: dropped, so it is asked for again. */
+const STRONGER_UNCHECKED = 'rules:stronger';
 /** Per rule: the wording it was asked for and what was offered ('' for nothing better); `again`: to be asked once more. */
 type Stronger = Record<string, { forText: string; text: string; again?: true }>;
 /** Rules held back: kept in their playbook, not written for the agents (Hold back, on the Apply page and Playbooks). */
@@ -235,18 +237,35 @@ const STRONGER_SCHEMA = {
   properties: { rules: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'text'], properties: { id: { type: 'string' }, text: { type: 'string' } } } } },
 } as const;
 
-/** The firmer-wording prompt around its rules. */
-export function wordingTemplate(say: Say, rules: readonly string[]): string {
+/** The firmer-wording prompt around its rules; `others` are the rules it must not contradict. */
+export function wordingTemplate(say: Say, rules: readonly string[], others: readonly string[] = []): string {
   return [
     "Each rule below is in a developer's agent instructions (CLAUDE.md, AGENTS.md, GEMINI.md or Cursor rules), yet they had to say it again in later sessions: the agent did not follow it.",
     ...line(say('wording.how')),
     ...extraLine(say, 'wording'),
+    ...(others.length ? ['- The new wording must hold together with "Their other rules" below: never contradict one (a red line above all), and do not repeat what one already says.'] : []),
     '',
     'Return only JSON: {"rules":[{"id","text"}]}',
     '',
     ...rules,
+    ...(others.length ? ['', 'Their other rules:', ...others] : []),
   ].join('\n');
 }
+
+const CLASH_SCHEMA = { type: 'object', additionalProperties: false, required: ['conflicts'], properties: { conflicts: { type: 'array', items: { type: 'string' } } } } as const;
+
+/** Asks which of the new wordings cannot be followed together with another rule. */
+const clashPrompt = (wordings: readonly string[], others: readonly string[]) =>
+  [
+    "A developer's agent instructions are about to get the new wordings below. Find the ones an agent could not follow without breaking another of their rules in the same situation, e.g. \"when asked to commit, push to main\" against \"commit never means push\". Overlap or repetition is not a conflict.",
+    'Return only JSON: {"conflicts":["id"]}, the ids of those new wordings; an empty list when there are none.',
+    '',
+    'New wordings:',
+    ...wordings,
+    '',
+    'Their other rules:',
+    ...others,
+  ].join('\n');
 
 /** Firmer wording is asked for once more (Settings → Prompts, after an edit); what was offered stays until then. */
 export function strongerAgain(db: Db): void {
@@ -256,7 +275,7 @@ export function strongerAgain(db: Db): void {
 
 /**
  * Asks the model once for firmer wording of the rules that are not followed and have no suggestion for their current
- * text yet. Best-effort, like the playbook suggestions: a failure suggests nothing and the next learning run tries again.
+ * text yet, shown the other rules (`rules`), and checks what it wrote against them. Best-effort, like the playbook suggestions: a failure suggests nothing and the next learning run tries again.
  */
 export async function suggestStronger(
   db: Db,
@@ -268,14 +287,19 @@ export async function suggestStronger(
   model?: string,
   say: Say = defaultSay,
 ): Promise<{ suggested: number; error?: string }> {
+  deleteSetting(db, STRONGER_UNCHECKED);
   const byId = new Map(rules.map((r) => [r.id, r]));
   const stronger = read<Stronger>(db, STRONGER);
   // Asked once per wording: an answer that offered nothing better is remembered too (an empty text).
   const todo = flagged.filter((f) => byId.has(f.ruleId) && (stronger[f.ruleId]?.forText !== byId.get(f.ruleId)!.text || stronger[f.ruleId].again));
   if (!todo.length) return { suggested: 0 };
+  const asked = new Set(todo.map((f) => f.ruleId));
+  const ruleLine = (r: Rule) => `- [${r.type}, ${r.scope}] ${r.text}`;
+  const others = rules.filter((r) => !asked.has(r.id)).map(ruleLine);
   const prompt = wordingTemplate(
     say,
     todo.flatMap((f) => [`id ${f.ruleId}: ${byId.get(f.ruleId)!.text}`, ...quote(f.evidenceIds.slice(0, 3)).map((q) => `  said again: ${q.replace(/\s+/g, ' ').slice(0, 300)}`)]),
+    others,
   );
   const res = await run({ agent, prompt, model, jsonSchema: STRONGER_SCHEMA });
   if (!res.ok) return { suggested: 0, error: `${res.error}: ${res.message}` };
@@ -286,20 +310,36 @@ export async function suggestStronger(
     return { suggested: 0, error: 'bad-output: not JSON' };
   }
   if (!Array.isArray(list)) return { suggested: 0, error: 'bad-output: missing rules' };
-  let suggested = 0;
+  const offered = new Map<string, string>();
+  for (const x of list as { id?: unknown; text?: unknown }[]) {
+    const r = typeof x?.id === 'string' ? byId.get(x.id) : undefined;
+    const text = typeof x?.text === 'string' ? x.text.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
+    if (!r || !text || text === r.text || !asked.has(r.id)) continue;
+    offered.set(r.id, text);
+  }
+  // Checked on its own before it is offered: one that contradicts another rule is not. Unchecked, nothing is kept and
+  // the next learning run asks again.
+  if (offered.size && rules.length > 1) {
+    const unchanged = rules.filter((r) => !offered.has(r.id)).map(ruleLine);
+    // The rules being reworded are each other's "other rules" too, in the wording they have now.
+    const current = [...offered.keys()].map((id) => `- (now ${id}) ${ruleLine(byId.get(id)!).slice(2)}`);
+    const check = await run({ agent, prompt: clashPrompt([...offered].map(([id, text]) => `id ${id}: ${text}`), [...unchanged, ...(offered.size > 1 ? current : [])]), model, jsonSchema: CLASH_SCHEMA });
+    if (!check.ok) return { suggested: 0, error: `${check.error}: ${check.message}` };
+    let conflicts: unknown;
+    try {
+      conflicts = (parseJson(check.text, 'conflicts') as { conflicts?: unknown })?.conflicts;
+    } catch {
+      return { suggested: 0, error: 'bad-output: not JSON' };
+    }
+    if (!Array.isArray(conflicts)) return { suggested: 0, error: 'bad-output: missing conflicts' };
+    for (const id of conflicts) offered.delete(id as string);
+  }
   for (const f of todo) {
     const forText = byId.get(f.ruleId)!.text;
     const had = stronger[f.ruleId];
     // Asked again and nothing better came: what was offered before still stands.
-    stronger[f.ruleId] = { forText, text: had?.forText === forText ? had.text : '' };
-  }
-  for (const x of list as { id?: unknown; text?: unknown }[]) {
-    const r = typeof x?.id === 'string' ? byId.get(x.id) : undefined;
-    const text = typeof x?.text === 'string' ? x.text.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
-    if (!r || !text || text === r.text || !todo.some((f) => f.ruleId === r.id)) continue;
-    stronger[r.id] = { forText: r.text, text };
-    suggested++;
+    stronger[f.ruleId] = { forText, text: offered.get(f.ruleId) ?? (had?.forText === forText ? had.text : '') };
   }
   write(db, STRONGER, stronger);
-  return { suggested };
+  return { suggested: offered.size };
 }

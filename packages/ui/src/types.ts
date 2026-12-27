@@ -200,7 +200,7 @@ export interface Config {
   agents?: Record<ApplyAgent, { learn: boolean; rules: boolean; claudeFallback?: 'keep' | 'own' }>;
 }
 /** GET /api/prompts (core distill/prompts.ts): a prompt's editable sections, and its whole text with each in its place. */
-export type PromptId = 'reading' | 'combining' | 'playbooks' | 'wording';
+export type PromptId = 'reading' | 'combining' | 'comparing' | 'playbooks' | 'wording';
 export interface PromptView {
   id: PromptId;
   sections: { id: string; text: string; default: string; edited: boolean; empty?: 'nothing' | 'off' | 'extra'; changedFrom?: string }[];
@@ -264,9 +264,9 @@ export interface Status {
    * `waiting` is held back until more evidence arrives; `notFollowed` counts the rules your agents are not following (RuleHealth);
    * `playbooks` counts suggested playbooks waiting for a decision; `unapplied`, the rules an apply would put into agents'
    * files or take out (the Apply page's lists), and `unappliedFiles` the files it would change (both left out while
-   * unknown; format.ts waitingToApply says them).
+   * unknown; format.ts waitingToApply says them); `overlaps`, accepted rules that repeat or contradict each other (Apply page).
    */
-  counts: { evidence: number; pending: number; covered?: number; waiting?: number; rules: number; notFollowed?: number; playbooks?: number; unapplied?: number; unappliedFiles?: number };
+  counts: { evidence: number; pending: number; covered?: number; waiting?: number; rules: number; notFollowed?: number; playbooks?: number; unapplied?: number; unappliedFiles?: number; overlaps?: number };
   onboarded: boolean;
   /** The agent learning runs through (config `agent`). */
   learner?: Learner;

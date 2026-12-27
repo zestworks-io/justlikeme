@@ -9,6 +9,7 @@ import { AGENT_KEYS, type Config, learnCron, mergeConfig, resolveSince, saveConf
 import { getSetting, setSetting, tx, type Db } from './db.js';
 import { batches, clip, fullRunSize, LEARNED_KINDS, learnCounts, sampleBatch } from './distill/batch.js';
 import { combineAgain, combiningTemplate, dedupe } from './distill/dedupe.js';
+import { compareAgain, compareRules, comparingTemplate, keepApart, mergedScope, overlaps, settleMerge, type Overlaps } from './distill/overlaps.js';
 import { expireCandidates, extract, isWaiting, knownProjects, listCandidates, pruneCandidates, readAnswer, rejectedTexts, settleFailures, type FailedBatch, type StoredCandidate } from './distill/extract.js';
 import { buildExtractionPrompt, CANDIDATES_SCHEMA, readingTemplate, type KnownRule } from './distill/prompt.js';
 import { describePrompts, sayWith, withDraft, type PromptView } from './distill/prompts.js';
@@ -62,6 +63,8 @@ const TRY_MESSAGES = 40;
 const TRY_CHARS = 15_000;
 /** Try's runs in Activity. */
 const TRY_TASK = 'try-prompt';
+/** Comparing the rules from the Apply page, in Activity. */
+const COMPARE_TASK = 'compare-rules';
 /** Learning batches run at once. */
 const EXTRACT_CONCURRENCY = 2;
 /** Errors every batch would hit the same way: the run stops instead of trying the rest. */
@@ -114,6 +117,9 @@ export interface DistillResult {
   suggestError?: string;
   /** Firmer wording for rules that are not followed could not be asked for (retried next run). */
   strongerError?: string;
+  /** Accepted rules found to repeat or contradict each other (distill/overlaps.ts), or why they could not be compared. */
+  overlaps?: number;
+  overlapsError?: string;
   /** Batches that failed this run and were skipped (tried again next run), and messages set aside after failing twice. */
   batchErrors?: string;
   quarantined?: number;
@@ -148,7 +154,7 @@ function learnedRecord(d: DistillResult): Partial<RunRecord> & { output: string 
     agentCalled: (d.usage?.calls ?? 0) > 0,
     ...(d.usage?.calls ? { modelUsage: d.usage } : {}),
     ...(d.learned ? { learned: d.learned } : {}),
-    output: `${d.budgetReached ? "stopped: this month's learning budget is used up\n" : ''}${d.expired ? `${d.expired} suggestions left undecided too long were cleared from the Inbox\n` : ''}distill: ${d.candidates} candidates, ${d.dropped} dropped, ${d.merged} merged, ${d.folded ? `${d.folded} combined into ${d.combined} rules, ` : ''}${d.conflicts} conflicts, ${d.promotions} promotions\n${d.dedupeError ? `dedupe skipped: ${d.dedupeError}\n` : ''}${d.suggested ? `${d.suggested} new playbooks suggested\n` : ''}${d.suggestError ? `playbook suggestions skipped: ${d.suggestError}\n` : ''}${d.strongerError ? `firmer wording skipped: ${d.strongerError}\n` : ''}${d.batchErrors ? `batches skipped: ${d.batchErrors}\n` : ''}${d.quarantined ? `${d.quarantined} messages set aside after failing twice\n` : ''}`,
+    output: `${d.budgetReached ? "stopped: this month's learning budget is used up\n" : ''}${d.expired ? `${d.expired} suggestions left undecided too long were cleared from the Inbox\n` : ''}distill: ${d.candidates} candidates, ${d.dropped} dropped, ${d.merged} merged, ${d.folded ? `${d.folded} combined into ${d.combined} rules, ` : ''}${d.conflicts} conflicts, ${d.promotions} promotions\n${d.dedupeError ? `dedupe skipped: ${d.dedupeError}\n` : ''}${d.suggested ? `${d.suggested} new playbooks suggested\n` : ''}${d.suggestError ? `playbook suggestions skipped: ${d.suggestError}\n` : ''}${d.strongerError ? `firmer wording skipped: ${d.strongerError}\n` : ''}${d.overlaps ? `${d.overlaps} overlaps between accepted rules\n` : ''}${d.overlapsError ? `comparing rules skipped: ${d.overlapsError}\n` : ''}${d.batchErrors ? `batches skipped: ${d.batchErrors}\n` : ''}${d.quarantined ? `${d.quarantined} messages set aside after failing twice\n` : ''}`,
   };
 }
 
@@ -269,6 +275,8 @@ export class Core extends EventEmitter {
         rules: rules.length,
         // Decisions waiting on you, like `pending`; stale rules are not counted (folded in the Inbox, like `covered`).
         notFollowed: this.notFollowedNow(rules, c).length,
+        // Accepted rules that repeat or contradict each other, on the Apply page.
+        overlaps: ((o) => o.merges.length + o.clashes.length)(this.ruleOverlaps()),
         // What an apply would change: `unapplied` rules going in or coming out (the Apply page's lists), and the files.
         // Left out when unknown.
         ...unapplied,
@@ -529,6 +537,10 @@ export class Core extends EventEmitter {
       const quote = (ids: string[]) => getEvidence(this.db, ids).map((e) => e.text);
       ({ error: strongerError } = await health.suggestStronger(this.db, this.config.agent, run, this.store.list(), this.ruleHealth().notFollowed, quote, this.config.model, say));
     }
+    // And whether accepted rules repeat or contradict each other (best-effort, only when one is new or changed).
+    let overlapping = 0;
+    let overlapsError: string | undefined;
+    if (!error && !guard.reached()) ({ found: overlapping, error: overlapsError } = await compareRules(this.db, this.config.agent, run, () => this.sent(), { model: this.config.model, say }));
     // Out of budget is not a failure: the rest waits for next month (or a higher budget).
     const budgetReached = !!error?.startsWith('budget:') || guard.reached();
     if (budgetReached) error = undefined;
@@ -536,6 +548,7 @@ export class Core extends EventEmitter {
       batches: bs.length, candidates, dropped, ...m, combined, folded, error,
       ...(budgetReached ? { budgetReached } : {}), ...(expired ? { expired } : {}),
       ...(dedupeError ? { dedupeError } : {}), ...(suggested ? { suggested } : {}), ...(suggestError ? { suggestError } : {}), ...(strongerError ? { strongerError } : {}),
+      ...(overlapping ? { overlaps: overlapping } : {}), ...(overlapsError ? { overlapsError } : {}),
       ...(batchErrors.length ? { batchErrors: batchErrors.join('; ') } : {}), ...(quarantined ? { quarantined } : {}),
       learned: learnedSince(before, this.db, this.store.list(), this.clashes()),
       usage: metered.usage(),
@@ -570,8 +583,9 @@ export class Core extends EventEmitter {
     return describePrompts(this.config.prompts, {
       reading: (say) => readingTemplate(say, { playbooks: ['[your playbooks]'], known: ['[rules and suggestions you have]'], rejected: ['[suggestions you rejected]'], projects: ['[your project folders]'], items: ['[your messages]'] }),
       combining: (say) => combiningTemplate(say, '[playbook]', ['[your rules and suggestions]']),
+      comparing: (say) => comparingTemplate(say, ['[your rules]']),
       playbooks: (say) => playbooksTemplate(say, { playbooks: ['[your playbooks]'], rejected: ['[playbooks you rejected]'], rules: ['[your rules]'] }),
-      wording: (say) => health.wordingTemplate(say, ['[rules your agents did not follow, and what you said]']),
+      wording: (say) => health.wordingTemplate(say, ['[rules your agents did not follow, and what you said]'], ['[your other rules]']),
     });
   }
 
@@ -580,7 +594,7 @@ export class Core extends EventEmitter {
    * suggestions waiting, playbooks that could be split, or rules not followed. Calls no model itself. Reading history has its own way (rebuildLearning). A run going on now would mark them as seen again.
    */
   lookAgain(id: string): { ok: true } | { ok: false; reason: 'running' } {
-    const marks = new Map<string, (db: Db) => void>([['combining', combineAgain], ['playbooks', playbooksAgain], ['wording', health.strongerAgain]]);
+    const marks = new Map<string, (db: Db) => void>([['combining', combineAgain], ['comparing', compareAgain], ['playbooks', playbooksAgain], ['wording', health.strongerAgain]]);
     const again = marks.get(id);
     if (!again) throw new CoreError(404, `unknown prompt ${id}`);
     if (this.distilling) return { ok: false, reason: 'running' };
@@ -1261,6 +1275,93 @@ export class Core extends EventEmitter {
     this.changed();
     this.emit('event', { type: 'candidates' });
     return on ? { ...rule, held: true } : rule;
+  }
+
+  // ---- rules that repeat or contradict each other (distill/overlaps.ts) ----
+  /** Among the rules agents get: a held one is not in their files. */
+  ruleOverlaps(): Overlaps {
+    const o = overlaps(this.db, this.sent());
+    // Both checks turned off (Settings → Prompts): nothing to compare.
+    const say = sayWith(this.config.prompts);
+    return say('comparing.merge') || say('comparing.conflicts') ? o : { ...o, uncompared: 0 };
+  }
+
+  /**
+   * Compares the rules now (the Apply page's button) instead of after the next learning run: a model call when a rule
+   * is new or changed, recorded in Activity for its cost.
+   */
+  async compareNow(): Promise<{ ok: true } | { ok: false; reason: 'running' | 'budget' } | { ok: false; reason: 'failed'; error: string }> {
+    if (this.getSetting('onboarded') !== '1') throw new CoreError(409, 'finish setup first'); // nothing is sent before that
+    if (this.distilling || this.comparing) return { ok: false, reason: 'running' };
+    if (this.spending().over) return { ok: false, reason: 'budget' };
+    this.comparing = true;
+    const metered = meter(this.run);
+    const r = startRun(this.db, COMPARE_TASK, { agent: this.config.agent, manual: true, agentCalled: true });
+    try {
+      const guard = this.withinBudget(metered.run, () => metered.usage().costUsd ?? 0);
+      const { found, error } = await compareRules(this.db, this.config.agent, guard.run, () => this.sent(), { model: this.config.model, say: sayWith(this.config.prompts) });
+      finishRun(this.db, r.id, { status: error ? 'failed' : 'done', error, modelUsage: metered.usage(), output: `${found} overlaps between accepted rules\n` });
+      return error ? { ok: false, reason: 'failed', error } : { ok: true };
+    } catch (e) {
+      finishRun(this.db, r.id, { status: 'failed', error: (e as Error).message, modelUsage: metered.usage() });
+      throw e;
+    } finally {
+      this.comparing = false;
+      this.emit('event', { type: 'candidates' });
+    }
+  }
+  private comparing = false;
+
+  private overlapOf(id: string) {
+    const o = this.ruleOverlaps();
+    const x = o.merges.find((m) => m.id === id) ?? o.clashes.find((c) => c.id === id);
+    if (!x) throw new CoreError(404, 'these rules have changed since they were compared');
+    return x;
+  }
+
+  /**
+   * Replaces rules that repeat each other with one, worded `text`: the one with the most quotes is reworded and takes
+   * the others' quotes, and the others go. Unlike deleting, nothing is remembered as rejected: what was said about any
+   * of them counts for the merged rule from now on.
+   */
+  mergeRules(overlapId: string, text: string): Rule {
+    const x = this.overlapOf(overlapId);
+    if ('why' in x) throw new CoreError(400, 'rules that contradict cannot be merged');
+    if (!text.trim()) throw new CoreError(400, 'a rule needs some text');
+    const [lead, ...rest] = [...x.rules].sort((a, b) => b.evidenceIds.length - a.evidenceIds.length || b.confidence - a.confidence) as [Rule, ...Rule[]];
+    const merged: Rule = {
+      ...lead,
+      text: text.trim(),
+      type: x.type,
+      scope: mergedScope(x.rules)!,
+      confidence: Math.max(...x.rules.map((r) => r.confidence)),
+      updatedAt: this.clock().toISOString(),
+    };
+    // The merged rule is written before the others go: stopped in between, nothing said is lost.
+    this.store.upsert(merged);
+    this.store.addEvidence(lead.id, rest.flatMap((r) => r.evidenceIds));
+    tx(this.db, () => {
+      for (const r of rest) {
+        this.store.remove(r.id);
+        // Suggestions compared with a rule that is gone are about the merged one now.
+        this.db.prepare("UPDATE candidates SET similar_to = ? WHERE similar_to = ? AND status = 'pending'").run(lead.id, r.id);
+        this.db.prepare("UPDATE candidates SET conflicts_with = ? WHERE conflicts_with = ? AND status = 'pending'").run(lead.id, r.id);
+      }
+      // "Use it everywhere?" restates a rule in its old words: accepting one would undo the merge.
+      const promo = this.db.prepare("DELETE FROM candidates WHERE promotion_of = ? AND status = 'pending'");
+      for (const r of x.rules) promo.run(r.id);
+      settleMerge(this.db, x, merged);
+    });
+    health.forgetRules(this.db, rest.map((r) => r.id));
+    this.changed();
+    this.emit('event', { type: 'candidates' });
+    return this.store.list().find((r) => r.id === lead.id)!;
+  }
+
+  /** The developer keeps these rules as they are: not offered again. */
+  keepRulesApart(overlapId: string): void {
+    keepApart(this.db, this.overlapOf(overlapId));
+    this.emit('event', { type: 'candidates' });
   }
 
   // ---- rule health (health.ts) --------------------------------------------

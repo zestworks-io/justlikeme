@@ -11,7 +11,7 @@ import { RuleHead } from '../components/RuleHealthCard';
 import { Marked } from './Sessions';
 
 /** A run's name: Learning, Decided for you, or the task name as it is for runs of features JustLikeMe no longer has. */
-const runName = (r: RunRecord) => (r.task === 'learn' ? t('Learning') : r.task === AUTO ? t('Decided for you') : r.task === TRY ? t('Tried a prompt') : r.task);
+const runName = (r: RunRecord) => (r.task === 'learn' ? t('Learning') : r.task === AUTO ? t('Decided for you') : r.task === TRY ? t('Tried a prompt') : r.task === COMPARE ? t('Compared your rules') : r.task);
 
 /**
  * A learning run's result in words: what it read, from its "scan: …" line, and what it learned (runs from before that
@@ -54,6 +54,7 @@ function problems(r: RunRecord): string[] {
     /^dedupe skipped:/m.test(o) ? t("Combining similar rules didn't finish. The next run tries again.") : '',
     /^playbook suggestions skipped:/m.test(o) ? t("Looking for new playbooks didn't finish. The next run tries again.") : '',
     /^firmer wording skipped:/m.test(o) ? t("Firmer wording for rules not followed didn't finish. The next run tries again.") : '',
+    /^comparing rules skipped:/m.test(o) ? t("Comparing your rules didn't finish. The next run tries again.") : '',
   ].filter(Boolean);
 }
 
@@ -79,6 +80,7 @@ const LEARN = 'learn';
 const AUTO = 'auto-review';
 /** Settings → Prompts, Try on recent messages (core tryReading). */
 const TRY = 'try-prompt';
+const COMPARE = 'compare-rules';
 
 /**
  * When learning runs next, in one line. The schedule opens with its next and last run and Run now; when it runs is in
