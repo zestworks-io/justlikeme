@@ -36,12 +36,12 @@ describe('parseShellPath', () => {
 });
 
 describe('readLoginShellPath', () => {
-  it('gives up on time when the login shell ignores SIGTERM and hangs (it used to wait forever)', () => {
+  it('gives up on time when the login shell ignores SIGTERM and hangs (it used to wait forever)', async () => {
     const shell = join(mkdtempSync(join(tmpdir(), 'jlm-shell-')), 'stuck-shell');
     writeFileSync(shell, "#!/bin/sh\ntrap '' TERM\nsleep 3\nsleep 3\n");
     chmodSync(shell, 0o755);
     const start = Date.now();
-    expect(readLoginShellPath(shell, 300)).toBeNull();
+    expect(await readLoginShellPath(shell, 300)).toBeNull();
     expect(Date.now() - start).toBeLessThan(2000);
   });
 });

@@ -197,10 +197,10 @@ setInterval(() => {}, 1000);`,
     const termFile = join(dir, 'term');
     const resFile = join(dir, 'res');
     writeFileSync(entry, `import { writeFileSync } from 'node:fs';
-import { exec, quitRequested } from ${JSON.stringify(new URL('../src/exec.ts', import.meta.url).pathname)};
+import { exec } from ${JSON.stringify(new URL('../src/exec.ts', import.meta.url).pathname)};
 process.on('SIGTERM', () => {}); // an owner with its own quit path
 exec('sh', ['-c', "trap 'echo got > ${termFile}; exit 0' TERM; while :; do sleep 0.1; done"], { killTree: true })
-  .catch((e) => writeFileSync(${JSON.stringify(resFile)}, JSON.stringify({ code: e.code, interrupted: !!e.interrupted, quit: quitRequested() })))
+  .catch((e) => writeFileSync(${JSON.stringify(resFile)}, JSON.stringify({ code: e.code, interrupted: !!e.interrupted })))
   .finally(() => setTimeout(() => process.exit(0), 50));
 setInterval(() => {}, 1000);`);
     buildSync({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', outfile: join(dir, 'parent.mjs'), logLevel: 'silent' });
@@ -210,7 +210,7 @@ setInterval(() => {}, 1000);`);
     parent.kill('SIGTERM');
     expect(await waitFor(() => existsSync(resFile), 5000)).toBe(true);
     expect(readFileSync(termFile, 'utf8').trim()).toBe('got');
-    expect(JSON.parse(readFileSync(resFile, 'utf8'))).toEqual({ code: 'ABORT_ERR', interrupted: true, quit: true });
+    expect(JSON.parse(readFileSync(resFile, 'utf8'))).toEqual({ code: 'ABORT_ERR', interrupted: true });
     rmSync(dir, { recursive: true });
   }, 15_000);
 

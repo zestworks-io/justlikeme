@@ -268,22 +268,19 @@ function persistLive() {
 function killAllLive() {
   for (const [pid, e] of live) killTreeNow(pid, e.snap, e.start);
 }
-let quitRequestedFlag = false;
-/** True once this process got a quit signal (runs ending now were interrupted, not failed). */
-export function quitRequested(): boolean {
-  return quitRequestedFlag;
-}
+/** This process got a quit signal: runs ending now were interrupted, not failed. */
+let quitRequested = false;
 const onExit = () => killAllLive();
 const onQuitSignal = (sig: NodeJS.Signals) => {
   const others = process.listenerCount(sig) > 1;
-  if (quitRequestedFlag) {
+  if (quitRequested) {
     // A second signal: do not wait any longer.
     killAllLive();
     uninstallHandlers();
     if (!others) process.kill(process.pid, sig);
     return;
   }
-  quitRequestedFlag = true;
+  quitRequested = true;
   // SIGTERM first so the agent can stop the commands it started; each execution escalates to SIGKILL of its whole
   // tree after the grace period, and the exit hook kills whatever is left if the process exits sooner.
   for (const e of [...live.values()]) e.quit?.();
@@ -327,7 +324,7 @@ function addLive(pid: number, e: LiveEntry) {
 }
 function dropLive(pid: number) {
   if (!live.delete(pid)) return;
-  if (live.size === 0 && !quitRequestedFlag) uninstallHandlers();
+  if (live.size === 0 && !quitRequested) uninstallHandlers();
   persistLive();
 }
 
