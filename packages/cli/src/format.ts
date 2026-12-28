@@ -14,6 +14,9 @@ export const cyan = paint(36);
 /** "1 file", "2 files". */
 export const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
+/** Label and value lines, values aligned. */
+export const table = (rows: readonly [string, string][]): string => rows.map(([k, v]) => `${dim(k.padEnd(Math.max(...rows.map(([x]) => x.length))))}  ${v}`).join('\n');
+
 const KINDS: Record<string, string> = {
   block: 'rules section', file: 'skill', 'project-file': 'Cursor rule file', 'rule-file': 'rule file', gitignore: 'ignore lines',
   'skill-link': 'skill link', 'skill-copy': 'skill copy', 'skill-unlink': 'skill removed',
@@ -27,11 +30,13 @@ const REASONS: Record<string, string> = {
   'unknown-project': 'JustLikeMe has seen no session in this project, or its folder is gone',
   'unreadable-manifest': 'the record of an earlier apply cannot be read',
   'changed-since-plan': 'it changed while applying: run jlm apply again',
+  'not-utf8': 'it is not saved as UTF-8, so writing to it would damage your text: save it as UTF-8, then {again}',
+  'cannot-read': "JustLikeMe cannot read it: check the file's permissions, then {again}",
   'unclosed-marker': 'its JustLikeMe section is damaged: fix or remove the justlikeme markers',
   'duplicate-markers': 'its JustLikeMe section is damaged: fix or remove the justlikeme markers',
 };
-/** Why a file was left as it is, in words. */
-export const reasonWords = (reason: string): string => REASONS[reason] ?? reason;
+/** Why a file was left as it is, in words; `again`: what to do once that is fixed. A reason that is a sentence already stays. */
+export const reasonWords = (reason: string, again = 'apply again'): string => (REASONS[reason] ?? reason).replace('{again}', again);
 
 /** Unchanged lines shown around each change. */
 const CONTEXT = 3;
@@ -119,14 +124,16 @@ export function learnSummary(output: string): string {
   return out.join('\n');
 }
 
-export function describeUninstall(r: UninstallResult): string {
+export function describeUninstall(r: UninstallResult, keepData: boolean): string {
   const out: string[] = [];
   out.push(r.removed.length ? `Removed:\n${r.removed.map((x) => `  ${x.target} ${dim(`(${x.what})`)}`).join('\n')}` : 'Nothing written for your agents was left to remove.');
   if (r.autostart.removed) out.push(`Turned off opening at login: removed ${r.autostart.removed}`);
   if (r.autostart.instructions) out.push(`Opening at login: ${r.autostart.instructions}`);
   if (r.data.deleted) out.push(`Deleted ${r.data.path}`);
+  // Not when there was no data folder: then nothing is left in it.
+  else if (!keepData && r.left.some((x) => x.target.startsWith(r.data.path))) out.push(`Not deleted: ${r.data.path} (why is below)`);
   const left = [...r.left, { target: 'The JustLikeMe app, if installed', reason: 'move it to the Trash yourself' }];
-  out.push(`Left behind:\n${left.map((x) => `  ${x.target}: ${reasonWords(x.reason)}`).join('\n')}`);
+  out.push(`Left behind:\n${left.map((x) => `  ${x.target}: ${reasonWords(x.reason, 'uninstall again')}`).join('\n')}`);
   return out.join('\n\n');
 }
 

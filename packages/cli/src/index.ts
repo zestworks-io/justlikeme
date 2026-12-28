@@ -4,19 +4,21 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import {
-  AGENTS, Core, LEARNERS, PlaybookStore, alive, detectAgents, getSetting, installQuitHandlers, latestVersion, listApplies, loadConfig, openDb, readDaemonInfo, runningDaemon, startDaemon, uninstall,
+  AGENTS, Core, LEARNERS, PlaybookStore, alive, detectAgents, getSetting, installQuitHandlers, latestVersion, listApplies, loadConfig, openDb, problemOf, readDaemonInfo, runningDaemon, startDaemon, uninstall,
   type ApplyChange, type RunRecord,
   jlmHome,
 } from '@justlikeme/core';
 import { parse, UsageError } from './args.js';
 import { HELP, USAGE } from './help.js';
-import { TYPES, bold, describeChange, describeUninstall, dim, green, learnSummary, plural, reasonWords, red, scopeWords, yellow } from './format.js';
+import { TYPES, bold, describeUninstall, dim, green, learnSummary, plural, red, scopeWords, table, yellow } from './format.js';
+import { describeApplied, describePlan, noteEnv, offerApply } from './apply.js';
 import { decideOne, describeList, interactive, listing, VERBS, type Verb } from './review.js';
 import { addRule, browseRules, changeRule, changed, describeRules, repoAt, rulesFor, RULE_VERBS, type RuleVerb } from './rules.js';
-import { callAndWait, connect, localCore, viaDaemon } from './service.js';
+import { callAndWait, connect, localCore } from './service.js';
 import { describeExport, describeImport, exportFiles, importFiles } from './transfer.js';
 import { describeSettings, editSettings, get, set, setting, shown } from './settings.js';
 import { interactive as canAsk, terminalPrompt } from './tty.js';
+import { describeStatus } from './status.js';
 import { describePart, startBackground, upgrade } from './upgrade.js';
 
 /** Set by build.mjs from package.json. */
@@ -33,27 +35,17 @@ function print(v: unknown, json: boolean): void {
 function refusal(reason: string): string {
   const words: Record<string, string> = {
     running: 'learning is already running',
-    paused: 'learning is paused (Settings → Learning)',
+    paused: 'learning is turned off: turn it on with jlm config set learn true, or in Settings → Learning',
   };
   return words[reason] ?? reason;
 }
 
-/** A failed learning run in words, with what to do: its error is "<code>: <message>". */
+/** A failed learning run in words, with what to do. `jlm doctor` says how to install or sign in to each agent. */
 function learnFailure(error: string): string {
-  const m = /^([a-z-]+): ([\s\S]*)$/.exec(error);
-  const [code, message] = m ? [m[1], m[2]] : ['', error];
-  const next: Record<string, string> = {
-    'not-installed': 'Install it (jlm doctor shows how), or choose another agent in Settings → Learning (jlm ui).',
-    'not-logged-in': 'Sign in to it (jlm doctor shows how), then run jlm learn again.',
-    quota: 'Your agent hit its usage limit. Try again once it resets.',
-    unavailable: 'Your agent could not be reached. Try again later.',
-    budget: "This month's learning budget is used up: raise it in Settings → Learning (jlm ui), or wait for next month.",
-  };
-  return `learning failed: ${message}${next[code] ? `\n${next[code]}` : ''}`;
+  const { kind, message, next } = problemOf(error);
+  const how = kind === 'not-installed' || kind === 'not-logged-in' ? ' jlm doctor shows how.' : '';
+  return `learning failed: ${message}${next ? `\n${next}${how}` : ''}`;
 }
-
-/** Settings of the agents' folders (paths.ts) that a running service does not take from this shell. JLM_HOME is how it was found. */
-const AGENT_ENV = ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'GEMINI_CLI_HOME', 'COPILOT_HOME'] as const;
 
 /** Opens a link in the browser; false when there is nothing to open it with (a server, a container). */
 function openUrl(url: string): Promise<boolean> {
@@ -99,9 +91,6 @@ async function refuseWhileRunning(): Promise<void> {
         ` (if it is not running, delete ${join(jlmHome(), 'daemon.json')})`,
     );
 }
-
-/** Label and value lines, values aligned. */
-const table = (rows: [string, string][]) => rows.map(([k, v]) => `${dim(k.padEnd(Math.max(...rows.map(([x]) => x.length))))}  ${v}`).join('\n');
 
 function uiDir(): string | undefined {
   const here = dirname(SELF);
@@ -163,22 +152,15 @@ async function main(argv: string[]): Promise<number> {
       return code;
     }
     case 'status': {
-      const s = await localCore().status();
+      // Through the service while one answers: it has these numbers ready, and reading them here takes about a second.
+      const svc = await connect();
+      const s = await svc.status();
       // A service that was killed leaves its file behind: only one that answers is running. Its token stays out of the output.
-      const info = await runningDaemon();
-      const daemon = info && { pid: info.pid, port: info.port };
-      const stuck = info ? null : readDaemonInfo();
-      if (json) return print({ ...s, daemon }, true), 0;
-      const c = s.counts;
+      const daemon = svc.daemon ? { pid: svc.daemon.pid, port: svc.daemon.port } : null;
+      const stuck = daemon ? null : readDaemonInfo();
       print(
-        table([
-          ['Rules', `${c.rules}${c.unapplied ? ` (${c.unapplied} not applied yet: jlm apply)` : ''}`],
-          ['Inbox', c.pending ? `${plural(c.pending, 'suggestion')} to review (jlm review)` : 'nothing to review'],
-          ['Quotes', `${c.evidence} from your sessions`],
-          ['Service', daemon ? `running on port ${daemon.port}` : stuck && alive(stuck.pid) ? `not answering (pid ${stuck.pid})` : 'not running'],
-          ...(s.onboarded ? [] : [['Setup', 'not finished: jlm ui'] as [string, string]]),
-        ]),
-        false,
+        json ? { ...s, daemon } : describeStatus(s, daemon ? `running on port ${daemon.port}` : stuck && alive(stuck.pid) ? `not answering (pid ${stuck.pid})` : 'not running'),
+        json,
       );
       return 0;
     }
@@ -222,8 +204,9 @@ async function main(argv: string[]): Promise<number> {
         print(describeList(decisions, titles, elsewhere), false);
         return 0;
       }
-      await interactive(svc, terminalPrompt());
-      return 0;
+      const io = terminalPrompt();
+      const { accepted } = await interactive(svc, io);
+      return accepted ? offerApply(svc, io) : 0;
     }
     case 'rules': {
       const [verb, id] = args;
@@ -301,35 +284,17 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'apply': {
       // While the service runs it does the apply (one at a time, its database); otherwise it is done here.
-      const daemon = await runningDaemon();
-      const envSet = daemon ? AGENT_ENV.filter((k) => process.env[k]) : [];
-      if (envSet.length)
-        process.stderr.write(`jlm: applying through the running JustLikeMe service, which uses its own settings: ${envSet.join(', ')} set here ${envSet.length === 1 ? 'is' : 'are'} not used\n`);
+      const svc = await connect();
+      noteEnv(svc);
       if (has('dry-run')) {
-        const changes = daemon ? await viaDaemon<ApplyChange[]>(daemon, '/api/apply/plan', 'GET') : await localCore().applyPlan();
-        if (json) return print(changes, true), 0;
-        const ok = changes.filter((c) => !c.error).length;
-        if (changes.length) print(`${changes.map(describeChange).join('\n\n')}\n`, false);
-        print(ok ? `${plural(ok, 'file')} would change. Nothing was written: run jlm apply to write ${ok === 1 ? 'it' : 'them'}.` : 'Nothing to apply.', false);
+        const changes = await svc.plan();
+        print(json ? changes : describePlan(changes), json);
         return 0;
       }
-      type Applied = { applyId: string; failed: { target: string; reason: string }[]; changed: number };
-      // Both also record what reached the agents (rule health).
-      const r = daemon ? await viaDaemon<Applied>(daemon, '/api/apply', 'POST', {}) : await localCore().apply();
-      const skipped = r.failed.length ? `Skipped:\n${r.failed.map((f) => `  ${f.target}: ${reasonWords(f.reason)}`).join('\n')}` : '';
-      // No apply made (only changes that cannot be written, or none): nothing to undo, and nothing failed now.
-      if (!r.applyId) {
-        if (json) print(r, true);
-        else {
-          print('Nothing to apply.', false);
-          if (skipped) process.stderr.write(`jlm: warning: ${skipped}\n`);
-        }
-        return 0;
-      }
-      // Changes that could not be written count as skipped, not applied (the service counts every chosen change).
-      const applied = Math.max(0, r.changed - r.failed.length);
-      print(json ? r : `Applied: ${plural(applied, 'file')} changed. Your agents read the rules from their next session.${skipped ? `\n${skipped}` : ''}\nUndo with: jlm undo ${r.applyId}`, json);
-      return r.failed.length ? 1 : 0;
+      const r = await svc.apply();
+      const { text, code } = describeApplied(r);
+      print(json ? r : text, json);
+      return code;
     }
     case 'undo': {
       const id = args[0];
@@ -343,19 +308,13 @@ async function main(argv: string[]): Promise<number> {
         );
         return 2;
       }
-      const daemon = await runningDaemon();
-      const { skipped = [] } = daemon
-        ? await viaDaemon<{ skipped?: string[] }>(daemon, `/api/apply/${encodeURIComponent(id)}/undo`)
-        : await localCore().undoApply(id);
-      // Files a later apply wrote again, or that were edited since, stay as they are: undo the later apply first.
-      print(
-        json
-          ? { ok: true, skipped }
-          : skipped.length
-            ? `Reverted ${id}, except ${plural(skipped.length, 'file')} changed since (undo any later apply first):\n${skipped.map((f) => `  ${f}`).join('\n')}`
-            : `Reverted ${id}`,
-        json,
-      );
+      const { skipped = [], held = 0 } = await (await connect()).undo(id);
+      // Left as they are: files a later apply wrote again, ones edited since, and ones that cannot be read or written now.
+      const done = skipped.length
+        ? `Reverted ${id}, except ${plural(skipped.length, 'file')} changed since, or that cannot be read or written now (undo any later apply first, or check the permissions, then undo again):\n${skipped.map((f) => `  ${f}`).join('\n')}`
+        : `Reverted ${id}`;
+      const heldBack = held ? `\n${plural(held, 'rule')} ${held === 1 ? 'is' : 'are'} held back now, so Decide for me does not write ${held === 1 ? 'it' : 'them'} again. To give one back to your agents: jlm rules` : '';
+      print(json ? { ok: true, skipped, held } : done + heldBack, json);
       return skipped.length ? 1 : 0;
     }
     case 'upgrade': {
@@ -399,7 +358,7 @@ async function main(argv: string[]): Promise<number> {
         }
       }
       const r = uninstall({ planned, keepData });
-      print(json ? r : describeUninstall(r), json);
+      print(json ? r : describeUninstall(r, keepData), json);
       return 0;
     }
   }

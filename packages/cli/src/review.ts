@@ -1,3 +1,4 @@
+import { inboxGroups } from '@justlikeme/core';
 import { TYPES, bold, cyan, dim, green, plural, red, scopeWords, yellow } from './format.js';
 import { findById, shortId } from './ids.js';
 import type { Service, Status } from './service.js';
@@ -60,46 +61,16 @@ export async function listing(svc: ReviewService): Promise<{ decisions: Decision
  */
 export type Decision = { kind: 'rule'; c: Suggestion; members: Suggestion[] } | { kind: 'pair'; newer: Suggestion; older: Suggestion };
 
-/** Within ten, at most three red lines, so they cannot crowd out the rest (the app's reviewOrder). */
-const BATCH = 10;
-const REDLINES = 3;
-
-/** The app's review order: in each ten the surest, red lines first, at most three of them while others are left. */
-function reviewOrder(list: Suggestion[]): Suggestion[] {
-  const sure = (a: Suggestion, b: Suggestion) => b.confidence - a.confidence || b.evidenceCount - a.evidenceCount || b.createdAt.localeCompare(a.createdAt);
-  const reds = list.filter((c) => c.type === 'redline').sort(sure);
-  const rest = list.filter((c) => c.type !== 'redline').sort(sure);
-  const out: Suggestion[] = [];
-  while (reds.length || rest.length) {
-    const r = reds.splice(0, REDLINES);
-    const o = rest.splice(0, BATCH - r.length);
-    r.push(...reds.splice(0, BATCH - r.length - o.length));
-    out.push(...r, ...o);
-  }
-  return out;
-}
-
 /**
- * Every decision waiting, in the app's order: two suggestions that disagree, suggestions that contradict a rule you
- * accepted, then new rules. Members of a combined rule (or of a same-habit group) are decided through it, and what an
- * accepted rule already covers only adds quotes (the app settles it), so neither is asked on its own.
+ * Every decision waiting, in the app's order (core inboxorder.ts): two suggestions that disagree, suggestions that
+ * contradict a rule you accepted, then new rules, imported ones first. Members of a combined rule are decided through
+ * it, and what an accepted rule already covers only adds quotes (the app settles it), so neither is asked on its own.
  */
 export function decisions(l: Listing): Decision[] {
-  const byId = new Map([...l.pending, ...l.waiting].map((c) => [c.id, c]));
-  const ready = new Set(l.pending.map((c) => c.id));
-  const members = new Map<string, Suggestion[]>();
-  for (const c of l.pending) {
-    const lead = c.relatedTo && c.relatedTo !== c.id ? byId.get(c.relatedTo) : undefined;
-    if (lead && (ready.has(lead.id) || lead.combines)) members.set(lead.id, [...(members.get(lead.id) ?? []), c]);
-  }
-  const grouped = new Set([...members.values()].flat().map((c) => c.id));
-  const paired = new Set(l.conflicts.flat());
-  const units = reviewOrder(l.pending.filter((c) => !paired.has(c.id) && !grouped.has(c.id)));
-  const rule = (c: Suggestion): Decision => ({ kind: 'rule', c, members: members.get(c.id) ?? [] });
+  const g = inboxGroups(l);
   return [
-    ...l.conflicts.flatMap(([n, o]): Decision[] => (byId.has(n) && byId.has(o) ? [{ kind: 'pair', newer: byId.get(n)!, older: byId.get(o)! }] : [])),
-    ...units.filter((c) => c.conflictsRule).map(rule),
-    ...units.filter((c) => !c.conflictsRule && !c.similar).map(rule),
+    ...g.pairs.map(([newer, older]): Decision => ({ kind: 'pair', newer, older })),
+    ...[...g.clashes, ...g.imported, ...g.learned].map((c): Decision => ({ kind: 'rule', c, members: g.members.get(c.id) ?? [] })),
   ];
 }
 
@@ -162,13 +133,21 @@ export const VERBS: readonly Verb[] = ['accept', 'skip', 'reject'];
 /** The service's word for each. "Skip" is the app's "Not now". */
 const KIND: Record<Verb, string> = { accept: 'accept', skip: 'dismiss', reject: 'reject' };
 
+const isConflict = (e: unknown): boolean => (e as { status?: number }).status === 409;
+/** Decided in the app, by another `jlm review` or by a learning run after it was listed here. */
+const alreadyDecided = (e: unknown): boolean => isConflict(e) && (e as Error).message === 'already decided';
+
 /** One decision on one suggestion, from the command line. A suggestion that contradicts your rule needs the app or the interactive review. */
 export async function decideOne(svc: ReviewService, verb: Verb, id: string): Promise<Suggestion> {
   const l = await svc.candidates();
   const c = findById([...l.pending, ...l.waiting], id, 'suggestion', 'jlm review list');
   if (verb === 'accept' && c.conflictsRule)
     throw new Error(`it contradicts your rule "${c.conflictsRule.text}": run jlm review to replace that rule or keep both`);
-  await svc.review(c.id, { kind: KIND[verb] });
+  try {
+    await svc.review(c.id, { kind: KIND[verb] });
+  } catch (e) {
+    throw alreadyDecided(e) ? new Error('this suggestion was decided meanwhile, in the app or by a learning run: nothing changed') : e;
+  }
   if (verb === 'reject') for (const m of membersOf(l, c.id)) await svc.review(m.id, { kind: 'reject' });
   return c;
 }
@@ -202,7 +181,20 @@ export async function interactive(svc: ReviewService, io: Prompt): Promise<Tally
     const d = decisions(await svc.candidates()).find((x) => suggestionsOf(x).map((c) => c.id).join() === suggestionsOf(queued).map((c) => c.id).join());
     if (!d) continue;
     io.out(`\n${dim(`${n + 1}/${queue.length}`)}\n${describeDecision(d, titles)}`);
-    const outcome = d.kind === 'pair' ? await askPair(d, svc, io) : await askRule(d, svc, io);
+    let outcome: Outcome;
+    try {
+      outcome = d.kind === 'pair' ? await askPair(d, svc, io) : await askRule(d, svc, io);
+    } catch (e) {
+      // Things changed while the question was open: said, and the next one is asked.
+      if (!isConflict(e)) throw e;
+      if (alreadyDecided(e)) io.out(yellow('Not saved: it was decided meanwhile, in the app or by a learning run.'));
+      else {
+        // It contradicts a rule accepted since: it still waits, and is asked with that rule next time.
+        io.out(yellow(`Not saved: it ${(e as Error).message}`));
+        tally.left++;
+      }
+      continue;
+    }
     if (outcome === 'quit') {
       quit = true;
       tally.left++;
@@ -277,7 +269,13 @@ async function askPair(d: Extract<Decision, { kind: 'pair' }>, svc: ReviewServic
   if (k === 'b') {
     // Once the first is a rule, the second contradicts it: keeping both is what was chosen.
     await svc.review(d.newer.id, { kind: 'accept' });
-    await svc.review(d.older.id, { kind: 'accept', resolve: 'keep-both' });
+    try {
+      await svc.review(d.older.id, { kind: 'accept', resolve: 'keep-both' });
+    } catch (e) {
+      if (!alreadyDecided(e)) throw e;
+      io.out(green('✓ Accepted the newer; the older was decided meanwhile.'));
+      return decided(1, 0, 0);
+    }
     io.out(green('✓ Accepted both.'));
     return decided(2, 0, 0);
   }
@@ -292,6 +290,5 @@ function summary(t: Tally): string {
   const done = [t.accepted && `${t.accepted} accepted`, t.skipped && `${t.skipped} not now`, t.rejected && `${t.rejected} rejected`].filter(Boolean);
   const lines = [done.length ? `Done: ${done.join(', ')}.` : 'Nothing decided.'];
   if (t.left) lines.push(`${plural(t.left, 'decision')} left for next time: jlm review`);
-  if (t.accepted) lines.push('Accepted rules reach your agents when you apply: jlm apply --dry-run to see the change, jlm apply to write it.');
   return lines.join('\n');
 }

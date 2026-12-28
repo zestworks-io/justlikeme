@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { openDb, PlaybookStore } from '@justlikeme/core';
-import { decisions, interactive, type Listing, type ReviewService, type Suggestion } from '../src/review.js';
+import { decideOne, decisions, interactive, type Listing, type ReviewService, type Suggestion } from '../src/review.js';
 import { script } from './script.js';
 
 const s = (id: string, o: Partial<Suggestion> = {}): Suggestion => ({
@@ -28,6 +28,11 @@ describe('decisions', () => {
     const combined = ds.find((d) => d.kind === 'rule' && d.c.id === 'combined');
     expect(combined?.kind === 'rule' && combined.members.map((m) => m.id)).toEqual(['m1', 'm2']);
   });
+
+  it('imported rules come first among the new ones, as in the app', () => {
+    const ds = decisions({ pending: [s('sure', { confidence: 1 }), s('imported', { confidence: 0.4, imported: 'release.md' })], waiting: [], conflicts: [] });
+    expect(ds.map((d) => d.kind === 'rule' && d.c.id)).toEqual(['imported', 'sure']);
+  });
 });
 
 /** An Inbox in memory that records every decision and drops what was decided. */
@@ -35,7 +40,7 @@ function memoryInbox(l: Listing) {
   const calls: [string, Record<string, unknown>][] = [];
   const inbox: ReviewService = {
     candidates: async () => l,
-    status: async () => ({ playbooks: [{ id: 'testing', title: 'Testing' }], counts: { playbooks: 1 } }),
+    status: async () => ({ playbooks: [{ id: 'testing', title: 'Testing' }], onboarded: true, counts: { rules: 0, pending: 0, evidence: 0, playbooks: 1 } }),
     review: async (id, action) => {
       calls.push([id, action]);
       l = { ...l, pending: l.pending.filter((c) => c.id !== id), conflicts: l.conflicts.filter((p) => !p.includes(id)) };
@@ -100,6 +105,54 @@ describe('interactive review', () => {
     };
     const tally = await interactive(m.inbox, script(['a']));
     expect(tally).toEqual({ accepted: 1, skipped: 0, rejected: 0, left: 0 });
+  });
+});
+
+describe('a decision that comes too late', () => {
+  it('says so and goes on with the next one; another error stops the review', async () => {
+    const m = memoryInbox({ pending: [s('a', { confidence: 0.9 }), s('b', { confidence: 0.5 })], waiting: [], conflicts: [] });
+    const decide = m.inbox.review;
+    m.inbox.review = async (id, action) => {
+      if (id === 'a') throw Object.assign(new Error('already decided'), { status: 409 });
+      await decide(id, action);
+    };
+    const io = script(['a', 'a']);
+    expect(await interactive(m.inbox, io)).toEqual({ accepted: 1, skipped: 0, rejected: 0, left: 0 });
+    expect(io.text()).toContain('Not saved: it was decided meanwhile');
+    await expect(decideOne(m.inbox, 'accept', 'a')).rejects.toThrow('was decided meanwhile');
+    m.inbox.review = async () => {
+      throw new Error('disk full');
+    };
+    await expect(interactive(m.inbox, script(['a']))).rejects.toThrow('disk full');
+  });
+
+  /** The Inbox, except that deciding `id` is refused with `message`. */
+  const refusing = (l: Listing, id: string, message: string) => {
+    const { inbox, calls } = memoryInbox(l);
+    const decide = inbox.review;
+    inbox.review = async (x, action) => {
+      if (x === id) throw Object.assign(new Error(message), { status: 409 });
+      await decide(x, action);
+    };
+    return { inbox, calls };
+  };
+
+  it('an edit too, and one that now contradicts a rule is left for next time', async () => {
+    const l = { pending: [s('a', { confidence: 0.9 }), s('b', { confidence: 0.5 })], waiting: [], conflicts: [] };
+    const late = script(['e', 'a'], ['Edited']);
+    expect(await interactive(refusing(l, 'a', 'already decided').inbox, late)).toEqual({ accepted: 1, skipped: 0, rejected: 0, left: 0 });
+    const io = script(['a', 'a']);
+    expect(await interactive(refusing(l, 'a', 'contradicts an accepted rule: Old').inbox, io)).toEqual({ accepted: 1, skipped: 0, rejected: 0, left: 1 });
+    expect(io.text()).toContain('Not saved: it contradicts an accepted rule: Old');
+  });
+
+  it('a pair: what was saved counts, and nothing is rejected for a rule that was not kept', async () => {
+    const l: Listing = { pending: [s('new'), s('old')], waiting: [], conflicts: [['new', 'old']] };
+    const both = refusing(l, 'old', 'already decided');
+    expect((await interactive(both.inbox, script(['b']))).accepted).toBe(1);
+    const keep = refusing(l, 'new', 'already decided');
+    expect(await interactive(keep.inbox, script(['1']))).toEqual({ accepted: 0, skipped: 0, rejected: 0, left: 0 });
+    expect(keep.calls).toEqual([]);
   });
 });
 

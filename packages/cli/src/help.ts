@@ -55,8 +55,9 @@ schedule. Ctrl-C stops it. While it runs, every jlm command that changes somethi
 
   status: `Usage: jlm status
 
-What was learned, what waits for you (suggestions to review, rules not applied yet), and whether the
-background service runs.
+What was learned, what waits for you (suggestions to review, rules not applied yet, what only the app
+decides), and whether the background service runs. It also says when learning is off, waits for a usage limit
+or has used up its budget, and which settings could not be read.
 
 Options:
   --json              Machine-readable output`,
@@ -83,7 +84,8 @@ Options:
   jlm review accept|skip|reject <id>  Decide one (the start of its id is enough)
 
 The order is the app's: two suggestions that disagree, ones that contradict a rule you accepted, then new
-rules, red lines first. skip is "Not now": the suggestion leaves the Inbox, and comes back if you keep
+rules, imported ones and red lines first. When you accepted something it ends by showing what an apply would
+write, and writes it if you say yes. skip is "Not now": the suggestion leaves the Inbox, and comes back if you keep
 saying it. reject is for good: it is never suggested again. Accepting one that contradicts your rule needs
 the interactive review, which asks whether to replace that rule or keep both.
 
@@ -97,7 +99,7 @@ Two that disagree:
 Accepting one that contradicts your rule:
   r  replace your rule    k  keep both    c  cancel
 
-Without a terminal, jlm review lists instead.
+Without a terminal, jlm review lists instead, and applies nothing.
 
 Options:
   --json              Machine-readable output`,
@@ -188,7 +190,8 @@ Options:
   apply: `Usage: jlm apply [--dry-run]
 
 Writes your accepted rules where your agents read them: their rules files and skills. It prints an id for
-jlm undo. --dry-run shows the changes as a diff and writes nothing.
+jlm undo. --dry-run shows the changes as a diff and writes nothing. Files it could not write are listed with
+the reason, and it exits 1.
 
 Options:
   --dry-run           Only show what would change
@@ -196,8 +199,10 @@ Options:
 
   undo: `Usage: jlm undo <applyId>
 
-Puts back the files an apply changed. Files changed since stay as they are. Without an id it lists the
-recent applies.
+Puts back the files an apply changed. In a file you edited since, only JustLikeMe's part goes back. One a later
+apply wrote again, or that cannot be read or written now, stays as it is and is listed. With Decide for me on,
+the rules it takes out are held back, so they are not written again (jlm rules sends one again). Without an
+id it lists the recent applies.
 
 Options:
   --json              Machine-readable output`,

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -86,7 +86,11 @@ describe.skipIf(!canRun)('interactive screens, in a terminal', { timeout: 60_000
       [['4/6', 'q quit'], 's'],
       [['5/6', 'q quit'], 'r'],
       [['6/6', 'q quit'], 'q'],
+      // Something was accepted: the change is shown, and writing it is offered. Enter is no.
+      [['+ - Red line: Never push to any remote without approval', 'Write this to your agents now?', 'no (Enter)'], ENTER],
     ]);
+    expect(r.text).toContain('Not written. Your agents get it when you run jlm apply.');
+    expect(existsSync(join(root, 'jlm', 'skills'))).toBe(false);
     expect(r.code).toBe(0);
     expect(r.text).toContain("These two disagree. Keep the one that's true now.");
     expect(r.text).toContain('Contradicts your rule: Bump the version before every release');
@@ -97,6 +101,20 @@ describe.skipIf(!canRun)('interactive screens, in a terminal', { timeout: 60_000
     const rules = jlm('rules').playbooks.flatMap((b: { rules: { text: string }[] }) => b.rules.map((x) => x.text));
     expect(rules).toEqual(expect.arrayContaining(['Indent with tabs', 'Never change the version on your own', 'Bump the version before every release', 'Never push to any remote without approval']));
     expect(rules).not.toContain('Indent with two spaces');
+  });
+
+  it('jlm review: a yes at the end applies what was accepted; with nothing accepted it does not ask', () => {
+    mkdirSync(join(root, 'claude'));
+    const none = drive(['review'], [[['1/6', 'q quit'], 'q']]);
+    expect(none.text).not.toContain('Write this to your agents');
+    const r = drive(['review'], [
+      [['1/6', 'q quit'], '1'],
+      [['2/6', 'q quit'], 'q'],
+      ['no (Enter)', 'y'],
+    ]);
+    expect(r.code).toBe(0);
+    expect(r.text).toMatch(/Applied: \d+ files? changed\..*\nUndo with: jlm undo \S+/);
+    expect(readFileSync(join(root, 'claude', 'CLAUDE.md'), 'utf8')).toContain('Indent with tabs');
   });
 
   it('jlm rules: hold one back, Ctrl-C leaves an edit unsaved, delete another after a yes', () => {
@@ -137,7 +155,7 @@ describe.skipIf(!canRun)('interactive screens, in a terminal', { timeout: 60_000
   });
 
   it('jlm config: a number typed, a switch from a menu, a wrong value said and not saved', () => {
-    const minQuotes = DOWN.repeat(7);
+    const minQuotes = DOWN.repeat(8);
     const r = drive(['config'], [
       [['Settings', 'q back'], `${minQuotes}${ENTER}`],
       ['minQuotes: ', `${CLEAR}3${ENTER}`],

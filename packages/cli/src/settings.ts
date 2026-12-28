@@ -23,6 +23,7 @@ interface Setting {
 }
 
 export const SETTINGS: readonly Setting[] = [
+  { key: 'learn', about: 'Learn from new sessions on its own (false: sessions are read, but no model is called)', kind: 'bool' },
   { key: 'learnEveryHours', about: 'Hours between learning runs (24: once a day)', kind: 'choice', choices: LEARN_EVERY.map(String), numeric: true },
   { key: 'scan.since', about: 'Read history from the last N days ("90d"), or since a date', kind: 'since' },
   { key: 'catchUp', about: 'Catch up on learning when the computer wakes up', kind: 'bool' },
@@ -44,6 +45,7 @@ export const SETTINGS: readonly Setting[] = [
   { key: 'monthlyBudgetUsd', about: 'Monthly learning budget, in US dollars', kind: 'number', min: 0, max: 100_000, optional: true, unset: 'no limit' },
   { key: 'minConfidence', about: 'Rules less sure than this (0 to 1) are not written for your agents', kind: 'number', min: 0, max: 1 },
   { key: 'writeTrackedFiles', about: 'Write rules into project files tracked by git', kind: 'bool' },
+  { key: 'remind', about: 'Remind me once a day when something waits for me (desktop app)', kind: 'bool' },
   { key: 'ui.theme', about: 'Theme', kind: 'choice', choices: THEMES },
   { key: 'ui.language', about: 'Language', kind: 'choice', choices: LANGUAGES },
   ...AGENTS.flatMap((a): Setting[] => [
@@ -135,6 +137,8 @@ export async function set(svc: Service, key: string, raw: string): Promise<{ val
   const before = valueOf(await svc.config(), s.key);
   const c = await svc.putConfig(patchFor(s.key, parseValue(s, raw)));
   const value = valueOf(c, s.key);
+  // A setting always has a value unless it can be emptied: a running service that does not know this one ignored it.
+  if (value === undefined && !s.optional) throw new Error(`the running JustLikeMe does not have the setting ${s.key}, so nothing was changed: run jlm upgrade, or quit JustLikeMe and start it again`);
   // As in the app, switching it on decides what waits in the Inbox now, and applies it.
   const note = s.key === 'review' && value === 'auto' && before !== 'auto' ? 'Decide for me is on: what waits in your Inbox is decided and applied now, and after each learning run.' : undefined;
   return { value, ...(note ? { note } : {}) };

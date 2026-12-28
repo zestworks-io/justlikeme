@@ -197,7 +197,7 @@ describe('jlm', () => {
     expect(existsSync(join(env.JLM_HOME, 'jlm.db'))).toBe(true);
   });
 
-  it('apply with only changes that cannot be written makes no apply and warns', () => {
+  it('apply with only changes that cannot be written makes no apply, says why and exits 1', { timeout: 30_000 }, () => {
     const elsewhere = join(root, 'elsewhere');
     mkdirSync(elsewhere);
     const prev = process.env.JLM_HOME;
@@ -209,9 +209,9 @@ describe('jlm', () => {
     db.close();
     process.env.JLM_HOME = prev;
     const r = jlm('apply');
-    expect(r.out).toContain('Nothing to apply.');
-    expect(r.err).toMatch(/warning: Skipped:\n.*elsewhere.*seen no session in this project/);
-    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^Nothing was written\.\nSkipped:\n.*elsewhere.*seen no session in this project/);
+    expect(r.code).toBe(1);
+    expect(jlm('apply', '--dry-run').out).toMatch(/skipped: .*seen no session[\s\S]*None of this can be written\.\n$/);
     const applies = join(env.JLM_HOME, 'apply');
     expect(existsSync(applies) ? readdirSync(applies).filter((n) => n !== 'apply.lock') : []).toEqual([]);
   });

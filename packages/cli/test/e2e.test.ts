@@ -147,14 +147,14 @@ describe('jlm end to end', () => {
     // Apply 2 rewrote CLAUDE.md: undoing 1 leaves it, says so, and exits 1. The project file is undone.
     const partial = jlm('undo', id1);
     expect(partial.code).toBe(1);
-    expect(partial.out).toMatch(/except 1 file changed since \(undo any later apply first\)/);
+    expect(partial.out).toMatch(/except 1 file changed since, or that cannot be read or written now \(undo any later apply first/);
     expect(partial.out).toContain('CLAUDE.md');
     expect(read(claudeMd())).toContain('thank whoever reported');
     expect(existsSync(localMd())).toBe(false);
 
     const u2 = jlm('undo', id2, '--json');
     expect(u2.code).toBe(0);
-    expect(json(u2.out)).toEqual({ ok: true, skipped: [] });
+    expect(json(u2.out)).toEqual({ ok: true, skipped: [], held: 0 });
     expect(read(claudeMd())).not.toContain('thank whoever reported');
 
     // Now nothing later holds CLAUDE.md: undo 1 finishes, back to exactly what was there.
@@ -167,6 +167,14 @@ describe('jlm end to end', () => {
     const unknown = jlm('undo', 'no-such-apply');
     expect(unknown.code).toBe(1);
     expect(unknown.err).toMatch(/unknown apply no-such-apply/);
+  });
+
+  it('status counts what is not applied with a project in a folder macOS guards, too', { timeout: 60_000 }, () => {
+    project = join(home, 'Desktop', 'orders-api');
+    mkdirSync(project, { recursive: true });
+    expect(spawnSync('git', ['init', '-q'], { cwd: project }).status).toBe(0);
+    seedRules();
+    expect(jlm('status').out).toMatch(/Rules +2 \(\d+ not applied yet: jlm apply\)/);
   });
 
   it('apply and undo through the running service answer the same way', { timeout: 60_000 }, async () => {
