@@ -10,8 +10,10 @@ permissions: {}
 jobs:
   preflight:
     runs-on: ubuntu-latest
+    timeout-minutes: 75 # longer than the wait for CI below
     permissions:
       contents: read
+      actions: read # reads the commit's CI run
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Shipped apps verify updates with this key; the placeholder would leave every installed copy unable to update.
@@ -31,6 +33,55 @@ jobs:
             echo "::error::The version badge in $bad is not $v. Update it in every README."
             exit 1
           fi
+
+      # The app, the CLI and the tag must be one version.
+      - name: Every version is the tag's
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          bad=''
+          for f in packages/core/package.json packages/ui/package.json packages/cli/package.json apps/desktop/package.json apps/desktop/src-tauri/tauri.conf.json; do
+            v=$(node -p "require('./$f').version")
+            [ "$v" = "$want" ] || bad="$bad $f ($v)"
+          done
+          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' apps/desktop/src-tauri/Cargo.toml | head -n 1)
+          [ "$v" = "$want" ] || bad="$bad apps/desktop/src-tauri/Cargo.toml ($v)"
+          if [ -n "$bad" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but these have another version:$bad. Nothing was published."
+            exit 1
+          fi
+
+      # Last, as it can take a while: the tag is often pushed together with its commit, so CI is waited for. Only a run
+      # that succeeded lets the release go on: npm cannot take a version back.
+      - name: CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD) # the commit, for an annotated tag too
+          start=$SECONDS
+          while :; do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$sha" --event push --limit 1 \
+              --json status,conclusion,url --jq '.[] | "\(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"') || run='unknown - (GitHub did not answer)'
+            read -r status conclusion url <<< "${run:-none - -}"
+            waited=$((SECONDS - start))
+            if [ "$status" = completed ]; then
+              if [ "$conclusion" = success ]; then
+                echo "CI passed: $url"
+                exit 0
+              fi
+              echo "::error::CI for this commit ended with '$conclusion', so nothing was published: $url. If the code is fine, re-run it there, and this release once it passed. If not, fix the code and tag the new commit."
+              exit 1
+            fi
+            if [ "$status" = none ] && [ "$waited" -ge 300 ]; then
+              echo "::error::CI has not run for this commit, so nothing was published. CI runs for commits pushed to main: push it there, then re-run this release."
+              exit 1
+            fi
+            if [ "$waited" -ge 3600 ]; then
+              echo "::error::CI for this commit had not finished after an hour, so nothing was published: $url. Re-run this release once it passes."
+              exit 1
+            fi
+            echo "Waiting for CI ($status): $url"
+            sleep 30
+          done
 
   desktop:
     needs: preflight

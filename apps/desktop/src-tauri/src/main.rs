@@ -2,40 +2,51 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod save;
+mod service;
 
 use serde::Deserialize;
-use std::io::{Read, Write};
-use std::net::TcpStream;
+use service::{Answer, DaemonInfo};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 #[cfg(not(debug_assertions))]
 use tauri_plugin_updater::Update;
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
-#[derive(Deserialize, Clone)]
-struct DaemonInfo {
-    port: u16,
-    token: String,
+/// How the sidecar ended.
+#[derive(Clone)]
+struct Ended {
+    /// It had been the service. One that finds another JustLikeMe service on this data folder exits at once, with code 0.
+    served: bool,
+    code: Option<i32>,
+    /// What it said was wrong, if anything.
+    reason: Option<String>,
 }
 
 #[derive(Default)]
 struct Shell {
     child: Mutex<Option<CommandChild>>,
-    /// Set when the plugin reports the sidecar terminated. It has been reaped by then, so its pid may already belong
-    /// to an unrelated process: from here on it is never signalled.
-    exited: Arc<AtomicBool>,
-    /// A quit is in progress (the sidecar is being stopped off the main thread).
+    /// Set when the plugin reports the sidecar terminated, until another is started. It has been reaped by then, so its
+    /// pid may already belong to an unrelated process: from here on it is never signalled.
+    ended: Mutex<Option<Ended>>,
+    /// A quit or an update is in progress (the sidecar is being stopped off the main thread): it is not started again.
     quitting: AtomicBool,
     /// The sidecar has been stopped: the app may exit now.
     stopped: AtomicBool,
+    /// The service in use; None while there is none.
     info: Mutex<Option<DaemonInfo>>,
+    /// Has keep_connected look at the service now rather than at its next turn.
+    wake: Mutex<Option<Sender<()>>>,
+    /// Whether learning is on, as the tray's item shows it; None while unknown.
+    learning: Mutex<Option<bool>>,
+    learning_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     /// The tray menu, so a downloaded update can add its "restart to install" item.
     menu: Mutex<Option<Menu<tauri::Wry>>>,
     /// An update downloaded and verified, waiting for the user to choose to install it.
@@ -115,58 +126,6 @@ fn update_install(app: AppHandle) {
     let _ = app;
 }
 
-fn jlm_home() -> PathBuf {
-    if let Ok(h) = std::env::var("JLM_HOME") {
-        return PathBuf::from(h);
-    }
-    if cfg!(windows) {
-        PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("JustLikeMe")
-    } else {
-        PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".justlikeme")
-    }
-}
-
-/// True when a JustLikeMe daemon answers on `info.port` and accepts `info.token` (an authenticated GET, like `jlm`'s
-/// runningDaemon). A daemon.json a crash left behind fails this even when something else now listens on its port.
-fn answers(info: &DaemonInfo) -> bool {
-    let Ok(mut s) = TcpStream::connect_timeout(&format!("127.0.0.1:{}", info.port).parse().unwrap(), Duration::from_millis(300)) else {
-        return false;
-    };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-    let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
-    let req = format!("GET /api/config HTTP/1.1\r\nHost: 127.0.0.1\r\nx-jlm-token: {}\r\nConnection: close\r\n\r\n", info.token);
-    if s.write_all(req.as_bytes()).is_err() {
-        return false;
-    }
-    let mut head = [0u8; 16];
-    let mut n = 0;
-    while n < head.len() {
-        match s.read(&mut head[n..]) {
-            Ok(0) | Err(_) => break,
-            Ok(k) => n += k,
-        }
-    }
-    let line = String::from_utf8_lossy(&head[..n]);
-    line.starts_with("HTTP/1.") && line[8.min(line.len())..].trim_start().starts_with("200")
-}
-
-/// Waits for the daemon (ours, or one already started by `jlm`) to publish daemon.json and answer with its token.
-fn wait_for_daemon(timeout: Duration) -> Option<DaemonInfo> {
-    let file = jlm_home().join("daemon.json");
-    let start = Instant::now();
-    while start.elapsed() < timeout {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            if let Ok(info) = serde_json::from_str::<DaemonInfo>(&text) {
-                if answers(&info) {
-                    return Some(info);
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
-    None
-}
-
 /// When to tell the user the service is slow to start (macOS may be waiting on a folder-access prompt).
 const SLOW_START: Duration = Duration::from_secs(20);
 
@@ -175,51 +134,185 @@ fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
-/// Off the main thread: waits for the daemon with no deadline, then loads the UI into the window. Never fails the app: a slow
-/// start (a folder-access prompt, a big first scan) gets a notification and keeps waiting; a sidecar that stopped
-/// with no other JustLikeMe service answering gets a notification and a clean quit. Quit from the tray works all along.
-fn connect_when_ready(app: AppHandle) {
+/// How long a notification gets to reach the system (it is sent from another thread) before the app exits.
+const NOTIFY_SENDS: Duration = Duration::from_secs(1);
+
+/// What the sidecar prints on stdout once it serves (packages/core/src/sidecar.ts).
+const SIDECAR_READY: &[u8] = b"{\"ready\":true";
+
+/// Starts the core service. It exits by itself when another JustLikeMe service already serves this data folder.
+fn start_sidecar(app: &AppHandle) -> Result<(), String> {
+    let shell = app.state::<Shell>();
+    // Held until the new child is in it: a quit that began before is seen here, and one that begins now stops the child.
+    let mut child = shell.child.lock().unwrap();
+    if shell.quitting.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    eprintln!("jlm: starting the core service");
+    let sidecar = app.shell().sidecar("jlm-core").map_err(|e| e.to_string())?;
+    let (mut rx, started) = sidecar.args(["--exit-with-stdin"]).spawn().map_err(|e| e.to_string())?;
+    *shell.ended.lock().unwrap() = None;
+    *child = Some(started);
+    drop(child);
+    // Track the sidecar's exit, and pass its output on to the app's stderr (drained, so it never blocks on a full pipe).
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut ended = Ended { served: false, code: None, reason: None };
+        while let Some(event) = rx.recv().await {
+            match event {
+                CommandEvent::Stdout(line) if line.trim_ascii() == SIDECAR_UPDATE_REQUEST => upgrade_requested(&app),
+                CommandEvent::Stdout(line) => {
+                    ended.served |= line.starts_with(SIDECAR_READY);
+                    eprintln!("jlm-core: {}", String::from_utf8_lossy(&line).trim_end());
+                }
+                CommandEvent::Stderr(line) => {
+                    let line = String::from_utf8_lossy(&line);
+                    ended.reason = service::reason_in(&line).or(ended.reason);
+                    eprintln!("jlm-core: {}", line.trim_end());
+                }
+                CommandEvent::Error(e) => eprintln!("jlm-core: {e}"),
+                CommandEvent::Terminated(p) => {
+                    eprintln!("jlm: the core service exited (code {:?}, signal {:?})", p.code, p.signal);
+                    ended.code = p.code;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let shell = app.state::<Shell>();
+        // Taken out before `ended` says so: from then on another child may be started in its place.
+        // Dropping a handle to a reaped child signals nothing (kill_on_drop is off).
+        drop(shell.child.lock().unwrap().take());
+        *shell.ended.lock().unwrap() = Some(ended);
+        wake(&app);
+    });
+    Ok(())
+}
+
+fn wake(app: &AppHandle) {
+    if let Some(w) = app.state::<Shell>().wake.lock().unwrap().as_ref() {
+        let _ = w.send(());
+    }
+}
+
+/// How long another JustLikeMe service that stopped (or never answered) has to come back before the app starts its own:
+/// `jlm upgrade` starts it again within seconds.
+const OTHERS_RETURN: Duration = Duration::from_secs(10);
+
+/// How often the service in use is looked at when nothing asks for it sooner.
+const LOOK_EVERY: Duration = Duration::from_secs(10);
+
+/// Off the main thread, for as long as the app runs: loads the UI once a service answers, and again when it was replaced
+/// by another (a new port and token). A service that stopped is started again, a few times at most.
+fn keep_connected(app: AppHandle, woken: Receiver<()>) {
     std::thread::spawn(move || {
-        let start = Instant::now();
-        let mut told = false;
-        loop {
-            if let Some(info) = wait_for_daemon(Duration::from_secs(2)) {
-                *app.state::<Shell>().info.lock().unwrap() = Some(info);
+        let shell = app.state::<Shell>();
+        let mut restarts = service::Restarts::default();
+        let mut last: Option<DaemonInfo> = None;
+        while let Some(info) = find_service(&app, last.is_some(), &mut restarts) {
+            *shell.info.lock().unwrap() = Some(info.clone());
+            // The same one again (it only seemed gone): the page has it, and what is typed there stays.
+            if last.as_ref() != Some(&info) {
+                eprintln!("jlm: using the service on port {}", info.port);
                 let h = app.clone();
                 let _ = app.run_on_main_thread(move || load_ui(&h));
-                return;
             }
-            let shell = app.state::<Shell>();
-            if shell.quitting.load(Ordering::SeqCst) {
-                return;
-            }
-            // The sidecar also exits by itself when another JustLikeMe service serves this data dir; give that one
-            // the same grace period to answer before giving up.
-            if shell.exited.load(Ordering::SeqCst) && start.elapsed() >= SLOW_START {
-                notify(&app, "JustLikeMe could not start", "Its background service stopped. Open JustLikeMe again to retry.");
-                quit(&app);
-                return;
-            }
-            if !told && start.elapsed() >= SLOW_START {
-                told = true;
-                notify(&app, "JustLikeMe is still starting", "If macOS asks to let JustLikeMe access a folder, click Allow.");
-            }
+            use_service(&app, &info, &woken);
+            *shell.info.lock().unwrap() = None;
+            show_learning(&app, None);
+            last = Some(info);
         }
     });
 }
 
-/// Minimal POST to the local daemon (tray actions); errors are ignored.
-fn post(info: &DaemonInfo, path: &str) {
-    if let Ok(mut s) = TcpStream::connect(format!("127.0.0.1:{}", info.port)) {
-        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-        let req = format!(
-            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nx-jlm-token: {}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}",
-            info.token
-        );
-        let _ = s.write_all(req.as_bytes());
-        let mut sink = Vec::new();
-        let _ = s.read_to_end(&mut sink);
+/// Waits for a service that answers, with no deadline: a slow start (a folder-access prompt, a big first scan) gets a
+/// notification and keeps waiting. Starts the sidecar again when it stopped and nothing else serves; when it cannot
+/// start, or keeps stopping, says why and quits (None). `before`: the app has had a service since it was opened.
+fn find_service(app: &AppHandle, before: bool, restarts: &mut service::Restarts) -> Option<DaemonInfo> {
+    let shell = app.state::<Shell>();
+    let mut since = Instant::now();
+    let mut told = false;
+    loop {
+        if shell.quitting.load(Ordering::SeqCst) {
+            return None;
+        }
+        if let Some(info) = service::running() {
+            return Some(info);
+        }
+        let ended = shell.ended.lock().unwrap().clone();
+        if let Some(e) = ended {
+            // It made way for another service, which is not answering now (gone since, or still starting).
+            let others = !e.served && e.code == Some(0);
+            if !others || since.elapsed() >= OTHERS_RETURN {
+                // One that failed on its very first start would only fail again.
+                let again = if before || others || e.served { restarts.next(Instant::now()) } else { None };
+                let Some(pause) = again else {
+                    give_up(app, before, e.reason);
+                    return None;
+                };
+                std::thread::sleep(pause);
+                if let Err(reason) = start_sidecar(app) {
+                    eprintln!("jlm: could not start the core service: {reason}");
+                    *shell.ended.lock().unwrap() = Some(Ended { served: false, code: None, reason: Some(reason) });
+                }
+                since = Instant::now();
+            }
+        } else if !told && since.elapsed() >= SLOW_START {
+            told = true;
+            notify(app, "JustLikeMe is still starting", "If macOS asks to let JustLikeMe access a folder, click Allow.");
+        }
+        std::thread::sleep(Duration::from_millis(30));
     }
+}
+
+/// Stays with a service until it is gone, keeping the tray's learning item right.
+fn use_service(app: &AppHandle, info: &DaemonInfo, woken: &Receiver<()>) {
+    let shell = app.state::<Shell>();
+    loop {
+        // Our own service stopped, or the app is quitting. (One that made way for another says nothing about that one.)
+        if shell.quitting.load(Ordering::SeqCst) || shell.ended.lock().unwrap().as_ref().is_some_and(|e| e.served) {
+            return;
+        }
+        match service::ask_config(info) {
+            Answer::Ok(config) => show_learning(app, service::learning_on(&config)),
+            Answer::Busy => {}
+            Answer::Gone => return,
+        }
+        let _ = woken.recv_timeout(LOOK_EVERY);
+    }
+}
+
+fn give_up(app: &AppHandle, before: bool, reason: Option<String>) {
+    let title = if before { "JustLikeMe stopped" } else { "JustLikeMe could not start" };
+    let why = reason.unwrap_or_else(|| "Its background service stopped".into());
+    notify(app, title, &format!("{}. Open JustLikeMe again to retry.", why.trim_end_matches('.')));
+    std::thread::sleep(NOTIFY_SENDS);
+    quit(app);
+}
+
+/// The tray's learning item offers what applies: pause while learning is on, resume while it is off, neither while unknown.
+fn show_learning(app: &AppHandle, on: Option<bool>) {
+    let shell = app.state::<Shell>();
+    if std::mem::replace(&mut *shell.learning.lock().unwrap(), on) == on {
+        return;
+    }
+    let item = shell.learning_item.lock().unwrap().clone();
+    if let Some(item) = item {
+        let _ = item.set_text(if on == Some(false) { "Resume learning" } else { "Pause learning" });
+        let _ = item.set_enabled(on.is_some());
+    }
+}
+
+/// The tray's learning item was chosen. Off the main thread, which a slow answer would hold up.
+fn toggle_learning(app: &AppHandle) {
+    let shell = app.state::<Shell>();
+    let Some(on) = *shell.learning.lock().unwrap() else { return };
+    let Some(info) = shell.info.lock().unwrap().clone() else { return };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        service::ask(&info, "POST", if on { "/api/jobs/learn/pause" } else { "/api/jobs/learn/resume" }, Duration::from_secs(5));
+        wake(&app);
+    });
 }
 
 /// The window's first page, shown until the service answers. Holds no secret: port and token come with load_ui.
@@ -402,6 +495,7 @@ fn open_external(url: &tauri::Url) -> tauri::webview::NewWindowResponse<tauri::W
 /// Once the service answers: loads the UI with its port and token (picked up by INIT_SCRIPT). The window is left as
 /// the user left it (closed to the tray stays hidden).
 fn load_ui(app: &AppHandle) {
+    static LOADS: AtomicU32 = AtomicU32::new(0);
     let info = app.state::<Shell>().info.lock().unwrap().clone();
     let Some(info) = info else { return };
     if app.get_webview_window("main").is_none() {
@@ -409,6 +503,8 @@ fn load_ui(app: &AppHandle) {
     }
     let Some(w) = app.get_webview_window("main") else { return };
     let mut url = app_url(app);
+    // A URL that differs only in its fragment is the same page: it would not load again, nor INIT_SCRIPT run.
+    url.set_query(Some(&format!("load={}", LOADS.fetch_add(1, Ordering::SeqCst))));
     url.set_fragment(Some(&format!("jlm={}:{}", info.port, info.token)));
     if let Err(e) = w.navigate(url) {
         eprintln!("jlm: could not load the UI: {e}");
@@ -427,7 +523,7 @@ fn show_main(app: &AppHandle) {
     }
 }
 
-/// How long quitting waits for the sidecar to stop by itself (its shutdown gives runs 5 s to record their end).
+/// How long quitting waits for the sidecar to stop by itself (its shutdown gives runs 4 s to record their end, SETTLE_MS in daemon.ts).
 const SIDECAR_STOP_WAIT: Duration = Duration::from_secs(6);
 
 /// What the sidecar reads on stdin as a request to stop gracefully (see packages/core/src/quit.ts).
@@ -439,14 +535,15 @@ const SIDECAR_QUIT_LINE: &[u8] = b"quit\n";
 /// serves this data dir, or it crashed) is left alone.
 fn stop_sidecar(shell: &Shell) {
     let Some(mut child) = shell.child.lock().unwrap().take() else { return };
-    if shell.exited.load(Ordering::SeqCst) {
+    let ended = || shell.ended.lock().unwrap().is_some();
+    if ended() {
         return;
     }
     // On a closed pipe (it is exiting right now) the write fails and the wait below sees it go.
     let _ = child.write(SIDECAR_QUIT_LINE);
     let start = Instant::now();
     while start.elapsed() < SIDECAR_STOP_WAIT {
-        if shell.exited.load(Ordering::SeqCst) {
+        if ended() {
             return;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -493,13 +590,17 @@ fn check_update(app: AppHandle) {
         }
         *state = UpdateState::Checking;
     }
+    // A request with nothing coming in for this long failed: without a limit a stalled one would stay "checking" until the
+    // app is restarted. Not a limit on the whole download, which a slow connection may need long for.
+    const STALLED: Duration = Duration::from_secs(60);
+    let updater = app.updater_builder().configure_client(|c| c.connect_timeout(STALLED).read_timeout(STALLED)).build();
     tauri::async_runtime::spawn(async move {
         let failed = |app: &AppHandle, error: String| {
             eprintln!("jlm: updater: {error}");
             app.state::<Shell>().install_when_ready.store(false, Ordering::SeqCst);
             set_update_state(app, UpdateState::Failed { error });
         };
-        let update = match app.updater() {
+        let update = match updater {
             Ok(u) => match u.check().await {
                 Ok(Some(update)) => update,
                 Ok(None) => {
@@ -563,6 +664,7 @@ fn install_update(app: &AppHandle) {
         if let Err(e) = update.install(&bytes) {
             eprintln!("jlm: updater: install of {} failed: {e}", update.version);
             notify(&app, "JustLikeMe could not update", "The update could not be installed. Open JustLikeMe again to continue.");
+            std::thread::sleep(NOTIFY_SENDS);
             app.exit(0);
             return;
         }
@@ -597,63 +699,42 @@ fn main() {
         .invoke_handler(tauri::generate_handler![update_status, update_check, update_install, open_link, save_file, save_files])
         .setup(|app| {
             let handle = app.handle().clone();
-            // The sidecar exits by itself when another JustLikeMe service already serves this data dir.
-            eprintln!("jlm: starting the core service");
-            let (mut rx, child) = handle.shell().sidecar("jlm-core")?.args(["--exit-with-stdin"]).spawn()?;
-            *handle.state::<Shell>().child.lock().unwrap() = Some(child);
-            // Track the sidecar's exit, and pass its output on to the app's stderr (drained, so it never blocks on a
-            // full pipe): when the service fails to start, that is where it says why.
-            let h = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                while let Some(event) = rx.recv().await {
-                    match event {
-                        CommandEvent::Stdout(line) if line.trim_ascii() == SIDECAR_UPDATE_REQUEST => upgrade_requested(&h),
-                        CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => {
-                            eprintln!("jlm-core: {}", String::from_utf8_lossy(&line).trim_end());
-                        }
-                        CommandEvent::Error(e) => eprintln!("jlm-core: {e}"),
-                        CommandEvent::Terminated(p) => {
-                            eprintln!("jlm: the core service exited (code {:?}, signal {:?})", p.code, p.signal);
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-                let shell = h.state::<Shell>();
-                shell.exited.store(true, Ordering::SeqCst);
-                // Dropping a handle to a reaped child signals nothing (kill_on_drop is off).
-                drop(shell.child.lock().unwrap().take());
-            });
+            let (tx, woken) = channel();
+            *handle.state::<Shell>().wake.lock().unwrap() = Some(tx);
+            start_sidecar(&handle)?;
             #[cfg(debug_assertions)]
             watch_smoke_quit(&handle);
             // The window opens at once and the UI loads into it when the service answers. Setup never waits on the
             // service: an error returned here aborts the app (and orphans the sidecar).
             create_main(&handle);
-            connect_when_ready(handle.clone());
 
             let open = MenuItem::with_id(app, "open", "Open JustLikeMe", true, None::<&str>)?;
-            let pause = MenuItem::with_id(app, "pause", "Pause learning", true, None::<&str>)?;
-            let resume = MenuItem::with_id(app, "resume", "Resume learning", true, None::<&str>)?;
+            // show_learning words and enables it once the service says whether learning is on.
+            let learning = MenuItem::with_id(app, "learning", "Pause learning", false, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &pause, &resume, &quit_item])?;
+            let menu = Menu::with_items(app, &[&open, &learning, &quit_item])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("JustLikeMe")
                 .menu(&menu)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "open" => show_main(app),
-                    "pause" | "resume" => {
-                        if let Some(info) = app.state::<Shell>().info.lock().unwrap().clone() {
-                            post(&info, &format!("/api/jobs/learn/{}", e.id.as_ref()));
-                        }
-                    }
+                    "learning" => toggle_learning(app),
                     "quit" => quit(app),
                     #[cfg(not(debug_assertions))]
                     "update" => install_update(app),
                     _ => {}
                 })
+                // Learning can be switched in the app or by jlm meanwhile: looked up as the pointer gets to the icon.
+                .on_tray_icon_event(|tray, e| {
+                    if let TrayIconEvent::Enter { .. } = e {
+                        wake(tray.app_handle());
+                    }
+                })
                 .build(app)?;
             *handle.state::<Shell>().menu.lock().unwrap() = Some(menu);
+            *handle.state::<Shell>().learning_item.lock().unwrap() = Some(learning);
+            keep_connected(handle.clone(), woken);
 
             #[cfg(not(debug_assertions))]
             check_update(handle.clone());
@@ -681,14 +762,18 @@ fn main() {
                 quit(app);
             }
         }
+        // The Dock icon, or opening the app again, while its window is closed to the tray or minimized.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { has_visible_windows: false, .. } => show_main(app),
         // An exit that could not be held (a restart): ask the sidecar to stop and let go of it without waiting; its
         // stdin closes with this process, which stops it too.
         RunEvent::Exit => {
-            if let Some(mut child) = app.state::<Shell>().child.lock().unwrap().take() {
-                if !app.state::<Shell>().exited.load(Ordering::SeqCst) {
-                    let _ = child.write(SIDECAR_QUIT_LINE);
-                }
-            }
+            let shell = app.state::<Shell>();
+            // First, so the sidecar stopping now is not started again.
+            shell.quitting.store(true, Ordering::SeqCst);
+            if let Some(mut child) = shell.child.lock().unwrap().take() {
+                let _ = child.write(SIDECAR_QUIT_LINE);
+            };
         }
         _ => {}
     });

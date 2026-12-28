@@ -1,8 +1,9 @@
-// Smoke test for the desktop shell: builds a debug app, then launches it against temp data dirs three times:
+// Smoke test for the desktop shell: builds a debug app, then launches it against temp data dirs four times:
 // 1. quit like the tray's Quit item (RunEvent::ExitRequested path): the sidecar stops gracefully, then the app exits;
 // 2. the app is killed (SIGTERM): the sidecar sees its stdin close and stops by itself;
 // 3. another JustLikeMe service already serves the data dir: the sidecar exits at once, and quitting must not wait
-//    for (or signal) its reaped pid.
+//    for (or signal) its reaped pid;
+// 4. the sidecar is killed: the app starts another and loads the UI with its new port and token, and Quit stops that one.
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -158,4 +159,39 @@ const within = (p, ms) => Promise.race([p, sleep(ms).then(() => undefined)]);
   server.close();
   console.log(`[early-exit] app exited ${appExit - quitAt} ms after Quit without touching the exited sidecar`);
 }
-console.log('SMOKE PASS: quit stops the sidecar gracefully, a killed app\'s sidecar stops itself, an early-exited sidecar is left alone');
+
+// 4. The sidecar dies while the app is open: the app starts it again, once, and uses the new one.
+{
+  const { env, quitFile } = launch();
+  const { exited } = start(env);
+  const first = await waitInfo(env);
+  await apiOk(first);
+  const using = (port) => log.includes(`jlm: using the service on port ${port}\n`);
+  const until = async (ok, ms) => {
+    for (const end = Date.now() + ms; Date.now() < end && !ok(); ) await sleep(50);
+    return ok();
+  };
+  if (!(await until(() => using(first.port), 10_000))) fail('[respawn] the app did not load the UI from its service');
+  const killedAt = Date.now();
+  process.kill(first.pid, 'SIGKILL');
+  // The dead one's daemon.json stays until the new one writes its own.
+  let second;
+  const isNew = () => {
+    try {
+      second = JSON.parse(readFileSync(join(env.JLM_HOME, 'daemon.json'), 'utf8'));
+    } catch {
+      return false; // being written
+    }
+    return second.pid !== first.pid;
+  };
+  if (!(await until(isNew, 20_000))) fail('[respawn] no new service within 20 s of the sidecar being killed');
+  await apiOk(second);
+  if (!(await until(() => using(second.port), 10_000))) fail('[respawn] the app did not load the UI from the new service');
+  if (log.split('jlm: starting the core service').length !== 3) fail('[respawn] the service was not started exactly once more');
+  console.log(`[respawn] a new service was in use ${Date.now() - killedAt} ms after the sidecar was killed`);
+  writeFileSync(quitFile, '');
+  if (!(await within(exited, 8000))) fail('[respawn] the app did not exit within 8 s of Quit');
+  if (alive(second.pid)) fail(`[respawn] sidecar ${second.pid} still running after the app quit`);
+  if (existsSync(join(env.JLM_HOME, 'daemon.json'))) fail('[respawn] daemon.json left behind: the new sidecar did not stop gracefully');
+}
+console.log('SMOKE PASS: quit stops the sidecar gracefully, a killed app\'s sidecar stops itself, an early-exited sidecar is left alone, a killed sidecar is started again');
