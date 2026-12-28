@@ -4,7 +4,7 @@ import { getEvidence } from '../evidence.js';
 import type { Rule } from '../types.js';
 import { listCandidates, rowToCandidate, type StoredCandidate } from './extract.js';
 import { score } from './score.js';
-import { repairOrphans } from './families.js';
+import { repairOrphans, settleFamily } from './families.js';
 import { projectKey } from '../projects.js';
 import { normalizePaths, pathsOverlap } from '../playbooks/scope.js';
 
@@ -24,15 +24,17 @@ const NEGATION_CJK = /不要|不用|不需要|别|禁止|不/;
  * The words of each text compared lately: every suggestion is compared with every rule each time the Inbox is listed,
  * so the same few hundred texts come up thousands of times. Dropped when full.
  */
-const tokenCache = new Map<string, readonly string[]>();
+interface Words { list: readonly string[]; set: ReadonlySet<string> }
+const tokenCache = new Map<string, Words>();
 const TOKEN_CACHE_MAX = 5000;
 
-function tokens(text: string): readonly string[] {
+function tokens(text: string): Words {
   const hit = tokenCache.get(text);
   if (hit) return hit;
-  const out: string[] = [];
+  const list: string[] = [];
   const lower = text.toLowerCase();
-  for (const m of lower.matchAll(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}']+/gu)) out.push(m[0]);
+  for (const m of lower.matchAll(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[\p{L}\p{N}']+/gu)) list.push(m[0]);
+  const out = { list, set: new Set(list) };
   if (tokenCache.size >= TOKEN_CACHE_MAX) tokenCache.clear();
   tokenCache.set(text, out);
   return out;
@@ -53,9 +55,7 @@ export function negated(text: string): boolean {
   return LEAD_NEGATION_CJK.test(t) || LEAD_NEGATION.test(t);
 }
 
-function jaccard(a: readonly string[], b: readonly string[]): number {
-  const A = new Set(a);
-  const B = new Set(b);
+function jaccard(A: ReadonlySet<string>, B: ReadonlySet<string>): number {
   if (!A.size && !B.size) return 1;
   let inter = 0;
   for (const t of A) if (B.has(t)) inter++;
@@ -74,11 +74,9 @@ function lcs(a: readonly string[], b: readonly string[]): number {
 }
 
 /** Whether the words both texts share come in a different order ("pnpm, not npm" against "npm, not pnpm"). */
-function reordered(a: readonly string[], b: readonly string[]): boolean {
-  const A = new Set(a);
-  const B = new Set(b);
-  const sa = a.filter((t) => B.has(t));
-  const sb = b.filter((t) => A.has(t));
+function reordered(a: Words, b: Words): boolean {
+  const sa = a.list.filter((t) => b.set.has(t));
+  const sb = b.list.filter((t) => a.set.has(t));
   return lcs(sa, sb) < Math.min(sa.length, sb.length);
 }
 
@@ -93,7 +91,7 @@ const REORDERED_MAX = 0.35;
 export function similar(a: string, b: string): number {
   const ta = tokens(a);
   const tb = tokens(b);
-  const j = jaccard(ta, tb);
+  const j = jaccard(ta.set, tb.set);
   return j > REORDERED_MAX && reordered(ta, tb) ? REORDERED_MAX : j;
 }
 
@@ -129,7 +127,7 @@ export function sameRejected(rejected: Comparable, c: Comparable): boolean {
 }
 
 function similarIgnoringNegation(a: string, b: string): number {
-  const strip = (t: string) => tokens(t.replace(/不要|不用|不需要|别|禁止/g, '')).filter((x) => !NEGATION_WORDS.has(x) && !x.endsWith("n't") && x !== '不');
+  const strip = (t: string) => new Set(tokens(t.replace(/不要|不用|不需要|别|禁止/g, '')).list.filter((x) => !NEGATION_WORDS.has(x) && !x.endsWith("n't") && x !== '不'));
   return jaccard(strip(a), strip(b));
 }
 
@@ -177,6 +175,8 @@ export function mergeCandidates(db: Db, opts: MergeOptions = {}): { merged: numb
       const rule = opts.rules?.find((r) => sameRule(r, c, { anyScope: r.scope === 'global' }));
       if (rule) {
         opts.onRuleEvidence?.(rule.id, c.evidenceIds);
+        // A combined rule: what is folded under it is settled by that rule too, and does not come back one by one.
+        if (c.combines) settleFamily(db, c.id, ts);
         del.run(c.id);
         merged++;
       }

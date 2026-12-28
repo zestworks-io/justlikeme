@@ -111,6 +111,10 @@ const ConfigSchema = z.object({
    * an old config is moved over by migrate() below.
    */
   learnEveryHours: z.number().int().refine((h) => LEARN_EVERY.includes(h), { message: `one of ${LEARN_EVERY.join(', ')}` }).default(4),
+  /** Learn from new sessions on its own. Off: nothing calls the model until it is on again. */
+  learn: z.boolean().default(true),
+  /** A desktop reminder, at most once a day, when decisions or unapplied rules wait (Core.remind). */
+  remind: z.boolean().default(true),
   catchUp: z.boolean().default(true),
   writeTrackedFiles: z.boolean().default(false),
   minConfidence: z.number().min(0).max(1).default(0.5),
@@ -150,23 +154,51 @@ function configFile(): string {
   return join(jlmHome(), 'config.json');
 }
 
-export function loadConfig(): Config {
-  const f = configFile();
-  if (!existsSync(f)) return defaultConfig();
-  try {
-    return ConfigSchema.parse(migrate(JSON.parse(readFileSync(f, 'utf8'))));
-  } catch (e) {
-    // Keep the unreadable file: the next save would otherwise overwrite every setting with the defaults.
-    const bad = `${f}.bad-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-    try {
-      copyFileSync(f, bad);
-    } catch {
-      /* best effort */
-    }
-    console.warn(`config: ${f} could not be loaded (${(e as Error).message}); using defaults, the old file is kept at ${bad}`);
-    return defaultConfig();
-  }
+/**
+ * Takes the setting an issue is about out of `raw`, as deep as its path goes through plain objects, so only that one
+ * goes back to its default. Returns its name ("agents.codex.rules"), or undefined when nothing could be taken out.
+ */
+function dropSetting(raw: unknown, path: readonly PropertyKey[]): string | undefined {
+  const isObject = (v: unknown): v is Record<PropertyKey, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  let at = raw;
+  let depth = 0;
+  while (depth < path.length - 1 && isObject(at) && isObject(at[path[depth]!])) at = at[path[depth++]!];
+  if (!path.length || !isObject(at)) return undefined;
+  delete at[path[depth]!];
+  return path.slice(0, depth + 1).join('.');
 }
+
+/** The settings in config.json; `problem` names the ones that were invalid and went back to their default. */
+export function readConfig(): { config: Config; problem: string[] } {
+  const f = configFile();
+  if (!existsSync(f)) return { config: defaultConfig(), problem: [] };
+  const problem: string[] = [];
+  let config: Config | undefined;
+  let why = '';
+  try {
+    const raw = structuredClone(migrate(JSON.parse(readFileSync(f, 'utf8'))));
+    const r = ConfigSchema.safeParse(raw);
+    if (r.success) return { config: r.data, problem };
+    why = r.error.message;
+    for (const i of r.error.issues) problem.push(...[dropSetting(raw, i.path)].filter((x) => x !== undefined));
+    config = ConfigSchema.safeParse(raw).data;
+  } catch (e) {
+    why = (e as Error).message; // not JSON
+  }
+  // Keep the file as it was: the next save writes over it.
+  const bad = `${f}.bad-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+  try {
+    copyFileSync(f, bad);
+  } catch {
+    /* best effort */
+  }
+  // Nothing in it could be used: the file itself is what is wrong.
+  const names = config ? [...new Set(problem)] : ['config.json'];
+  console.warn(`config: ${f} has settings that cannot be used (${why}); ${config ? names.join(', ') : 'every setting'} went back to the default, the old file is kept at ${bad}`);
+  return { config: config ?? defaultConfig(), problem: names };
+}
+
+export const loadConfig = (): Config => readConfig().config;
 
 /** Written to a temp file and renamed over the old one, so a crash mid-write never leaves a truncated config. */
 export function saveConfig(c: Config): void {

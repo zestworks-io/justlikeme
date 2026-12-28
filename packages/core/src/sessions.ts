@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { isDir } from './fsutil.js';
 import { projectKey, projectOf } from './projects.js';
-import type { Db } from './db.js';
+import { likeEscape, type Db } from './db.js';
 import { leftOutMatcher, listExclusions } from './indexer.js';
 
 export type SessionStatus = 'all' | 'learning' | 'left-out';
@@ -57,7 +57,7 @@ export interface SessionPage {
 const PAGE_SIZE = 50;
 const MAX_PAGE = 200;
 
-const likeTerm = (w: string) => `%${w.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+const likeTerm = (w: string) => `%${likeEscape(w)}%`;
 /** The search split into words; quotes keep a phrase together. */
 function searchTerms(q: string | undefined): string[] {
   return [...(q ?? '').matchAll(/"([^"]+)"|(\S+)/g)].map((m) => (m[1] ?? m[2]).trim()).filter(Boolean).slice(0, 8);

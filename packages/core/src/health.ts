@@ -18,8 +18,9 @@ import { appliesTo, parseScope } from './playbooks/scope.js';
 import { projectOf } from './projects.js';
 import { hasAny } from './traits.js';
 import { defaultSay, extraLine, line, type Say } from './distill/prompts.js';
+import { clearPass, failedPass, resting } from './distill/rest.js';
 import { parseJson, type Runner } from './runner/ask.js';
-import type { Learner } from './runner/run.js';
+import type { Learner, RunError } from './runner/run.js';
 import type { AgentId, Rule } from './types.js';
 
 /** Sessions (after the rule was applied) in which the user said it again before it is flagged. */
@@ -79,10 +80,17 @@ export function unmarkApplied(db: Db, ids: readonly string[]): void {
   if (ids.some((id) => id in applied)) write(db, APPLIED, Object.fromEntries(Object.entries(applied).filter(([id]) => !ids.includes(id))));
 }
 
-/** An undone apply: the rules it applied for the first time (in their current form) are not applied any more. */
-export function forgetApply(db: Db, applyId: string): void {
-  const applied = read<Applied>(db, APPLIED);
-  write(db, APPLIED, Object.fromEntries(Object.entries(applied).filter(([, a]) => a.applyId !== applyId)));
+/**
+ * An undone apply: the rules it applied in their current form are not applied any more. `first`, when known, are the
+ * ones no agent had before it; the others are back in the form agents had, so they stay on record as changed.
+ */
+export function forgetApply(db: Db, applyId: string, first?: readonly string[]): void {
+  const out: Applied = {};
+  for (const [id, a] of Object.entries(read<Applied>(db, APPLIED))) {
+    if (a.applyId !== applyId && !(a.sig === '' && first?.includes(id))) out[id] = a;
+    else if (first && !first.includes(id)) out[id] = { ...a, sig: '' };
+  }
+  write(db, APPLIED, out);
 }
 
 /**
@@ -271,11 +279,12 @@ const clashPrompt = (wordings: readonly string[], others: readonly string[]) =>
 export function strongerAgain(db: Db): void {
   const m = read<Stronger>(db, STRONGER);
   write(db, STRONGER, Object.fromEntries(Object.entries(m).map(([id, x]) => [id, { ...x, again: true }])));
+  clearPass(db, STRONGER);
 }
 
 /**
  * Asks the model once for firmer wording of the rules that are not followed and have no suggestion for their current
- * text yet, shown the other rules (`rules`), and checks what it wrote against them. Best-effort, like the playbook suggestions: a failure suggests nothing and the next learning run tries again.
+ * text yet, shown the other rules (`rules`), and checks what it wrote against them. Best-effort, like the playbook suggestions: a failure suggests nothing and a later learning run tries again (rest.ts).
  */
 export async function suggestStronger(
   db: Db,
@@ -286,6 +295,7 @@ export async function suggestStronger(
   quote: (evidenceIds: string[]) => string[],
   model?: string,
   say: Say = defaultSay,
+  now = new Date(),
 ): Promise<{ suggested: number; error?: string }> {
   deleteSetting(db, STRONGER_UNCHECKED);
   const byId = new Map(rules.map((r) => [r.id, r]));
@@ -293,6 +303,12 @@ export async function suggestStronger(
   // Asked once per wording: an answer that offered nothing better is remembered too (an empty text).
   const todo = flagged.filter((f) => byId.has(f.ruleId) && (stronger[f.ruleId]?.forText !== byId.get(f.ruleId)!.text || stronger[f.ruleId].again));
   if (!todo.length) return { suggested: 0 };
+  const of = [agent, model ?? '', ...todo.map((f) => `${f.ruleId}:${byId.get(f.ruleId)!.text}`)];
+  if (resting(db, STRONGER, of, now)) return { suggested: 0 };
+  const failed = (kind: RunError, message: string) => {
+    failedPass(db, STRONGER, of, now, kind);
+    return { suggested: 0, error: `${kind}: ${message}` };
+  };
   const asked = new Set(todo.map((f) => f.ruleId));
   const ruleLine = (r: Rule) => `- [${r.type}, ${r.scope}] ${r.text}`;
   const others = rules.filter((r) => !asked.has(r.id)).map(ruleLine);
@@ -302,14 +318,14 @@ export async function suggestStronger(
     others,
   );
   const res = await run({ agent, prompt, model, jsonSchema: STRONGER_SCHEMA });
-  if (!res.ok) return { suggested: 0, error: `${res.error}: ${res.message}` };
+  if (!res.ok) return failed(res.error, res.message);
   let list: unknown;
   try {
     list = (parseJson(res.text, 'rules') as { rules?: unknown })?.rules;
   } catch {
-    return { suggested: 0, error: 'bad-output: not JSON' };
+    return failed('bad-output', 'not JSON');
   }
-  if (!Array.isArray(list)) return { suggested: 0, error: 'bad-output: missing rules' };
+  if (!Array.isArray(list)) return failed('bad-output', 'missing rules');
   const offered = new Map<string, string>();
   for (const x of list as { id?: unknown; text?: unknown }[]) {
     const r = typeof x?.id === 'string' ? byId.get(x.id) : undefined;
@@ -318,20 +334,20 @@ export async function suggestStronger(
     offered.set(r.id, text);
   }
   // Checked on its own before it is offered: one that contradicts another rule is not. Unchecked, nothing is kept and
-  // the next learning run asks again.
+  // a later learning run asks again.
   if (offered.size && rules.length > 1) {
     const unchanged = rules.filter((r) => !offered.has(r.id)).map(ruleLine);
     // The rules being reworded are each other's "other rules" too, in the wording they have now.
     const current = [...offered.keys()].map((id) => `- (now ${id}) ${ruleLine(byId.get(id)!).slice(2)}`);
     const check = await run({ agent, prompt: clashPrompt([...offered].map(([id, text]) => `id ${id}: ${text}`), [...unchanged, ...(offered.size > 1 ? current : [])]), model, jsonSchema: CLASH_SCHEMA });
-    if (!check.ok) return { suggested: 0, error: `${check.error}: ${check.message}` };
+    if (!check.ok) return failed(check.error, check.message);
     let conflicts: unknown;
     try {
       conflicts = (parseJson(check.text, 'conflicts') as { conflicts?: unknown })?.conflicts;
     } catch {
-      return { suggested: 0, error: 'bad-output: not JSON' };
+      return failed('bad-output', 'not JSON');
     }
-    if (!Array.isArray(conflicts)) return { suggested: 0, error: 'bad-output: missing conflicts' };
+    if (!Array.isArray(conflicts)) return failed('bad-output', 'missing conflicts');
     for (const id of conflicts) offered.delete(id as string);
   }
   for (const f of todo) {
@@ -341,5 +357,6 @@ export async function suggestStronger(
     stronger[f.ruleId] = { forText, text: offered.get(f.ruleId) ?? (had?.forText === forText ? had.text : '') };
   }
   write(db, STRONGER, stronger);
+  clearPass(db, STRONGER);
   return { suggested: offered.size };
 }

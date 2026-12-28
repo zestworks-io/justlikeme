@@ -98,8 +98,8 @@ describe('review fixes: consent and spending', () => {
   it('after a restart, when a job last ran comes from the run records (not from learning you started yourself)', async () => {
     const learn = () => core.scheduler.status().find((j) => j.name === 'learn');
     expect(learn()?.lastRunAt).toBeUndefined();
-    db.prepare("INSERT INTO runs (id, task, started_at, status, record) VALUES ('a', 'learn', '2026-11-22T10:15:00Z', 'done', ?)").run(JSON.stringify({ id: 'a', task: 'learn', startedAt: '2026-11-22T10:15:00Z', status: 'done', playbookVersions: {} }));
-    db.prepare("INSERT INTO runs (id, task, started_at, status, record) VALUES ('b', 'learn', '2026-11-22T11:00:00Z', 'done', ?)").run(JSON.stringify({ id: 'b', task: 'learn', startedAt: '2026-11-22T11:00:00Z', status: 'done', manual: true, playbookVersions: {} }));
+    db.prepare("INSERT INTO runs (id, task, started_at, status, record) VALUES ('a', 'learn', '2026-11-22T10:15:00Z', 'done', ?)").run(JSON.stringify({ id: 'a', task: 'learn', startedAt: '2026-11-22T10:15:00Z', status: 'done' }));
+    db.prepare("INSERT INTO runs (id, task, started_at, status, record) VALUES ('b', 'learn', '2026-11-22T11:00:00Z', 'done', ?)").run(JSON.stringify({ id: 'b', task: 'learn', startedAt: '2026-11-22T11:00:00Z', status: 'done', manual: true }));
     const jobs = (await core.status()).jobs;
     expect(jobs.find((j) => j.name === 'learn')?.lastRunAt).toBe('2026-11-22T10:15:00Z');
   });
@@ -176,7 +176,7 @@ describe('quit and crash safety of scheduled work', () => {
     let seen: string | undefined;
     c.scheduler.add('probe', '* * * * *', async () => {
       seen = (db.prepare(`SELECT value FROM settings WHERE key = 'lastTick'`).get() as { value: string } | undefined)?.value;
-      return { id: 'p', task: 'probe', startedAt: '', status: 'done', playbookVersions: {} };
+      return { id: 'p', task: 'probe', startedAt: '', status: 'done' };
     });
     now = new Date('2026-11-23T09:00:30Z');
     await c.tick();

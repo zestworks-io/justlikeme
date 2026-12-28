@@ -7,7 +7,7 @@ import { openDb, type Db } from '../src/db.js';
 import { PlaybookStore } from '../src/playbooks/store.js';
 import { plan, applyChanges } from '../src/apply/apply.js';
 import { START } from '../src/apply/blocks.js';
-import { addExclusion, leftOutBy, leftOutRoots, projectLeftOut, removeExclusion } from '../src/indexer.js';
+import { addExclusion, leftOutBy, leftOutRoots, removeExclusion } from '../src/indexer.js';
 import { listSessions } from '../src/sessions.js';
 import { pruneRuleEvidence } from '../src/evidence.js';
 import type { Rule } from '../src/types.js';
@@ -43,12 +43,12 @@ describe('leaving a repo out', GIT_SUITE, () => {
   it('covers the whole repo: its other folders, and ones first used later', () => {
     addExclusion(db, 'project', join(repo, 'app'));
     expect([...leftOutRoots(db)]).toEqual([repo]);
-    expect(projectLeftOut(db, repo)).toBe(true);
-    expect(projectLeftOut(db, join(repo, 'later', 'folder'))).toBe(true);
-    expect(projectLeftOut(db, join(root, 'elsewhere'))).toBe(false);
+    expect(leftOutBy(db, repo)).not.toBeNull();
+    expect(leftOutBy(db, join(repo, 'later', 'folder'))).not.toBeNull();
+    expect(leftOutBy(db, join(root, 'elsewhere'))).toBeNull();
     // Added back from any folder of it: the whole repo comes back.
     removeExclusion(db, 'project', repo);
-    expect(projectLeftOut(db, join(repo, 'app'))).toBe(false);
+    expect(leftOutBy(db, join(repo, 'app'))).toBeNull();
   });
 
   it('a plain folder left out covers everything inside it, git repos in it too; adding one back adds the folder back', () => {
@@ -58,9 +58,9 @@ describe('leaving a repo out', GIT_SUITE, () => {
     mkdirSync(nested, { recursive: true });
     execFileSync('git', ['init', '-q'], { cwd: nested });
     addExclusion(db, 'project', work);
-    expect(projectLeftOut(db, join(work, 'notes'))).toBe(true);
+    expect(leftOutBy(db, join(work, 'notes'))).not.toBeNull();
     expect(leftOutBy(db, join(nested, 'src'))).toBe(work);
-    expect(projectLeftOut(db, repo)).toBe(false);
+    expect(leftOutBy(db, repo)).toBeNull();
     // The nested repo is left out whole, so it is in the repos nothing is written into once it has sessions.
     db.prepare("INSERT INTO sessions (id, agent, file, project, started_at) VALUES ('s1', 'claude', '/f', ?, '2026-11-20')").run(nested);
     expect(leftOutRoots(db).has(nested)).toBe(true);
@@ -69,7 +69,7 @@ describe('leaving a repo out', GIT_SUITE, () => {
     expect(pg.sessions[0].leftOut).toBe('project');
     expect(pg.projects.find((x) => x.project === nested)).toMatchObject({ leftOut: true, leftOutWith: work });
     removeExclusion(db, 'project', nested);
-    expect(projectLeftOut(db, join(work, 'notes'))).toBe(false);
+    expect(leftOutBy(db, join(work, 'notes'))).toBeNull();
   });
 
   it('added back, every folder of it is read again, not only the one named', () => {

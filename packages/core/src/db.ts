@@ -198,6 +198,9 @@ export function settingsLike(db: Db, prefix: string): { key: string; value: stri
   return db.prepare('SELECT key, value FROM settings WHERE substr(key, 1, ?) = ?').all(prefix.length, prefix) as { key: string; value: string }[];
 }
 
+/** Text to find as typed with `LIKE ? ESCAPE '\\'`. */
+export const likeEscape = (v: string): string => v.replace(/[\\%_]/g, (c) => `\\${c}`);
+
 const depth = new WeakMap<Db, number>();
 
 /** Runs fn inside a transaction; nested calls join the outer one. */

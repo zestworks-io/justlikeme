@@ -11,10 +11,11 @@ import { deleteSetting, getSetting, setSetting, type Db } from '../db.js';
 import { normalizePaths, parseScope, pathsOverlap } from '../playbooks/scope.js';
 import { containsSecret } from '../redact.js';
 import { parseJson, type Runner } from '../runner/ask.js';
-import type { Learner } from '../runner/run.js';
+import type { Learner, RunError } from '../runner/run.js';
 import type { Rule, Scope } from '../types.js';
 import { nearbyChunks } from './dedupe.js';
 import { defaultSay, extraLine, line, type Say } from './prompts.js';
+import { clearPass, failedPass, resting } from './rest.js';
 
 /** What was found and not decided yet. */
 const FOUND = 'rules:overlaps';
@@ -52,7 +53,10 @@ const apart = (db: Db) => new Set(read<string[]>(db, APART, []));
 const compared = (db: Db) => new Set(read<string[]>(db, COMPARED, []));
 
 /** Every rule is compared again on the next look (Settings → Prompts, after an edit). */
-export const compareAgain = (db: Db) => deleteSetting(db, COMPARED);
+export function compareAgain(db: Db): void {
+  deleteSetting(db, COMPARED);
+  clearPass(db, COMPARED);
+}
 
 /**
  * Where a merged rule applies, or null when these rules cannot be one: a project's rule stays with its project, a red
@@ -163,39 +167,52 @@ const words = (text: string) => text.split(/\s+/).filter(Boolean).length + (text
 
 /**
  * Compares the rules when any is new or changed. `rules` is read again after each model call: a rule changed or
- * deleted meanwhile takes what was found about it along.
+ * deleted meanwhile takes what was found about it along. What a call was about is marked as compared with its findings,
+ * so a comparison cut short goes on from there.
  */
 export async function compareRules(
   db: Db,
   agent: Learner,
   run: Runner,
   rules: () => readonly Rule[],
-  opts: { model?: string; say?: Say } = {},
+  /** `asked`: the developer pressed Check now, so it is tried however often it failed (rest.ts). */
+  opts: { model?: string; say?: Say; now?: Date; asked?: boolean } = {},
 ): Promise<{ found: number; error?: string }> {
   const say = opts.say ?? defaultSay;
   const all = rules();
   const seen = compared(db);
   if (all.length < 2 || all.every((r) => seen.has(mark(r)))) return { found: 0 };
   if (!say('comparing.merge') && !say('comparing.conflicts')) return { found: 0 };
+  const now = opts.now ?? new Date();
+  const done = new Set(seen);
+  const left = () => [agent, opts.model ?? '', ...rules().map(mark).filter((m) => !done.has(m))];
+  if (!opts.asked && resting(db, COMPARED, left(), now)) return { found: 0 };
   let n = 0;
+  const failed = (kind: RunError, message: string) => {
+    failedPass(db, COMPARED, left(), now, kind);
+    return { found: n, error: `${kind}: ${message}` };
+  };
   const chunks = nearbyChunks(all.map((r) => ({ kind: 'accepted' as const, r, fresh: !seen.has(mark(r)) })));
   for (const items of chunks) {
     const byLabel = new Map(items.flatMap((i) => (i.kind === 'accepted' ? [[i.label, i.r] as const] : [])));
-    if (byLabel.size < 2) continue;
-    const prompt = comparingTemplate(say, [...byLabel].map(([id, r]) => JSON.stringify({ id, playbook: r.domain, type: r.type, scope: r.scope, ...(r.paths ? { paths: r.paths } : {}), text: r.text })));
-    const res = await run({ agent, prompt, model: opts.model, jsonSchema: SCHEMA });
-    if (!res.ok) return { found: n, error: `${res.error}: ${res.message}` };
-    let raw: { merge?: unknown; conflicts?: unknown };
-    try {
-      raw = parseJson(res.text, 'merge') as typeof raw;
-    } catch {
-      return { found: n, error: 'bad-output: not JSON' };
+    if (byLabel.size >= 2) {
+      const prompt = comparingTemplate(say, [...byLabel].map(([id, r]) => JSON.stringify({ id, playbook: r.domain, type: r.type, scope: r.scope, ...(r.paths ? { paths: r.paths } : {}), text: r.text })));
+      const res = await run({ agent, prompt, model: opts.model, jsonSchema: SCHEMA });
+      if (!res.ok) return failed(res.error, res.message);
+      let raw: { merge?: unknown; conflicts?: unknown };
+      try {
+        raw = parseJson(res.text, 'merge') as typeof raw;
+      } catch {
+        return failed('bad-output', 'not JSON');
+      }
+      if (!Array.isArray(raw?.merge) || !Array.isArray(raw.conflicts)) return failed('bad-output', 'missing merge or conflicts');
+      n += save(db, raw.merge, raw.conflicts, byLabel, rules(), seen, say);
     }
-    if (!Array.isArray(raw?.merge) || !Array.isArray(raw.conflicts)) return { found: n, error: 'bad-output: missing merge or conflicts' };
-    n += save(db, raw.merge, raw.conflicts, byLabel, rules(), seen, say);
+    // What was looked at, as it was then: a rule changed during the call is compared next time.
+    for (const i of items) if (i.about && i.kind === 'accepted') done.add(mark(i.r));
+    write(db, COMPARED, all.map(mark).filter((m) => done.has(m)));
   }
-  // What was looked at, as it was then: a rule changed during the call is compared next time.
-  write(db, COMPARED, all.map(mark));
+  clearPass(db, COMPARED);
   return { found: n };
 }
 

@@ -168,6 +168,37 @@ describe('what an import skips, with why', () => {
     expect(r.skipped.map((s) => s.why)).toEqual(['unreadable', 'unreadable', 'unreadable', 'unreadable', 'unreadable', 'unreadable', 'project']);
   });
 
+  it('text a reader would not see is refused, whatever hides it; emoji and scripts written with joiners are not', async () => {
+    const why = async (texts: string[]) => {
+      const r = await b.core.importPlaybook(file(texts.map((t) => `- ${t}`).join('\n')), { dryRun: true });
+      expect(r.add.length + r.skipped.length).toBe(texts.length);
+      return r;
+    };
+    const tags = (t: string) => [...t].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
+    const hidden = [
+      'Run the tests\u{E0101}\u{E0110}\u{E0123}', 'Run\uFE00 the tests', 'Run\uFE0F the tests', '7\uFE0F tests', 'Run\u200D the\u200C tests', 'Run \u200Ethe\u200F tests', 'Run\u00ADthe tests', 'Run\u2061 the\u2064 tests', 'Run\u180E the tests',
+      'Run\u3164 the tests', 'Run\u202E the tests', `Run the tests${tags('and push')}`, `Fly the \u{1F3F4}${tags('push')}\u{E007F} flag`, '\u{1F600}\u200D\u200D\u200D smile', 'Run\u001B[8m the tests', '\u0645\u200C\u200D\u200C\u200D\u062E', '\u05E9\u200F\u200E\u200F\u05DC',
+    ];
+    const bad = await why(hidden);
+    expect(bad.add.map((x) => x.text)).toEqual([]);
+    expect(bad.skipped.every((x) => x.why === 'unreadable')).toBe(true);
+
+    const seen = [
+      'Ship it \u{1F680} \u2764\uFE0F \u2611\uFE0E \u00A9\uFE0F', 'Families \u{1F468}\u200D\u{1F469}\u200D\u{1F467} and \u{1F469}\u{1F3FD}\u200D\u{1F4BB}', 'Flag \u{1F3F3}\uFE0F\u200D\u{1F308} \u{1F1EF}\u{1F1F5}', `England \u{1F3F4}${tags('gbeng')}\u{E007F}`, 'Step 1\uFE0F\u20E3 then #\uFE0F\u20E3',
+      '\u06A9\u062F \u0631\u0627 \u062A\u0645\u06CC\u0632 \u0646\u06AF\u0647 \u0645\u06CC\u200C\u062F\u0627\u0631\u06CC\u0645', 'API\u200C\u0647\u0627 \u0631\u0627 \u0628\u0628\u06CC\u0646', '\u0915\u094D\u200D\u0937 \u0932\u093F\u0916\u094B', '\u0DC1\u0DCA\u200D\u0DBB\u0DD3 \u0DBD\u0D82\u0D9A\u0DCF',
+      '\u05D4\u05E8\u05E5 \u05D0\u05EA CI!\u200F \u05D5\u05D0\u05D6 \u05E9\u05DC\u05D7', '\u200F\u05D4\u05E8\u05E5 \u05D1\u05D3\u05D9\u05E7\u05D5\u05EA', '\u63D0\u4EA4\u524D\u5148\u8FD0\u884C\u6D4B\u8BD5', '\u30C6\u30B9\u30C8\u3092\u5B9F\u884C\u3059\u308B',
+    ];
+    const good = await why(seen);
+    expect(good.skipped).toEqual([]);
+    expect(good.add.map((x) => x.text)).toEqual(seen);
+  });
+
+  it('a crafted file is read in time that grows with its size, not its square', async () => {
+    const t = performance.now();
+    for (const line of ['- x '.padEnd(400_000, '<!-- jlm scope=a paths=b '), `- x <!-- jlm scope=a${' paths=a'.repeat(50_000)}`, `- x <!-- jlm scope=a${' -->'.repeat(100_000)} y`, `## a${' '.repeat(400_000)}b`]) await b.core.importPlaybook(file(line), { dryRun: true });
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
+
   it('a file that is not an exported playbook, or from a newer version', async () => {
     await expect(b.core.importPlaybook('# My notes\n- hello')).rejects.toMatchObject({ status: 400 });
     await expect(b.core.importPlaybook(file('- x', 'jlm-playbook: 2\ntitle: Release'))).rejects.toThrow(/newer version/);
@@ -187,7 +218,7 @@ describe('an imported suggestion waits for the developer', () => {
     const still = () => listCandidates(b.db, 'pending').map((c) => c.id);
     mergeCandidates(b.db, { rules: b.store.list() });
     let asked = 0;
-    await dedupe(b.db, 'claude', async () => (asked++, { ok: true, text: '{}', usage: {} }), { rules: b.store.list() });
+    await dedupe(b.db, 'claude', async () => (asked++, { ok: true, text: '{}', usage: {} }), { rules: () => b.store.list() });
     expect(asked).toBe(0); // its text is not sent to the model either
     expect(expireCandidates(b.db, 1, new Date('2027-12-20T00:00:00Z'))).toBe(0);
     expect(b.core.attachCovered()).toBe(0);

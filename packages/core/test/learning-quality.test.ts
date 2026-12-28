@@ -2,10 +2,10 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdirSync, readFileSync, writeFileSync, utimesSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { openDb, type Db } from '../src/db.js';
+import { openDb, setSetting, type Db } from '../src/db.js';
 import { batches, clip } from '../src/distill/batch.js';
 import { buildExtractionPrompt, homeRelative } from '../src/distill/prompt.js';
-import { extract, learnFailures, listCandidates, MAX_RULE_CHARS, splitBatch } from '../src/distill/extract.js';
+import { extract, learnFailures, listCandidates, MAX_RULE_CHARS, settleFailures, splitBatch, STOP_LEARNING } from '../src/distill/extract.js';
 import { contradicts, mergeCandidates, similar } from '../src/distill/merge.js';
 import { nearbyChunks } from '../src/distill/dedupe.js';
 import { score } from '../src/distill/score.js';
@@ -557,6 +557,24 @@ describe('core: a failing batch never blocks learning', () => {
 });
 
 describe('splitting a failing batch', () => {
+  // The batch failed in an earlier run too, so it is split now, and the split meets an error of the run's own.
+  for (const error of STOP_LEARNING)
+    it(`${error} during the split sets nothing aside and stops the run`, async () => {
+      const at = new Date('2026-11-22T12:00:00Z');
+      for (let i = 0; i < 18; i++) ev(`m${String(i).padStart(2, '0')}`, i === 3 ? 'POISON' : `message ${i}`);
+      const [batch] = batches(db, { since: '2026-01-01', maxChars: 60_000 });
+      const crashed = { error: 'failed', message: 'crashed' } as const;
+      setSetting(db, 'learn:failures', JSON.stringify(Object.fromEntries(batch!.evidence.map((e) => [e.id, { n: 1, error: 'failed: crashed', at: at.toISOString() }]))));
+      let calls = 0;
+      // The half with the bad message fails, the other goes through; then the limit is hit.
+      const run = async (r: RunRequest): Promise<RunResult> => (++calls > 2 ? { ok: false, error, message: 'stop' } : r.prompt.includes('POISON') ? { ok: false, ...crashed } : answer({ candidates: [] }));
+      const s = await settleFailures(db, [{ batch: batch!, error: crashed }], true, 'claude', run, { now: at, retryDelayMs: 0 });
+      expect(s).toMatchObject({ runWide: `${error}: stop`, learned: 9, quarantined: 0 });
+      expect(calls).toBe(3);
+      expect(db.prepare("SELECT COUNT(*) AS n FROM evidence WHERE distilled_at LIKE 'skipped:%'").get()).toEqual({ n: 0 });
+      expect(learnFailures(db)['m03']).toMatchObject({ n: 1 });
+    });
+
   it('keeps a repeat with the message it repeats, and each half its own context', () => {
     const e = (id: string) => ({ id, kind: 'prompt' as const, text: id, project: '/p', ts: 't', ref: 'r' });
     const b = { evidence: [e('a'), e('b'), e('c'), e('d'), e('a2')], context: { a: 'ctx a', d: 'ctx d' }, dupOf: { a2: 'a' }, files: { c: ['x.ts'] } };

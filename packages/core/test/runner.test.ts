@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, it, expect, afterEach } from 'vitest';
 import { setExec, resetExec, type ExecFn } from '../src/exec.js';
 import { runAgent, DENIED_COMMANDS, SECRET_READ_DENY, claudeArgs, classify } from '../src/runner/run.js';
+import { NEXT_STEP, problemOf } from '../src/runner/problem.js';
 import { detectAgents } from '../src/runner/detect.js';
 
 afterEach(() => resetExec());
@@ -83,6 +84,23 @@ describe('runAgent claude', () => {
     setExec(capture(Object.assign(new Error('connect ENETUNREACH'), { code: 'ENETUNREACH' }), []));
     expect(await runAgent({ agent: 'claude', prompt: 'x' })).toMatchObject({ ok: false, error: 'unavailable' });
     expect(classify('Unexpected token in answer')).toBe('failed');
+  });
+
+  it('knows a limit, used-up credit and an expired sign-in in the words Claude Code uses, and no number that holds a 429 or 401', () => {
+    const says: Record<string, string[]> = {
+      quota: ["You've reached your Fable limit for this week. Switch models?", "You're out of extra usage", "You're out of usage credits. Run /usage-credits to keep using", 'Your org is out of usage · contact your admin', 'Credit balance is too low', "You've hit your monthly spend limit", "You've hit your session limit", 'API Error: 429 {"type":"error"}'],
+      'not-logged-in': ['Failed to authenticate: this login reached its time limit · Sign in again to continue', 'Failed to authenticate: OAuth token revoked. Log in again.', 'Failed to authenticate: OAuth session expired and could not be refreshed', 'Session expired. Please run /login to sign in again.', 'OAuth token has expired', 'API Error: 401'],
+      failed: ['prompt is too long: 214290 tokens > 200000 maximum', 'request req_01401429 was refused', 'You reached your goal: no limit found here, only prose', 'something broke'],
+    };
+    for (const [kind, texts] of Object.entries(says)) for (const t of texts) expect([t, classify(t)]).toEqual([t, kind]);
+  });
+
+  it('a failure with no message says why, and what it cost is kept', async () => {
+    const failed = (o: object) => setExec(capture({ code: 1, stdout: JSON.stringify({ type: 'result', is_error: true, total_cost_usd: 0.42, usage: { input_tokens: 9, output_tokens: 3 }, ...o }) }, []));
+    failed({ subtype: 'error_max_structured_output_retries' });
+    expect(await runAgent({ agent: 'claude', prompt: 'x' })).toEqual({ ok: false, error: 'failed', message: 'error_max_structured_output_retries', usage: { inputTokens: 9, outputTokens: 3, costUsd: 0.42 } });
+    failed({ subtype: 'error_during_execution', errors: ['no valid answer', 'gave up'] });
+    expect(await runAgent({ agent: 'claude', prompt: 'x' })).toMatchObject({ message: 'no valid answer; gave up' });
   });
 });
 
@@ -197,3 +215,12 @@ describe('detectAgents', () => {
 
 
 
+
+describe('a run error with its next step', () => {
+  it('splits the kind from the message and says what to do', () => {
+    expect(problemOf('quota: You hit your limit: resets 5pm')).toEqual({ kind: 'quota', message: 'You hit your limit: resets 5pm', next: NEXT_STEP.quota });
+    expect(problemOf('cancelled: Cancelled')).toEqual({ kind: 'cancelled', message: 'Cancelled' });
+    // Not the runner's own: shown as it is.
+    for (const e of ['Interrupted — JustLikeMe was closed', 'database is not open', 'constructor: x', 'ENOSPC: no space left']) expect(problemOf(e)).toEqual({ message: e });
+  });
+});

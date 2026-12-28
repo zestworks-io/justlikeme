@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { getSetting, setSetting, settingsLike, tx, type Db } from './db.js';
+import { getSetting, likeEscape, setSetting, settingsLike, tx, type Db } from './db.js';
 import { forgetEvidence } from './evidence.js';
 import { realOr } from './fsutil.js';
 import { projectOf } from './projects.js';
@@ -16,6 +16,8 @@ export interface ScanResult {
   /** Prompts and review comments left out as an agent's (config agentWritten). */
   agentWritten: number;
   githubError?: string;
+  /** The first session that was read but could not be stored, with why. */
+  storeError?: string;
 }
 
 /** Config agentWritten, when on: the markers that make a message an agent's. */
@@ -49,9 +51,9 @@ export function forgetAgentWritten(db: Db, aw: AgentWritten, o: { prompts?: bool
 /** How much of the agent's last message is kept as context: its end, which is what the user answers. */
 const CONTEXT_CHARS = 600;
 
-function isExcluded(db: Db, kind: 'project' | 'session', value: string, out?: LeftOut): boolean {
-  if (kind === 'project') return (out ?? leftOutMatcher(db))(value) !== null;
-  return !!db.prepare('SELECT 1 FROM exclusions WHERE kind = ? AND value = ?').get(kind, value);
+/** Whether a session, or its project, is left out right now. */
+function isLeftOut(db: Db, s: Session): boolean {
+  return leftOutBy(db, s.project) !== null || !!db.prepare("SELECT 1 FROM exclusions WHERE kind = 'session' AND value = ?").get(s.id);
 }
 
 /** The repo a folder belongs to (its real path), or the folder itself outside a repo; `github:` refs stay as they are. */
@@ -71,7 +73,7 @@ export type LeftOut = (project: string) => string | null;
  * Which folder left out (Sessions) covers a project: the folder itself, a folder it is inside (whatever is below a
  * left-out folder, git repos in it included), a folder of the same repo (a repo is left out whole, worktrees and folders
  * first used later included), and for a `github:owner/repo` ref, a left-out checkout of that repo (its review
- * comments). The exclusions are read and resolved once: build one per scan or request, not per folder.
+ * comments). The exclusions are read and resolved once: build one per request, not per folder, and not before a wait.
  */
 export function leftOutMatcher(db: Db): LeftOut {
   const values = (db.prepare("SELECT value FROM exclusions WHERE kind = 'project'").all() as { value: string }[]).map((r) => r.value);
@@ -95,7 +97,6 @@ export function leftOutMatcher(db: Db): LeftOut {
 }
 
 export const leftOutBy = (db: Db, project: string): string | null => leftOutMatcher(db)(project);
-export const projectLeftOut = (db: Db, project: string): boolean => leftOutBy(db, project) !== null;
 
 /** The repos left out (real paths of their roots): those named, and those of sessions' folders now left out. */
 export function leftOutRoots(db: Db): Set<string> {
@@ -222,8 +223,6 @@ export async function scan(
   // A post from before the window can only match comments that are not read any more.
   if (opts.since) db.prepare('DELETE FROM agent_posts WHERE ts < ?').run(opts.since);
   let newPosts = 0;
-  /** What is left out, resolved once for the whole scan. */
-  const out = leftOutMatcher(db);
   // Files are skipped once scanned; if the window now reaches further back, re-read them all.
   const effectiveSince = opts.since ?? '';
   const prevSince = getSetting(db, 'scanSince');
@@ -264,18 +263,26 @@ export async function scan(
         continue;
       }
       const now = new Date().toISOString();
-      if (isExcluded(db, 'project', session.project, out) || isExcluded(db, 'session', session.id)) {
+      // Asked after the file was read, not once per scan: a project left out while a long scan runs is out from then on.
+      if (isLeftOut(db, session)) {
         result.skipped++;
         putFile.run(file, st.mtimeMs, st.size, now, null);
         continue;
       }
-      tx(db, () => {
-        const stored = storeSession(db, session, opts.since, !!source.takesBack, aw);
+      try {
+        const stored = tx(db, () => {
+          const r = storeSession(db, session, opts.since, !!source.takesBack, aw);
+          putFile.run(file, st.mtimeMs, st.size, now, resume ? JSON.stringify(resume) : null);
+          return r;
+        });
         newPosts += stored.posts;
         result.agentWritten += stored.agentWritten;
-        putFile.run(file, st.mtimeMs, st.size, now, resume ? JSON.stringify(resume) : null);
-      });
-      result.newSessions++;
+        result.newSessions++;
+      } catch (e) {
+        // Tried again next scan; the other agents' sessions are read all the same.
+        result.skipped++;
+        result.storeError ??= `${file}: ${(e as Error).message}`;
+      }
     }
   }
   // An agent's post read now may be one of the review comments stored by an earlier scan.
@@ -300,9 +307,10 @@ export async function scan(
          VALUES (?, 'review-comment', ?, ?, ?, ?, NULL, ?, ?, ?)`,
       );
       const now = new Date().toISOString();
+      const out = leftOutMatcher(db); // after the fetch, as above
       tx(db, () => {
         for (const c of comments) {
-          if (isExcluded(db, 'project', c.project, out)) continue;
+          if (out(c.project) !== null) continue;
           const context = c.context ? redact(tail(c.context, CONTEXT_CHARS)).text : null;
           const r = ins.run(c.id, redact(c.text).text, c.project, c.ts, c.ref, context, now, c.files?.length ? JSON.stringify(c.files) : null);
           if (Number(r.changes) > 0) result.reviewComments++;
@@ -327,7 +335,6 @@ export function rereadAll(db: Db): void {
 
 /** Settings key prefix: a pull request's updatedAt when its review comments were last read (`gh-pr:<repo>#<number>`). */
 const GH_PR = 'gh-pr:';
-const likeEscape = (v: string) => v.replace(/[\\%_]/g, (c) => '\\' + c);
 
 /**
  * Where to resume an append-only file: from the saved state when the file only grew since it was read. A file that

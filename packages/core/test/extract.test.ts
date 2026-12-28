@@ -154,7 +154,7 @@ describe('extract', () => {
 
   it('surfaces agent errors and malformed output without storing anything or marking evidence', async () => {
     const [b] = batches(db, { since: '2026-01-01', maxChars: 60000 });
-    const bad = await extract(db, b, 'claude', fakeAgent('this is not json'));
+    const bad = await extract(db, b, 'claude', fakeAgent('this is not json'), { retryDelayMs: 0 });
     expect(bad.error?.error).toBe('bad-output');
     const quota = await extract(db, b, 'claude', async () => ({ ok: false, error: 'quota', message: 'limit' }));
     expect(quota.error?.error).toBe('quota');

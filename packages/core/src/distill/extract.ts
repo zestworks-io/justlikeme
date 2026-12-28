@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getSetting, setSetting, tx, type Db } from '../db.js';
-import { getEvidence } from '../evidence.js';
+import { getEvidence, stillThere } from '../evidence.js';
 import { containsSecret, redact } from '../redact.js';
 import { runAgent, type Learner, type RunError, type RunResult } from '../runner/run.js';
 import { RULE_TYPES, type Candidate, type DomainId } from '../types.js';
@@ -41,6 +41,8 @@ export interface ExtractResult {
   dropped: number;
   /** Already-learned rules and suggestions the batch said again, which took its quotes instead. */
   supported?: number;
+  /** None of its messages is there any more (their project was left out meanwhile): nothing was sent. */
+  gone?: true;
   error?: { error: RunError; message: string };
 }
 
@@ -63,18 +65,23 @@ export interface ExtractOptions {
 
 /** Worth one more try: the agent stumbled or answered badly. Quota, auth and cancel fail the same way again. */
 const RETRY: RunError[] = ['failed', 'timeout', 'bad-output'];
+/** Errors every call would hit the same way, whatever it asks: a run stops at one, and it is held against no message or pass. */
+export const STOP_LEARNING: readonly RunError[] = ['quota', 'unavailable', 'not-installed', 'not-logged-in', 'cancelled', 'budget'];
 const RETRY_DELAY = 3000;
 
 export async function extract(db: Db, batch: EvidenceBatch, agent: Learner, run: Runner = runAgent, opts: ExtractOptions = {}): Promise<ExtractResult> {
   const known = opts.known ?? [];
-  const prompt = buildExtractionPrompt(batch, playbookDefs(db), known, opts.rejected, opts.say);
   let last: ExtractResult | undefined;
   for (let attempt = 0; attempt < (opts.attempts ?? 2); attempt++) {
     if (last) await new Promise((r) => setTimeout(r, opts.retryDelayMs ?? RETRY_DELAY));
+    // Looked up at each try: what was left out while the batch waited (or was split) is not sent any more.
+    const now = stillThere(db, batch);
+    if (!now.evidence.length) return { candidates: [], dropped: 0, gone: true };
+    const prompt = buildExtractionPrompt(now, playbookDefs(db), known, opts.rejected, opts.say);
     // After an answer that was not JSON, the retry says so.
     const p = last?.error?.error === 'bad-output' ? `${prompt}\n\nReply with JSON only.` : prompt;
     const res = await run({ agent, prompt: p, model: opts.model, jsonSchema: CANDIDATES_SCHEMA });
-    last = take(db, batch, res, known, opts);
+    last = take(db, now, res, known, opts);
     if (!last.error || !RETRY.includes(last.error.error)) return last;
   }
   return last!;
@@ -233,7 +240,8 @@ export function recordFailure(db: Db, batch: EvidenceBatch, error: string, now: 
   const at = now.toISOString();
   const f = liveFailures(db, now);
   const skip: string[] = [];
-  for (const e of batch.evidence) {
+  // One forgotten meanwhile has nothing to count.
+  for (const e of stillThere(db, batch).evidence) {
     const n = (f[e.id]?.n ?? 0) + 1;
     f[e.id] = { n, error, at };
     if (n >= QUARANTINE_AFTER) {
@@ -299,6 +307,8 @@ interface Bisected {
   messages: number;
   /** Pieces that still fail. */
   failed: FailedBatch[];
+  /** An error that says nothing about the messages (STOP_LEARNING) ended the split: what was not tried is not judged. */
+  stopped?: FailedBatch['error'];
 }
 
 /**
@@ -308,17 +318,21 @@ interface Bisected {
  */
 async function bisect(db: Db, f: FailedBatch, agent: Learner, run: Runner, opts: ExtractOptions, budget: { calls: number }): Promise<Bisected> {
   const out: Bisected = { learned: [], messages: 0, failed: [] };
-  const queue = [f];
+  const queue = [{ ...f }];
   while (queue.length) {
     const piece = queue.shift()!;
+    piece.batch = stillThere(db, piece.batch);
+    if (!piece.batch.evidence.length) continue;
     if (sent(piece.batch) < 2 || budget.calls < 2) {
       out.failed.push(piece);
       continue;
     }
     const halves: FailedBatch[] = [];
     for (const half of splitBatch(piece.batch)) {
-      budget.calls--;
       const r = await extract(db, half, agent, run, { ...opts, attempts: 1 });
+      if (r.gone) continue; // forgotten during the other half's call: nothing was asked
+      budget.calls--;
+      if (r.error && STOP_LEARNING.includes(r.error.error)) return { ...out, stopped: r.error };
       if (r.error) halves.push({ batch: half, error: r.error });
       else {
         out.learned.push(r);
@@ -332,7 +346,10 @@ async function bisect(db: Db, f: FailedBatch, agent: Learner, run: Runner, opts:
 }
 
 export interface Settled {
-  /** Set when nothing got through, not even a part of a failing batch: the agent or provider is down. Nothing was counted. */
+  /**
+   * Set when the error is the run's, not a batch's: nothing got through, not even a part of a failing batch (the agent
+   * or provider is down), or splitting one hit a limit, the budget or a quit. Batches not settled by then count nothing.
+   */
   runWide?: string;
   /** Messages learned from parts of failing batches, and what they gave. */
   learned: number;
@@ -347,7 +364,7 @@ export interface Settled {
  * split once to tell a broken message from a broken agent (not after a timeout: a hung provider would only time out
  * twice more); if no part goes through, the error is the run's and nothing is counted. Otherwise each failure is
  * counted, and a batch that would be set aside is split first (BISECT_CALLS calls per run in all), so only the part
- * that still fails is.
+ * that still fails is. A limit, the budget or a quit during a split ends it all: what is left is tried by a later run.
  */
 export async function settleFailures(
   db: Db,
@@ -358,6 +375,8 @@ export async function settleFailures(
   opts: ExtractOptions & { now: Date },
 ): Promise<Settled> {
   const out: Settled = { learned: 0, candidates: 0, dropped: 0, quarantined: 0 };
+  // What was left out since a batch failed is no failure any more.
+  failed = failed.map((f) => ({ ...f, batch: stillThere(db, f.batch) })).filter((f) => f.batch.evidence.length);
   if (!failed.length) return out;
   const budget = { calls: BISECT_CALLS };
   const take = (b: Bisected) => {
@@ -368,22 +387,25 @@ export async function settleFailures(
     }
   };
   let todo: { f: FailedBatch; split: boolean }[] = failed.map((f) => ({ f, split: false }));
+  const runWide = (e: FailedBatch['error']): Settled => ({ ...out, runWide: `${e.error}: ${e.message}` });
   let ok = anyOk;
   if (!ok) {
     const [first, ...rest] = failed;
     if (first!.error.error !== 'timeout') {
       const b = await bisect(db, first!, agent, run, opts, budget);
       take(b);
+      if (b.stopped) return runWide(b.stopped);
       ok = b.learned.length > 0;
       todo = [...b.failed.map((f) => ({ f, split: true })), ...rest.map((f) => ({ f, split: false }))];
     }
-    if (!ok) return { ...out, runWide: `${first!.error.error}: ${first!.error.message}` };
+    if (!ok) return runWide(first!.error);
   }
   for (const { f, split } of todo) {
     let pieces = [f];
     if (!split && wouldQuarantine(db, f.batch, opts.now)) {
       const b = await bisect(db, f, agent, run, opts, budget);
       take(b);
+      if (b.stopped) return runWide(b.stopped);
       pieces = b.failed;
     }
     for (const p of pieces) out.quarantined += recordFailure(db, p.batch, `${p.error.error}: ${p.error.message}`, opts.now).length;

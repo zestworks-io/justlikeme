@@ -180,5 +180,13 @@ describe('firmer wording', () => {
     markApplied(db, [r2], 'a1', APPLIED, ALL);
     const fail = async (): Promise<RunResult> => ({ ok: false, error: 'quota', message: 'limit' });
     expect(await suggestStronger(db, 'claude', fail, [r, r2], notFollowed(db, [r, r2], new Map(), ALL), quote)).toEqual({ suggested: 0, error: 'quota: limit' });
+    // Answers that never parse are not paid for on every run: after two, it rests for a day.
+    const at = (h: number) => new Date(APPLIED.getTime() + h * 3_600_000);
+    let calls = 0;
+    const junk = async (): Promise<RunResult> => (calls++, { ok: true, text: 'no', usage: {} });
+    for (const h of [0, 1, 2, 3]) await suggestStronger(db, 'claude', junk, [r, r2], notFollowed(db, [r, r2], new Map(), ALL), quote, undefined, undefined, at(h));
+    expect(calls).toBe(2);
+    await suggestStronger(db, 'claude', junk, [r, r2], notFollowed(db, [r, r2], new Map(), ALL), quote, undefined, undefined, at(26));
+    expect(calls).toBe(3);
   });
 });

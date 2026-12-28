@@ -85,6 +85,32 @@ describe('comparing accepted rules', () => {
     expect(core.ruleOverlaps().uncompared).toBe(3);
   });
 
+  it('rests after failing twice over the same rules, unless the developer asks, or the prompt was edited', async () => {
+    reply = () => ({ merge: 'no' });
+    const now = new Date('2026-12-27T12:00:00Z');
+    const learn = () => compareRules(db, 'claude', run, () => store.list(), { now });
+    for (let i = 0; i < 4; i++) await learn();
+    expect(sent).toHaveLength(2);
+    expect(await compareRules(db, 'claude', run, () => store.list(), { now, asked: true })).toMatchObject({ error: expect.stringContaining('bad-output') });
+    expect(sent).toHaveLength(3);
+    await learn();
+    expect(sent).toHaveLength(3);
+    core.lookAgain('comparing');
+    await learn();
+    expect(sent).toHaveLength(4);
+  });
+
+  it('cut short, it goes on from the rules it had not reached', async () => {
+    for (let i = 0; i < 70; i++) store.upsert(rule(`m${i}`, `Habit ${i} about the linter and topic${i % 7}`));
+    let n = 0;
+    const limited: Runner = async (req) => (++n === 3 ? { ok: false, error: 'quota', message: 'limit' } : run(req));
+    await compareRules(db, 'claude', limited, () => store.list());
+    expect(core.ruleOverlaps().uncompared).toBe(73 - 40);
+    await compareRules(db, 'claude', limited, () => store.list());
+    expect(core.ruleOverlaps().uncompared).toBe(0);
+    expect(n).toBe(5); // four prompts, one of them asked twice
+  });
+
   it('a rule reworded while the model answers takes what was found about it along, and is compared next time', async () => {
     const slow: Runner = async (req) => {
       const text = JSON.stringify(find({ conflicts: [['Audit the change', 'Never push unless told']] })(req.prompt));

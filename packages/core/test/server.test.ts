@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../src/db.js';
 import { PlaybookStore } from '../src/playbooks/store.js';
 import { Core } from '../src/core.js';
 import { startServer } from '../src/server.js';
+import { NEXT_STEP } from '../src/runner/problem.js';
 import { defaultConfig } from '../src/config.js';
 import { finishRun, startRun } from '../src/runs.js';
 import { resetExec, setExec } from '../src/exec.js';
@@ -286,6 +288,17 @@ describe('server', () => {
     expect((await api('/api/paths?scope=global&paths=..%2Fx')).status).toBe(400);
   });
 
+  it('learning that failed says what to do, whichever way it was started', async () => {
+    core.setSetting('onboarded', '1');
+    (core as unknown as { run: unknown }).run = async () => ({ ok: false, error: 'not-logged-in', message: 'login expired' });
+    core.db.prepare('UPDATE evidence SET distilled_at = NULL').run();
+    const problem = { kind: 'not-logged-in', message: 'login expired', next: NEXT_STEP['not-logged-in'] };
+    const post = async (p: string) => (await api(p, { method: 'POST' })).json();
+    expect(await post('/api/distill')).toMatchObject({ problem });
+    expect(await post('/api/jobs/learn/run')).toMatchObject({ status: 'failed', problem });
+    expect(await post('/api/learn/rebuild')).toMatchObject({ ok: true, run: { problem } });
+  });
+
   it('an unknown route is 404', async () => {
     for (const [m, p] of [['GET', '/api/nope'], ['POST', '/api/nope/run']] as const)
       expect((await api(p, { method: m, ...(m === 'GET' ? {} : { body: '{}' }) })).status).toBe(404);
@@ -301,5 +314,61 @@ describe('server', () => {
     const p = await api('/api/jobs/learn/run', { method: 'POST' });
     expect(p.status).toBe(409);
     expect((await p.json()).error).toBe('paused');
+    // Paused by the user is the setting, and Resume turns it on again.
+    expect((await (await api('/api/config')).json()).learn).toBe(false);
+    const jobs = (await (await api('/api/jobs/learn/resume', { method: 'POST' })).json()) as { name: string; paused: boolean }[];
+    expect(jobs.find((j) => j.name === 'learn')!.paused).toBe(false);
+    expect((await (await api('/api/config')).json()).learn).toBe(true);
+  });
+
+  it('a request that cannot be read is answered 400, and the next one is served', async () => {
+    const raw = (line: string) =>
+      new Promise<string>((resolve, reject) => {
+        const c = connect(srv.port, '127.0.0.1', () => c.write(`${line} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n`));
+        let out = '';
+        c.on('data', (d) => (out += d)).on('end', () => resolve(out)).on('error', reject);
+      });
+    expect(await raw('GET //')).toMatch(/^HTTP\/1\.1 400 /);
+    expect((await api('/api/config')).status).toBe(200);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a page file that cannot be read is an error for that request alone', async () => {
+    const ui = join(root, 'ui');
+    mkdirSync(ui);
+    writeFileSync(join(ui, 'index.html'), '<p>hi</p>');
+    writeFileSync(join(ui, 'app.js'), '1');
+    chmodSync(join(ui, 'app.js'), 0o000);
+    const s = await startServer(core, { port: 0, uiDir: ui });
+    expect((await fetch(`http://127.0.0.1:${s.port}/app.js`)).status).toBe(500);
+    const page = await fetch(`http://127.0.0.1:${s.port}/`);
+    expect([page.status, page.headers.get('content-type'), await page.text()]).toEqual([200, 'text/html; charset=utf-8', '<p>hi</p>']);
+    await s.close();
+  });
+
+  it('an editor sends what it opened with, and is told when that changed', async () => {
+    const put = (path: string, b: object) => api(path, { method: 'PUT', body: JSON.stringify(b) });
+    const section = '/api/playbooks/release/sections/rule';
+    core.addRule({ domain: 'release', type: 'rule', text: 'Tag every release', scope: 'global' });
+    const { id } = core.store.list('release')[0]!;
+    core.addRule({ domain: 'release', type: 'rule', text: 'Added meanwhile', scope: 'global' });
+    const rules = [{ id, text: 'Tag each release', scope: 'global' }];
+    expect((await put(section, { rules, seen: [id], was: { [id]: 'Something else' } })).status).toBe(409);
+    expect((await put(section, { rules, seen: [id], was: { [id]: 'Tag every release' } })).status).toBe(200);
+    expect(core.store.list('release').map((r) => r.text).sort()).toEqual(['Added meanwhile', 'Tag each release']);
+    expect((await put(section, { rules, seen: 'x' })).status).toBe(400);
+    expect((await put(section, { rules, was: [] })).status).toBe(400);
+    const r = await put('/api/playbooks/release', { markdown: '# x\n', was: 'not what is there' });
+    expect([r.status, (await r.json()).error]).toEqual([409, expect.stringContaining('changed since you opened it')]);
+    expect(core.store.list('release')).toHaveLength(2);
+  });
+
+  it('a suggestion decided elsewhere is 409, and an undo says how many rules it held back', async () => {
+    const decide = () => api('/api/candidates/c1', { method: 'POST', body: '{"kind":"accept"}' });
+    expect((await decide()).status).toBe(200);
+    const again = await decide();
+    expect([again.status, (await again.json()).error]).toEqual([409, 'already decided']);
+    mkdirSync(join(root, 'claude'), { recursive: true });
+    const { applyId } = await (await api('/api/apply', { method: 'POST', body: '{}' })).json();
+    expect(await (await api(`/api/apply/${applyId}/undo`, { method: 'POST' })).json()).toEqual({ ok: true, skipped: [], held: 0 });
   });
 });

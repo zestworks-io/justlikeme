@@ -1,12 +1,14 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AppUpdates } from './appupdate.js';
-import { loadConfig } from './config.js';
+import { acquireLock } from './apply/lock.js';
+import { readConfig } from './config.js';
 import { Core } from './core.js';
 import { openDb } from './db.js';
 import { reapLeftoverGroups } from './exec.js';
-import { jlmHome } from './paths.js';
+import { ensureJlmHome, jlmHome } from './paths.js';
 import { PlaybookStore } from './playbooks/store.js';
+import { settleLeftoverRuns } from './runs.js';
 import { startServer } from './server.js';
 import { pruneRuleEvidence } from './evidence.js';
 
@@ -42,27 +44,62 @@ export function alive(pid: number): boolean {
 }
 
 /** True when another daemon answers on the recorded port. */
-export async function runningDaemon(): Promise<DaemonInfo | null> {
+export async function runningDaemon(timeoutMs = 2000): Promise<DaemonInfo | null> {
   const info = readDaemonInfo();
   if (!info || !alive(info.pid)) return null;
   try {
-    const r = await fetch(`http://127.0.0.1:${info.port}/api/config`, { headers: { 'x-jlm-token': info.token }, signal: AbortSignal.timeout(2000) });
+    const r = await fetch(`http://127.0.0.1:${info.port}/api/config`, { headers: { 'x-jlm-token': info.token }, signal: AbortSignal.timeout(timeoutMs) });
     return r.ok ? info : null;
   } catch {
     return null;
   }
 }
 
-export async function startDaemon(opts: { port?: number; uiDir?: string; tickMs?: number; appUpdates?: AppUpdates } & Pick<DaemonInfo, 'version' | 'by'> = {}) {
-  const running = await runningDaemon();
+type DaemonOptions = { port?: number; uiDir?: string; tickMs?: number; appUpdates?: AppUpdates } & Pick<DaemonInfo, 'version' | 'by'>;
+
+/** How long a service that is busy (its process is there) gets to answer before another one takes its place. */
+const BUSY_MS = 6_000;
+/** How long to wait for another service that is starting. */
+const START_WAIT_MS = 6_000;
+/**
+ * How long quitting waits for a run to record how it ended. Less than the desktop app waits for the service
+ * (SIDECAR_STOP_WAIT, main.rs); a run that takes longer is marked interrupted at the next start.
+ */
+const SETTLE_MS = 4_000;
+
+/** Starts the service. Two starting at once (the app and `jlm ui`) take turns, so the second finds the first running. */
+export async function startDaemon(opts: DaemonOptions = {}) {
+  ensureJlmHome();
+  const lock = join(jlmHome(), 'daemon.lock');
+  let mine: string;
+  try {
+    mine = acquireLock(lock, START_WAIT_MS);
+  } catch (e) {
+    if (!/another apply is running/.test((e as Error).message)) throw e;
+    throw new Error('JustLikeMe is already running: it is just starting. Try again in a moment');
+  }
+  try {
+    return await startLocked(opts);
+  } finally {
+    try {
+      if (readFileSync(lock, 'utf8') === mine) rmSync(lock);
+    } catch {
+      /* gone already */
+    }
+  }
+}
+
+async function startLocked(opts: DaemonOptions) {
+  const running = await runningDaemon(BUSY_MS);
   // "already running": the sidecar looks for these words.
   if (running) throw new Error(`JustLikeMe is already running on port ${running.port} (jlm ui opens it)`);
-  mkdirSync(jlmHome(), { recursive: true });
   // Agent process trees a crashed daemon left running are killed before anything new starts.
   reapLeftoverGroups();
   const db = openDb();
+  settleLeftoverRuns(db);
   const store = new PlaybookStore(db);
-  const core = new Core({ db, store, config: loadConfig(), persistConfig: true });
+  const { config, problem } = readConfig();
+  const core = new Core({ db, store, config, configProblem: problem, persistConfig: true });
   // Suggestions that restate an accepted rule left by an older version (or before a rule was accepted) go into it.
   // Each on its own: one failing never keeps the other, or the daemon, from starting.
   try {
@@ -81,10 +118,11 @@ export async function startDaemon(opts: { port?: number; uiDir?: string; tickMs?
   if (process.platform !== 'win32') chmodSync(daemonFile(), 0o600);
 
   const tickMs = opts.tickMs ?? 60_000;
-  const timer = tickMs > 0 ? setInterval(() => void core.tick().catch(() => {}), tickMs) : undefined;
-  if (tickMs > 0) void core.tick().catch(() => {});
+  const tick = () => void core.tick().catch((e: Error) => stopping || console.warn(`background work failed: ${e.message}`));
+  const timer = tickMs > 0 ? setInterval(tick, tickMs) : undefined;
   // stop() is idempotent (stdin 'end' and 'close' both trigger it); a second signal does not wait for it (see quit.ts).
   let stopping: Promise<void> | undefined;
+  if (tickMs > 0) tick();
   const stop = (): Promise<void> => (stopping ??= stopNow());
   const ours = () => {
     const cur = readDaemonInfo();
@@ -94,7 +132,7 @@ export async function startDaemon(opts: { port?: number; uiDir?: string; tickMs?
     if (timer) clearInterval(timer);
     // Abort every model run; every agent runs in its own process group, killed by the exit hook if still alive.
     core.shutdown();
-    await server.close();
+    await Promise.all([core.settled(SETTLE_MS), server.close()]);
     if (ours()) rmSync(daemonFile());
     db.close();
   };

@@ -1,16 +1,17 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { basename, isAbsolute, join } from 'node:path';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { agentOf, appliedLines, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, linePlaces, lineText, plan, replacements, ruleLine, ruleLines, skillUnlinks, undo, withoutScope, type AgentChoice, type ApplyChange } from './apply/apply.js';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { pendingRules, type AppliedLine, type ApplyRules } from './apply/pending.js';
+import { agentOf, appliedLines, applyRecord, opencodeMode, readsClaudeNow, applyChanges, forAgents, listApplies, managedTargets, lineText, plan, readOrNull, replacements, ruleLine, ruleLines, skillUnlinks, undo, type AgentChoice, type ApplyChange } from './apply/apply.js';
 import { AGENTS, agentByKey, type AgentKey } from './agents/index.js';
 import { agentProblems, ownSkillCopies, SKILL_KINDS, targetsFor, type ProblemId } from './agents/problems.js';
 import { AGENT_KEYS, type Config, learnCron, mergeConfig, resolveSince, saveConfig } from './config.js';
-import { getSetting, setSetting, tx, type Db } from './db.js';
+import { deleteSetting, getSetting, setSetting, tx, type Db } from './db.js';
 import { batches, clip, fullRunSize, LEARNED_KINDS, learnCounts, sampleBatch } from './distill/batch.js';
 import { combineAgain, combiningTemplate, dedupe } from './distill/dedupe.js';
 import { compareAgain, compareRules, comparingTemplate, keepApart, mergedScope, overlaps, settleMerge, type Overlaps } from './distill/overlaps.js';
-import { expireCandidates, extract, isWaiting, knownProjects, learnedPending, listCandidates, pruneCandidates, readAnswer, rejectedTexts, settleFailures, type FailedBatch, type StoredCandidate } from './distill/extract.js';
+import { expireCandidates, extract, isWaiting, knownProjects, learnedPending, listCandidates, pruneCandidates, readAnswer, rejectedTexts, settleFailures, STOP_LEARNING, type FailedBatch, type StoredCandidate } from './distill/extract.js';
 import { buildExtractionPrompt, CANDIDATES_SCHEMA, readingTemplate, type KnownRule } from './distill/prompt.js';
 import { describePrompts, sayWith, withDraft, type PromptView } from './distill/prompts.js';
 import { learnedNow, learnedSince, snapshot, type Clash, type Learned, type LearnedNow } from './distill/learned.js';
@@ -24,9 +25,10 @@ import { CoreError } from './errors.js';
 import { folderAccess, folderReady, foldersSettled, needFolders, onFolderChange } from './folders.js';
 import { estimate, getEvidence } from './evidence.js';
 import { meter, type RunUsage } from './runner/meter.js';
-import { isDir } from './fsutil.js';
-import { projectOf } from './projects.js';
-import { formatScope, normalizePaths, parseScope, redundantScope } from './playbooks/scope.js';
+import { problemOf, type RunProblem } from './runner/problem.js';
+import { isDir, isInside, writeFileAtomic } from './fsutil.js';
+import { clearProjectCache, projectOf } from './projects.js';
+import { appliesTo, formatScope, normalizePaths, parseScope, redundantScope } from './playbooks/scope.js';
 import { hasAny, knownTraitsOf, refreshTraits, restoreTraits, savedTraits, traitsOf } from './traits.js';
 import { addExclusion, forgetAgentWritten, leftOutMatcher, leftOutRoots, removeExclusion, rereadAll, scan, type ScanResult } from './indexer.js';
 import { listSessions, type SessionPage, type SessionQuery } from './sessions.js';
@@ -37,9 +39,9 @@ import type { PlaybookStore } from './playbooks/store.js';
 import { checkPlaybooks, exportPlaybook, importPlaybook, importPlaybooks, type CheckedFile, type ExportedPlaybook, type ImportFile, type ImportResult } from './playbooks/transfer.js';
 import { detectGh, detectLocalAgents, type AgentStatus, type AgentStatuses } from './runner/detect.js';
 import { pathReady } from './shellpath.js';
-import { READ_MODEL, runAgent, type RunError } from './runner/run.js';
-import { forgetLearned, getRun, listRuns, monthStart, pruneRuns, runSummary, spentSince, type RunFilter, type RunRecord, startRun, finishRun, syntheticRun } from './runs.js';
-import { Scheduler } from './scheduler.js';
+import { READ_MODEL, runAgent } from './runner/run.js';
+import { forgetLearned, getRun, INTERRUPTED, listRuns, monthStart, pruneRuns, runSummary, saveUsage, spentSince, type RunFilter, type RunRecord, startRun, finishRun, syntheticRun } from './runs.js';
+import { Scheduler, type Limit } from './scheduler.js';
 import { agentKey, allSources, sourceOf } from './sources/index.js';
 import { backfillEditedFiles } from './backfill.js';
 import { matchPaths, suggestPaths } from './pathmatch.js';
@@ -57,8 +59,25 @@ const AGENTS_FOUND = 'agents:found';
 /** Setting: what each repo is built with, as last read (JSON), the same way. */
 const TRAITS_FOUND = 'repos:traits';
 
-/** A run that was still going when JustLikeMe quit. */
-const INTERRUPTED = 'Interrupted — JustLikeMe was closed';
+/** Setting prefix: a job's usage limit (JSON, scheduler.ts), so its wait goes on after a restart. */
+const LIMIT = 'limit:';
+/** Setting: learning runs that failed in a row because an agent is missing or signed out (JSON: which agent, how many). */
+const SIGN_IN_FAILED = 'learn:signed-out';
+/** Setting: when the user was last reminded that something waits, and the decisions that counted (JSON). */
+const REMINDED = 'reminded';
+/** Once a day; an hour less, as a run once a day does not end at the same minute every day. */
+const REMIND_EVERY_MS = 23 * 3_600_000;
+const DAY_MS = 24 * 3_600_000;
+/** Setting: the rules each of the last applies sent for the first time, by apply id (JSON). */
+const FIRST_SENT = 'apply:first-sent';
+const FIRST_SENT_KEPT = 50;
+/** Setting: what would be sent (Core.sentMark) right after an undo in "decide for me": it is not sent again by itself. */
+const UNDONE = 'apply:undone';
+/** Files that are never written on purpose (a link in a project, a file of the user's own): nothing for them to put right. */
+const LEFT_ALONE: ReadonlySet<string> = new Set(['unknown-project', 'symlink', 'not-managed']);
+/** The kinds of file rules are written into, line by line (not skills, nor what keeps our files out of git). */
+const RULE_FILES: ReadonlySet<ApplyChange['kind']> = new Set(['block', 'rule-file', 'project-file']);
+
 /** What Try reads: the newest messages, up to this many and this much text. */
 const TRY_MESSAGES = 40;
 const TRY_CHARS = 15_000;
@@ -68,41 +87,14 @@ const TRY_TASK = 'try-prompt';
 const COMPARE_TASK = 'compare-rules';
 /** Learning batches run at once. */
 const EXTRACT_CONCURRENCY = 2;
-/** Errors every batch would hit the same way: the run stops instead of trying the rest. */
-const STOP_LEARNING: RunError[] = ['quota', 'unavailable', 'not-installed', 'not-logged-in', 'cancelled', 'budget'];
 /** Batches failing in a row, with none through, before no more start: the agent or its provider is likely down. */
 const STOP_AFTER_FAILURES = 3;
-
-/** A rule line an earlier apply put in or took out (Core.appliedRules); `rule` when it still has that wording. */
-export interface AppliedLine { text: string; rule?: Rule; agents: AgentChoice[] }
-
-/**
- * Why an apply takes a line out of agents' files: the rule is `held` back; the line is `old` (reworded or deleted);
- * rules are turned `off` for the agent; the rule is `unsure` (below minConfidence); its project's folder is `missing` or
- * is `left-out`; its `scope` no longer covers the project (or, without projects, everywhere); it is `global` now; or it
- * `moved` to another file of the same agent.
- */
-export interface RemovalWhy {
-  kind: 'held' | 'old' | 'off' | 'unsure' | 'missing' | 'left-out' | 'scope' | 'global' | 'moved';
-  /** The project roots it is about (missing, left-out, scope). */
-  projects?: string[];
-  /** The agents turned off (off). */
-  agents?: AgentChoice[];
-}
-
-/** The Apply page's rules (Core.applyRules). */
-export interface ApplyRules {
-  going: { rule: Rule; change: 'new' | 'changed' | 'more'; agents: AgentChoice[] }[];
-  /** `rule` when the line is a current rule's (marked when held back): one coming out for an agent turned off, a held one. */
-  removing: { text: string; rule?: Rule & { held?: true }; agents: AgentChoice[]; why: RemovalWhy[] }[];
-  held: (Rule & { held: true })[];
-}
 
 /** What Try found (Core.tryReading), or why it did not run. */
 export type TryResult =
   | { ok: true; messages: number; dropped: number; usage: RunUsage; rules: { text: string; type: Rule['type']; scope: Scope; domain: DomainId; quotes: string[]; quoteCount: number }[] }
   | { ok: false; reason: 'running' | 'budget' | 'empty' | 'cancelled' }
-  | { ok: false; reason: 'failed'; error: string };
+  | { ok: false; reason: 'failed'; error: string; problem: RunProblem };
 
 export interface DistillResult {
   batches: number;
@@ -146,8 +138,14 @@ export interface CoreOptions {
   run?: Runner;
   clock?: () => Date;
   persistConfig?: boolean;
+  /** Settings that were invalid in config.json and went back to their default (config.ts readConfig). */
+  configProblem?: string[];
 }
 
+
+/** A run as the app shows it: what went wrong with the next step (read from its error, so older runs have it too), and what became since of what it learned (getRun). */
+export type ShownRun = RunRecord & { problem?: RunProblem; now?: Record<string, LearnedNow> };
+export const withProblem = <T extends { error?: string }>(r: T): T & { problem?: RunProblem } => (r.error ? { ...r, problem: problemOf(r.error) } : r);
 
 /** What a learning run records: its model use and a summary. */
 function learnedRecord(d: DistillResult): Partial<RunRecord> & { output: string } {
@@ -168,6 +166,9 @@ export class Core extends EventEmitter {
   private clock: () => Date;
   private persist: boolean;
   private lastScan?: { at: string; result: ScanResult };
+  /** Why the last scan failed, or could not store a session. */
+  private lastScanError?: string;
+  private configProblem: string[];
   private distilling: Promise<unknown> | null = null;
   /** Wait before a failed batch is tried again (tests shorten it). */
   private retryDelayMs = 3000;
@@ -184,12 +185,14 @@ export class Core extends EventEmitter {
     this.run = this.untilShutdown(o.run ?? runAgent);
     this.clock = o.clock ?? (() => new Date());
     this.persist = o.persistConfig ?? false;
+    this.configProblem = o.configProblem ?? [];
     const lastTick = this.getSetting('lastTick');
     this.scheduler = new Scheduler(this.clock, {
       catchUp: o.config.catchUp,
       lastTick: lastTick ? new Date(lastTick) : undefined,
       // Saved before the due jobs run: a quit or crash mid-job must not run that job again on restart (catchUp).
       onAdvance: (at) => this.setSetting('lastTick', at.toISOString()),
+      onLimit: (job, limit) => (limit ? this.setSetting(LIMIT + job, JSON.stringify(limit)) : deleteSetting(this.db, LIMIT + job)),
     });
     this.scheduler.on('notify', (n) => this.emit('event', { type: 'notify', ...n }));
     // macOS answered a folder prompt: the app reloads what it showed while project folders read as missing.
@@ -207,7 +210,23 @@ export class Core extends EventEmitter {
     // Reading sessions is local and free: every 10 minutes, no run record.
     this.scheduler.add('scan', '*/10 * * * *', () => this.scanJob());
     // Sending to the model: as often as the developer chose (config learnEveryHours), after onboarding.
-    this.scheduler.add('learn', learnCron(this.config.learnEveryHours), () => this.learn());
+    const limit = this.saved(`${LIMIT}learn`) as Limit | null;
+    this.scheduler.add('learn', learnCron(this.config.learnEveryHours), (o) => this.learn(o), limit && !Number.isNaN(Date.parse(limit.at)) ? limit : undefined);
+    this.scheduler.setPaused('learn', !this.config.learn);
+  }
+
+  /** Pause and Resume (Settings, the tray). For learning that is a setting (config `learn`), so it outlives a restart. */
+  switchJob(name: string, on: boolean) {
+    if (name === 'learn' && this.config.learn !== on) this.putConfig({ learn: on });
+    if (on) this.scheduler.resume(name);
+    else this.scheduler.setPaused(name, true);
+    this.emit('event', { type: 'counts' }); // an open window reads the status again
+    return this.scheduler.status();
+  }
+
+  /** Run now. Learning that was started another way (setup) is running too. */
+  async runJob(name: string): ReturnType<Scheduler['runNow']> {
+    return name === 'learn' && this.distilling ? { ok: false, reason: 'running' } : this.scheduler.runNow(name);
   }
 
   /**
@@ -267,6 +286,8 @@ export class Core extends EventEmitter {
     return {
       agents: gh ? { ...agents, gh } : agents,
       lastScan: this.lastScan ?? null,
+      ...(this.lastScanError ? { lastScanError: this.lastScanError } : {}),
+      ...(this.configProblem.length ? { configProblem: this.configProblem } : {}),
       jobs: this.jobsWithLastRun(),
       counts: {
         evidence: count('SELECT COUNT(*) AS n FROM evidence'),
@@ -381,6 +402,19 @@ export class Core extends EventEmitter {
     };
   }
 
+  /** The runner for one run: what it used so far is saved with the run after each call, so a quit loses none of it. */
+  private metered(run: RunRecord): { run: Runner; usage: () => RunUsage } {
+    const m = meter(this.run);
+    return {
+      usage: m.usage,
+      run: async (req) => {
+        const res = await m.run(req);
+        saveUsage(this.db, run.id, m.usage());
+        return res;
+      },
+    };
+  }
+
   /** What there is to learn from in the configured range. */
   estimate() {
     return estimate(this.db, resolveSince(this.config.scan.since, this.clock()));
@@ -389,6 +423,19 @@ export class Core extends EventEmitter {
   // ---- learning -----------------------------------------------------------
   /** Reads new sessions; with `github`, the user's review comments too (the hourly learning job: that asks GitHub). */
   async scan(o: { github?: boolean } = {}): Promise<ScanResult> {
+    try {
+      const result = await this.scanNow(o);
+      this.lastScanError = result.storeError;
+      return result;
+    } catch (e) {
+      this.lastScanError = (e as Error).message;
+      throw e;
+    }
+  }
+
+  private async scanNow(o: { github?: boolean }): Promise<ScanResult> {
+    // A folder can have become a repo, or got its GitHub remote, since the last scan (projects.ts keeps its answers).
+    clearProjectCache();
     const since = resolveSince(this.config.scan.since, this.clock());
     // Only the agents the user learns from (the Agents page).
     const sources = allSources().filter((src) => this.config.agents[agentKey(src.agent)].learn);
@@ -406,18 +453,50 @@ export class Core extends EventEmitter {
   }
 
   private async scanJob(): Promise<RunRecord> {
-    const r = await this.scan();
-    return syntheticRun(this.clock(), 'scan', `${r.newSessions} new sessions`, `scan-${this.clock().getTime()}`);
+    const id = `scan-${this.clock().getTime()}`;
+    try {
+      const r = await this.scan();
+      return syntheticRun(this.clock(), 'scan', `${r.newSessions} new sessions`, id);
+    } catch (e) {
+      const error = (e as Error).message;
+      if (!this.closed) console.warn(`reading sessions failed: ${error}`);
+      return { ...syntheticRun(this.clock(), 'scan', '', id), status: 'failed', error };
+    }
   }
 
   /**
-   * Learns from what was read, one distill at a time whether started by the schedule, the UI or the CLI. Started from the app (onboarding, Learn now, rebuild) it records its own run, so
-   * Activity shows what it cost; the scheduled job passes `record: false` and records one run for scan and learn.
+   * Work that calls the model or decides the Inbox. Quitting waits a moment for what is going on (settled), so that it
+   * records how it ended.
    */
-  async distill(o: { record?: boolean } = {}): Promise<DistillResult> {
+  private active = new Set<Promise<unknown>>();
+  private track<T>(work: Promise<T>): Promise<T> {
+    const done = () => this.active.delete(work);
+    this.active.add(work);
+    work.then(done, done);
+    return work;
+  }
+
+  /** After shutdown(): resolves once what was going on has ended, or after `ms`. */
+  async settled(ms: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>((r) => (timer = setTimeout(r, ms)));
+    await Promise.race([Promise.allSettled([...this.active]), late]);
+    clearTimeout(timer);
+  }
+
+  /**
+   * Learns from what was read, one distill at a time whether started by the schedule, the UI or the CLI. Started from
+   * setup it records a run of its own, so Activity shows what it cost; the learning job passes its `run`, one record
+   * for scan and learn.
+   */
+  distill(o: { run?: RunRecord } = {}): Promise<DistillResult> {
+    return this.track(this.distillAs(o.run));
+  }
+
+  private async distillAs(job: RunRecord | undefined): Promise<DistillResult> {
     if (this.distilling) return { batches: 0, candidates: 0, dropped: 0, merged: 0, conflicts: 0, promotions: 0, busy: true };
-    const r = o.record === false ? null : startRun(this.db, 'learn', { agent: this.config.agent, manual: true });
-    const p = this.distillNow();
+    const r = job ? null : startRun(this.db, 'learn', { agent: this.config.agent, manual: true });
+    const p = this.distillNow((job ?? r)!);
     this.distilling = p;
     let learned = false;
     try {
@@ -436,13 +515,13 @@ export class Core extends EventEmitter {
     }
   }
 
-  private async distillNow(): Promise<DistillResult> {
+  private async distillNow(record: RunRecord): Promise<DistillResult> {
     // Scopes are resolved against the user's repos and saved: never from a folder macOS is still asking about.
     await foldersSettled(knownProjects(this.db));
     // Suggestions left undecided too long leave the Inbox before learning: what is said again is suggested afresh.
     const expired = expireCandidates(this.db, this.config.inboxExpiryDays, this.clock());
     if (expired) this.changed();
-    const metered = meter(this.run);
+    const metered = this.metered(record);
     const guard = this.withinBudget(metered.run, () => metered.usage().costUsd ?? 0);
     const run = guard.run;
     const since = resolveSince(this.config.scan.since, this.clock());
@@ -488,7 +567,8 @@ export class Core extends EventEmitter {
         batchErrors.push(msg);
         failed.push({ batch: b, error: r.error });
       } else {
-        ok++;
+        // One with nothing left to send (its project was left out meanwhile) says nothing about the agent.
+        if (!r.gone) ok++;
         progress.done += b.evidence.length;
         candidates += r.candidates.length;
         dropped += r.dropped;
@@ -512,7 +592,7 @@ export class Core extends EventEmitter {
     let combined = 0;
     let folded = 0;
     if (!error) {
-      const d = await dedupe(this.db, this.config.agent, run, { ...mergeOpts, rules: this.store.list(), model: this.config.model, say });
+      const d = await dedupe(this.db, this.config.agent, run, { ...mergeOpts, rules: () => this.store.list(), model: this.config.model, say });
       if (d.errors.length) dedupeError = d.errors.join('; ');
       if (d.merged + d.attached + d.suppressed) {
         // Re-run the cheap pass so conflicts and promotions see the merged evidence.
@@ -559,13 +639,25 @@ export class Core extends EventEmitter {
   }
 
   /** Scheduled job: scan for new sessions, then distill new evidence. */
-  async learn(): Promise<RunRecord> {
+  learn(o: { scheduled?: boolean } = {}): Promise<RunRecord> {
+    return this.track(
+      (async () => {
+        const run = await this.learnNow();
+        this.noteSignIn(run);
+        if (o.scheduled) await this.remind();
+        return run;
+      })(),
+    );
+  }
+
+  private async learnNow(): Promise<RunRecord> {
     const r = startRun(this.db, 'learn', { agent: this.config.agent });
     try {
       const s = await this.scan({ github: true });
       if (this.getSetting('onboarded') !== '1')
         return finishRun(this.db, r.id, { status: 'done', output: `scan: ${s.newSessions} new sessions; distill skipped until setup is finished in the app (jlm ui)\n` });
-      const d = await this.distill({ record: false });
+      const d = await this.distill({ run: r });
+      if (d.busy) return finishRun(this.db, r.id, { status: 'done', output: `scan: ${s.newSessions} new sessions\nlearning was already running\n` });
       const learned = learnedRecord(d);
       return finishRun(this.db, r.id, {
         status: d.error ? 'failed' : 'done',
@@ -576,6 +668,49 @@ export class Core extends EventEmitter {
     } catch (e) {
       return finishRun(this.db, r.id, { status: 'failed', error: (e as Error).message });
     }
+  }
+
+  /**
+   * Says once that learning cannot run because its agent is missing or signed out: at the second run in a row that
+   * failed for it. A run that got an answer, or failed for another reason, starts the count over; one that had nothing
+   * to ask says nothing about the sign-in.
+   */
+  private noteSignIn(run: RunRecord): void {
+    if (!/^(not-logged-in|not-installed):/.test(run.error ?? '')) {
+      if (run.error || run.agentCalled) deleteSetting(this.db, SIGN_IN_FAILED);
+      return;
+    }
+    const was = this.saved(SIGN_IN_FAILED) as { agent?: string; runs?: number } | null;
+    const runs = was?.agent === run.agent ? (was?.runs ?? 0) + 1 : 1;
+    this.setSetting(SIGN_IN_FAILED, JSON.stringify({ agent: run.agent, runs }));
+    if (runs === 2) this.emit('event', { type: 'notify', kind: 'signed-out', agent: run.agent, reason: run.error });
+  }
+
+  /**
+   * After a scheduled learning run: reminds the user, once a day at most, that something waits for them: a decision
+   * the last reminder did not count, or a rule accepted over a day ago that no agent has yet (config `remind`). Only
+   * numbers: a notification shows on a locked screen.
+   */
+  private async remind(): Promise<void> {
+    if (!this.config.remind || this.closed || this.getSetting('onboarded') !== '1') return;
+    const now = this.clock();
+    const last = this.saved(REMINDED) as { at: string; decisions: string[] } | null;
+    if (last && now.getTime() - Date.parse(last.at) < REMIND_EVERY_MS) return;
+    const c = this.candidates();
+    const asked = this.asked(c);
+    const others = [...this.playbookSuggestions().map((s) => s.id), ...this.notFollowedNow(this.store.list(), c).map((f) => f.ruleId)];
+    const decisions = [...asked.map((x) => x.id), ...others];
+    // Not known while macOS is asking about a folder: the decisions alone count then. A rule whose file cannot be written
+    // is no reason to remind: applying would not help.
+    const [rules, writable] = await Promise.all([this.applyRules(), this.writableRules()]).catch(() => []);
+    const accepted = this.db.prepare("SELECT MAX(updated_at) AS at FROM candidates WHERE status = 'accepted' AND (id = ? OR promotion_of = ?)");
+    // A new rule waits since it was accepted: quotes it got since (which date the rule itself) do not start it over.
+    const since = (r: Rule, change: string) => (change === 'new' && (accepted.get(r.id, r.id) as { at: string | null }).at) || r.updatedAt;
+    const dayAgo = new Date(now.getTime() - DAY_MS).toISOString();
+    const late = !this.undoStands() && !!writable?.going.some((g) => g.change !== 'more' && since(g.rule, g.change) < dayAgo);
+    if (!late && decisions.every((id) => last?.decisions.includes(id))) return;
+    this.setSetting(REMINDED, JSON.stringify({ at: now.toISOString(), decisions }));
+    this.emit('event', { type: 'notify', kind: 'waiting', decisions: asked.length - c.conflicts.length + others.length, unapplied: rules ? rules.going.length + rules.removing.length : 0 });
   }
 
   // ---- the prompts (Settings → Prompts) ------------------------------------
@@ -608,7 +743,11 @@ export class Core extends EventEmitter {
    * Activity for its cost; no suggestion is saved and no message marked as read. Known and rejected rules are left out of
    * the prompt, or nearly everything would only be reported as known.
    */
-  async tryReading(draft: unknown): Promise<TryResult> {
+  tryReading(draft: unknown): Promise<TryResult> {
+    return this.track(this.tryNow(draft));
+  }
+
+  private async tryNow(draft: unknown): Promise<TryResult> {
     const say = sayWith(withDraft(this.config.prompts, 'reading', draft));
     if (this.getSetting('onboarded') !== '1') throw new CoreError(409, 'finish setup first'); // nothing is sent before that
     if (this.distilling || this.trying) return { ok: false, reason: 'running' };
@@ -620,8 +759,8 @@ export class Core extends EventEmitter {
       if (!batch) return { ok: false, reason: 'empty' };
       if (trying.signal.aborted) return { ok: false, reason: 'cancelled' };
       const agent = this.config.agent;
-      const metered = meter(this.run);
       const r = startRun(this.db, TRY_TASK, { agent, manual: true, agentCalled: true });
+      const metered = this.metered(r);
       try {
         const res = await metered.run({
           agent,
@@ -637,7 +776,7 @@ export class Core extends EventEmitter {
         const error = cancelled ? undefined : a.error && `${a.error.error}: ${a.error.message}`;
         finishRun(this.db, r.id, { status: error ? 'failed' : 'done', error, modelUsage: usage, output: cancelled ? 'cancelled\n' : `${a.candidates.length} rules from ${batch.evidence.length} messages; nothing saved\n` });
         if (cancelled) return { ok: false, reason: 'cancelled' };
-        if (a.error) return { ok: false, reason: 'failed', error: a.error.message };
+        if (a.error) return { ok: false, reason: 'failed', error: a.error.message, problem: problemOf(`${a.error.error}: ${a.error.message}`) };
         return {
           ok: true,
           messages: batch.evidence.length,
@@ -793,19 +932,25 @@ export class Core extends EventEmitter {
    */
   private reviewCounts(c = this.candidates()) {
     const hidden = foldedUnderCombined([...c.pending, ...c.waiting]);
+    const asked = this.asked(c, hidden).length;
+    return { pending: asked - c.conflicts.length, covered: c.pending.length - c.pending.filter((x) => hidden.has(x.id)).length - asked, waiting: c.waiting.length };
+  }
+
+  /** The suggestions the Inbox asks about: not a combined rule's members, nor what an accepted rule already covers. */
+  private asked(c = this.candidates(), hidden = foldedUnderCombined([...c.pending, ...c.waiting])) {
     const inPair = new Set(c.conflicts.flat());
-    const units = c.pending.filter((x) => !hidden.has(x.id));
-    const covered = units.filter((x) => !inPair.has(x.id) && x.similar && !x.conflictsRule).length;
-    return { pending: units.length - c.conflicts.length - covered, covered, waiting: c.waiting.length };
+    return c.pending.filter((x) => !hidden.has(x.id) && (inPair.has(x.id) || !x.similar || x.conflictsRule));
   }
 
   review(id: string, action: ReviewAction) {
+    // Decided meanwhile (in another window, by `jlm review` or "decide for me"): said, or it would look accepted here.
+    if (action.kind === 'accept' || action.kind === 'edit' || action.kind === 'attach')
+      if (!this.db.prepare("SELECT 1 FROM candidates WHERE id = ? AND status = 'pending'").get(id)) throw new CoreError(409, 'already decided');
     if (action.kind === 'attach') {
       const { ruleId } = action;
       const rule = this.store.list().find((r) => r.id === ruleId);
       if (!rule) throw new CoreError(400, 'unknown rule');
-      const c = listCandidates(this.db, 'pending').find((x) => x.id === id);
-      if (!c) return null;
+      const c = listCandidates(this.db, 'pending').find((x) => x.id === id)!;
       // Every quote behind it (a combined rule's members included) now backs the accepted rule.
       // Merged wording: the rule's text is rewritten first, so the new quotes back the new text.
       if (action.text && action.text !== rule.text) this.store.upsert({ ...rule, text: action.text, updatedAt: new Date().toISOString() });
@@ -1120,11 +1265,19 @@ export class Core extends EventEmitter {
     return { playbook };
   }
 
-  /** Saves one section of a playbook from the section editor: its rules as text and scope, ids kept out of sight. */
-  putSection(domain: DomainId, type: RuleType, items: { id?: string; text: string; scope: Scope; paths?: string[] }[]) {
+  /**
+   * Saves one section of a playbook from the section editor: its rules as text and scope, ids kept out of sight. What
+   * the editor opened with tells what the user did from what changed meanwhile: `seen`, the ids then (a rule not among
+   * them was added since, and is kept), and `was`, their texts by id (one that reads differently now is not written over).
+   */
+  putSection(domain: DomainId, type: RuleType, items: { id?: string; text: string; scope: Scope; paths?: string[] }[], o: { seen?: readonly string[]; was?: Readonly<Record<string, string>> } = {}) {
     this.store.syncFromDisk(); // hand-added rules get their ids, so the ones left out are known below
     const before = new Map(this.store.list(domain).filter((r) => r.type === type).map((r) => [r.id, r]));
-    const checked = items.map((i) => {
+    const changed = (id: string | undefined) => id !== undefined && o.was?.[id] !== undefined && before.get(id)?.text !== o.was[id];
+    if (items.some((i) => changed(i.id))) throw new CoreError(409, CHANGED_MEANWHILE);
+    const listed = new Set(items.map((i) => i.id));
+    const added = o.seen ? [...before.values()].filter((r) => !o.seen!.includes(r.id) && !listed.has(r.id)) : [];
+    const checked = [...items, ...added].map((i) => {
       // A changed scope is checked as editRule does (a project must be one they worked in); an unchanged one is kept,
       // even for a repo removed since, so saving a section never fails on a row the user did not touch.
       const was = i.id ? before.get(i.id) : undefined;
@@ -1140,10 +1293,19 @@ export class Core extends EventEmitter {
     return out;
   }
 
-  putPlaybook(domain: DomainId, markdown: string) {
-    writeFileSync(this.store.file(domain), markdown);
+  /** Saves a playbook's whole file from the text editor. `was`: the text it opened with, not written over once it changed. */
+  putPlaybook(domain: DomainId, markdown: string, was?: string) {
+    this.store.syncFromDisk(); // as playbooks() does before it hands out the text; rules added by hand get their ids
+    const f = this.store.file(domain);
+    if (was !== undefined && was !== (existsSync(f) ? readFileSync(f, 'utf8') : '')) throw new CoreError(409, CHANGED_MEANWHILE);
+    const before = this.store.list(domain);
+    writeFileAtomic(f, markdown);
     const r = this.store.syncFromDisk();
     this.changed();
+    // A rule taken out here is a deleted one, as in putSection; one whose line only lost its note is still there.
+    const now = this.store.list(domain);
+    const dropped = before.filter((x) => !now.some((y) => y.id === x.id || y.text === x.text));
+    if (dropped.length) this.forgetRules(dropped);
     return r;
   }
 
@@ -1186,10 +1348,15 @@ export class Core extends EventEmitter {
       this.changed(); // the files are different now
     }
     // From now on, saying one of these rules again to an agent that got it means it did not follow it (health.ts).
-    const reached = AGENT_KEYS.filter((k) => this.config.agents[k].rules && (!agents || agents.includes(k))).map((k) => sourceOf(k).agent);
     // An empty applyId: nothing could be written, so no agent got anything.
     if (r.applyId) {
-      health.markApplied(this.db, this.sent(), r.applyId, this.clock(), reached);
+      this.noteFirstSent(r.applyId);
+      // What an undo kept back is sent now, or was asked for.
+      deleteSetting(this.db, UNDONE);
+      const failed = new Set(r.failed.map((f) => f.target));
+      const unwritten = chosen.filter((c) => failed.has(c.target));
+      for (const k of AGENT_KEYS)
+        if (this.config.agents[k].rules && (!agents || agents.includes(k))) health.markApplied(this.db, this.rulesIn(k, unwritten), r.applyId, this.clock(), [sourceOf(k).agent]);
       // Written for every agent, the held rules are out of all their files now.
       if (!agents) health.unmarkApplied(this.db, [...health.held(this.db)]);
     }
@@ -1210,15 +1377,71 @@ export class Core extends EventEmitter {
     }
   }
   /** Puts an apply's files back; `skipped` are the ones it left (a later apply wrote them again, or they were edited). */
-  async undoApply(applyId: string): Promise<{ skipped: string[] }> {
+  async undoApply(applyId: string): Promise<{ skipped: string[]; held: number }> {
     // Undo writes back into project files: never while macOS is asking about their folders (folders.ts).
     await needFolders(knownProjects(this.db));
+    const files = applyRecord(applyId)?.entries.length ?? 0;
     const { skipped } = undo(applyId);
     // Rules count as no longer applied only if every file went back: a newer apply that kept a target still has them.
-    if (!skipped.length) health.forgetApply(this.db, applyId);
+    if (!skipped.length) health.forgetApply(this.db, applyId, this.firstSent()[applyId]);
+    const held = this.config.review === 'auto' ? this.keepUndone(applyId, skipped.length < files) : 0;
     this.changed();
     this.emit('event', { type: 'candidates' });
-    return { skipped };
+    return { skipped, held };
+  }
+
+  /**
+   * "Decide for me" applies by itself after every learning run, so an undo there would not last. The rules the apply
+   * sent for the first time are held back, where the user sees them and can send them again; what else it changed (a
+   * rule reworded or taken out) has no such place, so nothing is applied by itself until there is something else to send.
+   * Returns how many rules are held back now.
+   */
+  private keepUndone(applyId: string, undone: boolean): number {
+    if (!undone) return 0; // every file was left as it is
+    const held = health.held(this.db);
+    const rules = new Set(this.store.list().map((r) => r.id));
+    const first = (this.firstSent()[applyId] ?? []).filter((id) => rules.has(id) && !held.has(id));
+    for (const id of first) health.hold(this.db, id, true, this.clock());
+    this.setSetting(UNDONE, this.sentMark());
+    return first.length;
+  }
+
+  private firstSent(): Record<string, string[]> {
+    return (this.saved(FIRST_SENT) as Record<string, string[]> | null) ?? {};
+  }
+
+  /** Before markApplied: which rules this apply put into an agent's file that no agent ever had. */
+  private noteFirstSent(applyId: string): void {
+    const lines = appliedLines(applyRecord(applyId)!).added;
+    const first = health.notApplied(this.db, this.sent()).filter((x) => x.change === 'new' && lines.has(ruleLine(x.rule))).map((x) => x.rule.id);
+    const kept = Object.entries(this.firstSent()).slice(1 - FIRST_SENT_KEPT);
+    this.setSetting(FIRST_SENT, JSON.stringify(Object.fromEntries([...kept, [applyId, first]])));
+  }
+
+  /** What an apply sends, as one short mark: the rules, the playbooks they are in, and which agents get them. */
+  private sentMark(): string {
+    const { agents, writeTrackedFiles } = this.config;
+    const rules = this.sent().map((r) => [r.id, r.domain, r.type, r.scope, r.text, r.paths ?? []]);
+    const defs = playbookDefs(this.db).map((p) => [p.id, p.title, p.covers, p.when]);
+    return createHash('sha1').update(JSON.stringify([rules, defs, AGENT_KEYS.map((k) => [agents[k].rules, agents[k].claudeFallback]), writeTrackedFiles])).digest('hex');
+  }
+
+  /** The last apply was undone in "decide for me", and there is nothing else to send since. */
+  private undoStands(): boolean {
+    const mark = this.getSetting(UNDONE);
+    return mark !== undefined && mark === this.sentMark();
+  }
+
+  /**
+   * The rules an agent has after an apply: all that are sent, unless a file it reads rules from could not be written
+   * (`unwritten`, the changes that failed). Then only the ones in the files it does have: the others never reached it.
+   */
+  private rulesIn(agent: AgentKey, unwritten: ApplyChange[]): Rule[] {
+    const readers = { opencodeFallback: this.config.agents.opencode.claudeFallback };
+    if (!forAgents(unwritten.filter((c) => RULE_FILES.has(c.kind)), [agent], readers).length) return this.sent();
+    const files = managedTargets().flatMap(({ target, kind }): ApplyChange[] => (RULE_FILES.has(kind) ? [{ target, kind, before: null, after: readOrNull(target) ?? '', agent: agentOf(target) }] : []));
+    const lines = new Set(forAgents(files, [agent], readers).flatMap((c) => ruleLines(c).added));
+    return this.sent().filter((x) => lines.has(ruleLine(x)));
   }
 
   /** The rules an apply writes: confident enough, and not held back. */
@@ -1231,80 +1454,53 @@ export class Core extends EventEmitter {
    * The Apply page's rules, from the plan's own files: each rule going into an agent's file (where it was not, or once
    * more, as for a new project), with where it goes; each line coming out (a held rule, an agent turned off, an old
    * wording); and the rules held back. `change` says why a rule goes out: new, reworded since it was applied, or only
-   * a new place (`more`).
+   * a new place (`more`). A rule an agent lacks because its file cannot be written is listed too (`blocked`): it stays not applied
+   * until the file is put right (the plan's change says what is wrong with it).
    */
   async applyRules(): Promise<ApplyRules> {
+    const value = await this.writableRules();
+    const stuck = (await this.applyPlan()).filter((c) => c.error && !LEFT_ALONE.has(c.error) && RULE_FILES.has(c.kind));
+    if (!stuck.length) return value;
+    const listed = new Set(value.going.map((g) => g.rule.id));
+    const why = new Map(health.notApplied(this.db, this.sent()).map((x) => [x.rule.id, x.change]));
+    const more = new Map<string, ApplyRules['going'][number]>();
+    for (const k of AGENT_KEYS) {
+      const mine = this.config.agents[k].rules ? stuck.filter((c) => c.agent === k) : [];
+      if (!mine.length) continue;
+      const has = new Set(this.rulesIn(k, mine).map((x) => x.id));
+      const { home, projectRules } = agentByKey(k);
+      /** Whether the file is one this rule goes into. */
+      const holds = (c: ApplyChange, x: Rule) => {
+        const everywhere = parseScope(x.scope).kind === 'global';
+        return isInside(home(), c.target) ? everywhere || projectRules === 'in-global' : !everywhere && appliesTo(x.scope, projectOf(c.target).root ?? '');
+      };
+      for (const x of this.sent()) {
+        if (listed.has(x.id) || has.has(x.id) || !mine.some((c) => holds(c, x))) continue;
+        const g = more.get(x.id) ?? { rule: x, change: why.get(x.id) ?? 'more', agents: [], blocked: true as const };
+        more.set(x.id, { ...g, agents: [...g.agents, k] });
+      }
+    }
+    return { ...value, going: [...value.going, ...more.values()] };
+  }
+
+  /** The rules the next apply can write or take out (applyRules without the ones whose file is in the way). */
+  private async writableRules(): Promise<ApplyRules> {
     // Worked out once per plan (the status asks on every refresh): whatever changes it (a rule, a hold, an apply) goes
     // through changed(), which drops the plan.
     const planned = this.applyPlan();
     const hit = this.rulesCache.get(planned);
     if (hit) return hit;
-    const value = this.rulesOf(await planned);
+    const value = pendingRules(await planned, {
+      rules: this.store.list(),
+      held: health.held(this.db),
+      notApplied: health.notApplied(this.db, this.sent()),
+      leftOut: ((out) => (root: string) => out(root) !== null)(leftOutMatcher(this.db)),
+      config: this.config,
+    });
     this.rulesCache.set(planned, value);
     return value;
   }
   private rulesCache = new WeakMap<Promise<ApplyChange[]>, ApplyRules>();
-
-  private rulesOf(plan: ApplyChange[]): ApplyRules {
-    const changes = plan.filter((c) => !c.error && c.agent !== 'shared');
-    const held = health.held(this.db);
-    const rules = this.store.list();
-    const byLine = new Map(rules.map((r) => [ruleLine(r), r]));
-    const why = new Map(health.notApplied(this.db, this.sent()).map((x) => [x.rule.id, x.change]));
-    const going = new Map<string, { rule: Rule; change: 'new' | 'changed' | 'more'; agents: Set<AgentChoice> }>();
-    const removing = new Map<string, { text: string; rule?: Rule & { held?: true }; agents: Set<AgentChoice>; why: RemovalWhy[] }>();
-    /** A line whose rule only changed scope: its "(… projects only)" note differs, the rule is the same. */
-    const byBare = new Map(rules.map((r) => [withoutScope(ruleLine(r)), r]));
-    const leftOut = leftOutMatcher(this.db);
-    /** Where each agent gets a line it did not have there: a line taken out of one file for another has moved. */
-    const arrives = new Set<string>();
-    for (const c of changes) for (const l of ruleLines(c).added) for (const p of linePlaces(c, l).added) arrives.add(JSON.stringify([c.agent, p, withoutScope(l)]));
-    const whyOut = (c: ApplyChange, l: string, rule: Rule | undefined): RemovalWhy[] => {
-      const agent = c.agent as AgentChoice;
-      if (rule && held.has(rule.id)) return [{ kind: 'held' }];
-      // Off, and the file (or our block in it) goes whole: Claude Code's can stay for an agent that reads it.
-      if (!this.config.agents[agent].rules && (c.body === null || !c.after)) return [{ kind: 'off', agents: [agent] }];
-      if (!rule) return [{ kind: 'old' }];
-      if (rule.confidence < this.config.minConfidence) return [{ kind: 'unsure' }];
-      return linePlaces(c, l).removed.flatMap((p): RemovalWhy[] => {
-        if (arrives.has(JSON.stringify([agent, p, withoutScope(l)]))) return [{ kind: 'moved' }];
-        if (p && !isDir(p)) return [{ kind: 'missing', projects: [p] }];
-        if (p && leftOut(p) !== null) return [{ kind: 'left-out', projects: [p] }];
-        if (rule.scope === 'global') return p ? [{ kind: 'global' }] : [];
-        return [p ? { kind: 'scope', projects: [p] } : { kind: 'scope' }];
-      });
-    };
-    /** One reason per kind, naming every project or agent it is about. */
-    const addWhy = (to: RemovalWhy[], w: RemovalWhy) => {
-      const same = to.find((x) => x.kind === w.kind && !x.projects === !w.projects);
-      if (!same) return void to.push({ ...w });
-      if (w.projects) same.projects = [...new Set([...same.projects!, ...w.projects])];
-      if (w.agents) same.agents = [...new Set([...same.agents!, ...w.agents])];
-    };
-    for (const c of changes) {
-      const agent = c.agent as AgentChoice;
-      const { added, removed } = ruleLines(c);
-      for (const l of added) {
-        const rule = byLine.get(l);
-        if (!rule) continue;
-        if (!going.has(rule.id)) going.set(rule.id, { rule, change: why.get(rule.id) ?? 'more', agents: new Set() });
-        going.get(rule.id)!.agents.add(agent);
-      }
-      for (const l of removed) {
-        const rule = byLine.get(l) ?? byBare.get(withoutScope(l));
-        if (!removing.has(l)) removing.set(l, { text: rule?.text ?? lineText(l), ...(rule ? { rule: held.has(rule.id) ? { ...rule, held: true as const } : rule } : {}), agents: new Set(), why: [] });
-        const out = removing.get(l)!;
-        out.agents.add(agent);
-        for (const w of whyOut(c, l, rule)) addWhy(out.why, w);
-      }
-    }
-    const order = new Map(rules.map((r, i) => [r.id, i]));
-    return {
-      going: [...going.values()].sort((a, b) => order.get(a.rule.id)! - order.get(b.rule.id)!).map((g) => ({ ...g, agents: [...g.agents] })),
-      removing: [...removing.values()].map((x) => ({ ...x, agents: [...x.agents] })),
-      held: rules.filter((r) => held.has(r.id)).map((r) => ({ ...r, held: true as const })),
-    };
-  }
 
   /**
    * What an earlier apply did, rule by rule, from its record (each file's content before and after): the rules it put
@@ -1347,18 +1543,22 @@ export class Core extends EventEmitter {
    * Compares the rules now (the Apply page's button) instead of after the next learning run: a model call when a rule
    * is new or changed, recorded in Activity for its cost.
    */
-  async compareNow(): Promise<{ ok: true } | { ok: false; reason: 'running' | 'budget' } | { ok: false; reason: 'failed'; error: string }> {
+  compareNow() {
+    return this.track(this.compare());
+  }
+
+  private async compare(): Promise<{ ok: true } | { ok: false; reason: 'running' | 'budget' } | { ok: false; reason: 'failed'; error: string; problem: RunProblem }> {
     if (this.getSetting('onboarded') !== '1') throw new CoreError(409, 'finish setup first'); // nothing is sent before that
     if (this.distilling || this.comparing) return { ok: false, reason: 'running' };
     if (this.spending().over) return { ok: false, reason: 'budget' };
     this.comparing = true;
-    const metered = meter(this.run);
     const r = startRun(this.db, COMPARE_TASK, { agent: this.config.agent, manual: true, agentCalled: true });
+    const metered = this.metered(r);
     try {
       const guard = this.withinBudget(metered.run, () => metered.usage().costUsd ?? 0);
-      const { error } = await compareRules(this.db, this.config.agent, guard.run, () => this.sent(), { model: this.config.model, say: sayWith(this.config.prompts) });
+      const { error } = await compareRules(this.db, this.config.agent, guard.run, () => this.sent(), { model: this.config.model, say: sayWith(this.config.prompts), asked: true });
       finishRun(this.db, r.id, { status: error ? 'failed' : 'done', error, modelUsage: metered.usage(), output: ((o) => `${o.merges.length} to merge, ${o.clashes.length} contradictions\n`)(this.ruleOverlaps()) });
-      return error ? { ok: false, reason: 'failed', error } : { ok: true };
+      return error ? { ok: false, reason: 'failed', error, problem: problemOf(error) } : { ok: true };
     } catch (e) {
       finishRun(this.db, r.id, { status: 'failed', error: (e as Error).message, modelUsage: metered.usage() });
       throw e;
@@ -1650,18 +1850,18 @@ export class Core extends EventEmitter {
 
   // ---- runs ---------------------------------------------------------------
   /** Newest runs first; `task` filters exactly, or by prefix when it ends with `*`. */
-  runs(limit = 50, task?: string, filter: RunFilter = {}) {
-    return listRuns(this.db, limit, task, filter);
+  runs(limit = 50, task?: string, filter: RunFilter = {}): ShownRun[] {
+    return listRuns(this.db, limit, task, filter).map(withProblem);
   }
   /** What ran in the last `days` days, for Activity's summary and task filter. */
   runSummary(days = 7) {
     return runSummary(this.db, new Date(this.clock().getTime() - days * 86400000).toISOString());
   }
   /** A run, with what became since of what it learned (`now`, by id). */
-  getRun(id: string): (RunRecord & { now?: Record<string, LearnedNow> }) | undefined {
+  getRun(id: string): ShownRun | undefined {
     const r = getRun(this.db, id);
-    if (!r?.learned) return r;
-    return { ...r, now: learnedNow(r.learned, this.db, this.store.list(), new Set(this.candidates().waiting.map((c) => c.id))) };
+    if (!r?.learned) return r && withProblem(r);
+    return { ...withProblem(r), now: learnedNow(r.learned, this.db, this.store.list(), new Set(this.candidates().waiting.map((c) => c.id))) };
   }
   // ---- config, sessions ---------------------------------------------------
   /**
@@ -1688,7 +1888,11 @@ export class Core extends EventEmitter {
     // What an apply writes changed (which agents get rules, the confidence bar): the status's `unapplied` follows.
     const planOf = (c: Config) => JSON.stringify([c.agents, c.minConfidence, c.writeTrackedFiles]);
     const plan = planOf(next) !== planOf(this.config);
+    const learn = next.learn !== this.config.learn;
     this.config = next;
+    // Set by the user now: it is no longer one that went back to its default.
+    const set = Object.keys((patch ?? {}) as object);
+    this.configProblem = this.configProblem.filter((name) => !set.includes(name.split('.')[0]!));
     // A shorter time to keep Activity applies now, not at tomorrow's clean-up.
     if (keepFor) this.pruneActivity(true);
     if (aw && this.settleAgentWritten()) this.emit('event', { type: 'candidates' });
@@ -1700,6 +1904,7 @@ export class Core extends EventEmitter {
     if (this.persist) saveConfig(next);
     this.scheduler.setOptions({ catchUp: next.catchUp });
     this.registerJobs();
+    if (learn) this.emit('event', { type: 'counts' });
     return next;
   }
 
@@ -1753,17 +1958,21 @@ export class Core extends EventEmitter {
    * ready for review (promotions first), merges the ones an accepted rule already covers into it, creates the
    * suggested playbooks, takes the firmer wording for rules that are not followed, then applies. Left for the user:
    * contradictions (judgment calls; flipping a rule silently can do harm), imported rules (not the user's own words) and stale rules (removing is theirs to do).
-   * Recorded as an `auto-review` run listing what it did; every rule can be deleted and every apply undone.
+   * Recorded as an `auto-review` run listing what it did (one that ran by itself and did nothing is not); every rule can
+   * be deleted and every apply undone, which lasts (keepUndone).
    * `now`: once, from the Inbox's "Decide for me" button, whatever the setting.
    */
   autoResolve(o: { now?: boolean } = {}): Promise<RunRecord | null> {
-    if ((!o.now && this.config.review !== 'auto') || this.getSetting('onboarded') !== '1') return Promise.resolve(null);
+    if (this.closed || (!o.now && this.config.review !== 'auto') || this.getSetting('onboarded') !== '1') return Promise.resolve(null);
     // One pass at a time: a request while one runs gets that pass's outcome, and the pass looks once more before it
     // applies, so suggestions learned meanwhile are decided too.
     if (this.resolving) this.resolveAgain = true;
-    this.resolving ??= this.resolveNow().finally(() => (this.resolving = null));
+    if (o.now) this.resolveAsked = true;
+    this.resolving ??= this.track(this.resolveNow().finally(() => ((this.resolving = null), (this.resolveAsked = false))));
     return this.resolving;
   }
+  /** The user asked for the pass going on: it applies even what they undid before, and is always recorded. */
+  private resolveAsked = false;
   private resolving: Promise<RunRecord> | null = null;
   private resolveAgain = false;
   /** While a pass decides, the per-decision "candidates" events are held back; one goes out at the end. */
@@ -1776,10 +1985,14 @@ export class Core extends EventEmitter {
 
   private async resolveNow(): Promise<RunRecord> {
     await new Promise((r) => setImmediate(r)); // never inside the request or job that asked for it
-    const r = startRun(this.db, 'auto-review', { manual: true });
+    let r: RunRecord | undefined;
+    /** Recorded from the first thing it does. */
+    const record = () => (r ??= startRun(this.db, 'auto-review', { manual: true }));
+    if (this.resolveAsked) record();
     const done = { accepted: 0, merged: 0, playbooks: 0, reworded: 0, skipped: 0 };
     /** One decision; one that fails (a rule deleted meanwhile, say) is skipped and counted, not the end of the pass. */
     const attempt = <T>(f: () => T): { value: T } | undefined => {
+      record();
       try {
         return { value: f() };
       } catch {
@@ -1857,17 +2070,21 @@ export class Core extends EventEmitter {
       const left = this.candidates();
       const contradictions = left.conflicts.length + left.pending.filter((x) => x.conflictsRule).length;
       const plan = await this.applyPlan({ fresh: true });
-      const applied = plan.some((x) => !x.error) ? (await this.apply(undefined, plan)).applyId : undefined;
+      const waiting = plan.some((x) => !x.error);
+      const undone = waiting && !this.resolveAsked && this.undoStands();
+      if (waiting && !undone) record();
+      const applied = waiting && !undone ? await this.apply(undefined, plan) : undefined;
       const output = [
         `${done.accepted} accepted, ${done.merged} merged into rules you have, ${done.playbooks} playbooks created, ${done.reworded} reworded`,
         contradictions ? `${contradictions} contradictions left for you` : '',
         held.size ? `${held.size} left for you to read first (links, commands, settings, credential paths, or wording not from your own messages)` : '',
         done.skipped ? `${done.skipped} skipped` : '',
-        applied ? `applied to your agents (${applied})` : 'nothing new to apply',
+        applied?.applyId ? `applied to your agents (${applied.applyId})` : applied ? `nothing could be written (${applied.failed.map((f) => `${f.target}: ${f.reason}`).join('; ')})` : undone ? 'not applied: you undid the last apply' : 'nothing new to apply',
       ].filter(Boolean).join('\n');
-      return finishRun(this.db, r.id, { status: 'done', output: `${output}\n` });
+      if (this.resolveAsked) record();
+      return r ? finishRun(this.db, r.id, { status: 'done', output: `${output}\n` }) : syntheticRun(this.clock(), 'auto-review', `${output}\n`);
     } catch (e) {
-      return finishRun(this.db, r.id, { status: 'failed', error: (e as Error).message });
+      return finishRun(this.db, record().id, { status: 'failed', error: (e as Error).message });
     } finally {
       this.quietCandidates = false;
       this.emit('event', { type: 'candidates' });
@@ -1905,13 +2122,16 @@ export class Core extends EventEmitter {
       .sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name));
   }
 
-  /** Before the daemon closes the database: aborts every model run and stops scheduled ticks. */
+  /** Before the daemon closes the database: aborts every model run and stops scheduled ticks (then settled). */
   shutdown(): void {
     this.closed = true;
     this.offFolders();
     this.closing.abort();
   }
 }
+
+/** An editor would write over what changed since it opened (another window, `jlm review`, "decide for me"). */
+const CHANGED_MEANWHILE = 'This playbook changed since you opened it, so nothing was saved. Copy your text, then open it again.';
 
 /** Bumped when agentwritten.ts finds agents' GitHub posts differently, so posts found before are found again. */
 const AGENT_WRITTEN_DETECT = 3;

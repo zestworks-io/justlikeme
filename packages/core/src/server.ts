@@ -7,6 +7,7 @@ import type { AgentChoice } from './apply/apply.js';
 import type { ProblemId } from './agents/problems.js';
 import { AGENT_KEYS } from './config.js';
 import type { Core } from './core.js';
+import { withProblem } from './core.js';
 import { CoreError } from './errors.js';
 import { openFolderSettings } from './folders.js';
 import { latestVersion, newer } from './latest.js';
@@ -64,7 +65,6 @@ function ruleTypeParam(t: string, status = 404): RuleType {
   return t as RuleType;
 }
 
-/** A section's rules from the section editor: `{ rules: [{ id?, text, scope }] }`, empty texts dropped. */
 /** Path limits from a request: a valid list, or null / [] to clear them (400 otherwise). */
 function pathsParam(v: unknown): string[] | null {
   if (v === null || (Array.isArray(v) && !v.length)) return null;
@@ -79,6 +79,15 @@ function ruleText(raw: string): string {
   return text;
 }
 
+/** What the section editor opened with (Core.putSection): `seen`, the ids of its rules, and `was`, their texts by id. */
+function openedWith(b: unknown): { seen?: string[]; was?: Record<string, string> } {
+  const { seen, was } = (b ?? {}) as { seen?: unknown; was?: unknown };
+  if (seen !== undefined && (!Array.isArray(seen) || seen.some((x) => typeof x !== 'string'))) throw new CoreError(400, 'seen must be a list of rule ids');
+  if (was !== undefined && (!was || typeof was !== 'object' || Array.isArray(was) || Object.values(was).some((x) => typeof x !== 'string'))) throw new CoreError(400, 'was must be texts by rule id');
+  return { seen: seen as string[] | undefined, was: was as Record<string, string> | undefined };
+}
+
+/** A section's rules from the section editor: `{ rules: [{ id?, text, scope }] }`, empty texts dropped. */
 function sectionItems(b: unknown): { id?: string; text: string; scope: Scope; paths?: string[] }[] {
   const rules = (b as { rules?: unknown })?.rules;
   if (!Array.isArray(rules) || rules.length > 300) throw new CoreError(400, 'rules must be a list of at most 300');
@@ -157,13 +166,16 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
       : []),
     ['GET', /^\/api\/estimate$/, () => core.estimate()],
     ['POST', /^\/api\/scan$/, () => core.scan()],
-    ['POST', /^\/api\/distill$/, () => core.distill()],
+    ['POST', /^\/api\/distill$/, async () => withProblem(await core.distill())],
     ['GET', /^\/api\/prompts$/, () => core.prompts()],
     ['POST', /^\/api\/prompts\/try$/, (_r, _p, b) => core.tryReading((b as { sections?: unknown } | null)?.sections)],
     ['POST', /^\/api\/prompts\/try\/cancel$/, () => (core.cancelTry(), { ok: true })],
     ['POST', /^\/api\/prompts\/([a-z]+)\/again$/, (_r, [id]) => core.lookAgain(id)],
     ['GET', /^\/api\/learn\/rebuild$/, () => core.rebuildEstimate()],
-    ['POST', /^\/api\/learn\/rebuild$/, () => core.rebuildLearning()],
+    ['POST', /^\/api\/learn\/rebuild$/, async () => {
+      const r = await core.rebuildLearning();
+      return r.ok ? { ...r, run: withProblem(r.run) } : r;
+    }],
     [
       'GET',
       /^\/api\/candidates$/,
@@ -230,16 +242,17 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
     [
       'PUT',
       /^\/api\/playbooks\/([^/]+)\/sections\/([a-z]+)$/,
-      (_r, [d, type], b) => core.putSection(domainParam(core, d), ruleTypeParam(type), sectionItems(b)),
+      (_r, [d, type], b) => core.putSection(domainParam(core, d), ruleTypeParam(type), sectionItems(b), openedWith(b)),
     ],
     [
       'PUT',
       /^\/api\/playbooks\/([^/]+)$/,
       (_r, [d], b) => {
-        const md = (b as { markdown?: unknown })?.markdown;
+        const { markdown: md, was } = (b ?? {}) as { markdown?: unknown; was?: unknown };
         const domain = domainParam(core, d);
         if (typeof md !== 'string') throw new CoreError(400, 'markdown required');
-        return core.putPlaybook(domain, md);
+        if (was !== undefined && typeof was !== 'string') throw new CoreError(400, 'was must be text');
+        return core.putPlaybook(domain, md, was);
       },
     ],
     [
@@ -421,19 +434,15 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
     [
       'POST',
       /^\/api\/jobs\/([^/]+)\/(pause|resume)$/,
-      (_r, [name, act]) => {
-        if (act === 'pause') core.scheduler.pause(name, 'paused by user');
-        else core.scheduler.resume(name);
-        return core.scheduler.status();
-      },
+      (_r, [name, act]) => core.switchJob(name, act === 'resume'),
     ],
     [
       'POST',
       /^\/api\/jobs\/([^/]+)\/run$/,
       async (_r, [name]) => {
-        const r = await core.scheduler.runNow(name);
+        const r = await core.runJob(name);
         if (!r.ok) throw new CoreError(r.reason === 'unknown' ? 404 : 409, r.reason);
-        return r.run;
+        return withProblem(r.run);
       },
     ],
     ['POST', /^\/api\/onboarded$/, () => (core.markOnboarded(), { ok: true })],
@@ -497,8 +506,13 @@ function serveStatic(uiDir: string, pathname: string, res: ServerResponse): bool
   let f = join(uiDir, rel || 'index.html');
   if (!existsSync(f) || statSync(f).isDirectory()) f = join(uiDir, 'index.html'); // SPA fallback
   if (!existsSync(f)) return false;
-  res.writeHead(200, { 'content-type': MIME[extname(f)] ?? 'application/octet-stream' });
-  createReadStream(f).pipe(res);
+  const file = createReadStream(f);
+  // A file that cannot be read (or is gone meanwhile, in an update) ends this answer, never the service.
+  file.on('error', () => (res.headersSent ? res.destroy() : send(res, 500, { error: 'this file cannot be read' })));
+  file.on('open', () => {
+    res.writeHead(200, { 'content-type': MIME[extname(f)] ?? 'application/octet-stream' });
+    file.pipe(res);
+  });
   return true;
 }
 
@@ -519,11 +533,13 @@ export async function startServer(
     for (const c of clients) c.write(line);
   });
 
-  const server = createServer(async (req, res) => {
+  const answer = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-headers', 'x-jlm-token, content-type');
     res.setHeader('access-control-allow-methods', 'GET, POST, PUT, OPTIONS');
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const base = 'http://127.0.0.1';
+    if (!URL.canParse(req.url ?? '/', base)) throw new CoreError(400, 'invalid URL');
+    const url = new URL(req.url ?? '/', base);
     if (req.method === 'OPTIONS') {
       res.writeHead(204).end();
       return;
@@ -551,18 +567,20 @@ export async function startServer(
       if (method !== req.method) continue;
       const m = url.pathname.match(re);
       if (!m) continue;
-      try {
-        const body = method === 'GET' ? undefined : await readBody(req);
-        const out = await h(req, m.slice(1).map(decodeParam), body, url);
-        send(res, 200, out);
-      } catch (e) {
-        if (e instanceof CoreError) send(res, e.status, { error: e.message });
-        else if (e instanceof ZodError) send(res, 400, { error: 'invalid input', issues: e.issues });
-        else send(res, 500, { error: (e as Error).message });
-      }
+      const body = method === 'GET' ? undefined : await readBody(req);
+      send(res, 200, await h(req, m.slice(1).map(decodeParam), body, url));
       return;
     }
     send(res, 404, { error: 'not found' });
+  };
+  // Whatever goes wrong with one request is that request's answer: an error nobody catches would end the service.
+  const server = createServer((req, res) => {
+    answer(req, res).catch((e: Error) => {
+      if (res.headersSent) res.destroy();
+      else if (e instanceof CoreError) send(res, e.status, { error: e.message });
+      else if (e instanceof ZodError) send(res, 400, { error: 'invalid input', issues: e.issues });
+      else send(res, 500, { error: e.message });
+    });
   });
 
   await new Promise<void>((resolve, reject) => {

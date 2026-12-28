@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { openDb, type Db } from '../src/db.js';
-import { dedupe, DEDUPE_SCHEMA } from '../src/distill/dedupe.js';
+import { getSetting, openDb, type Db } from '../src/db.js';
+import { combineAgain, dedupe, DEDUPE_SCHEMA } from '../src/distill/dedupe.js';
 import { listCandidates } from '../src/distill/extract.js';
 import { getEvidence } from '../src/evidence.js';
 import { score } from '../src/distill/score.js';
@@ -99,7 +99,7 @@ describe('dedupe', () => {
     cand(PHONE_B, ['e2', 'e3']);
     cand('Use a fresh test account on the phone', ['e4']);
     const got: [string, string[]][] = [];
-    const r = await dedupe(db, 'claude', clusterRunner([[PHONE_A, PHONE_B]]), { rules, onRuleEvidence: (id, ids) => got.push([id, ids]), now: NOW });
+    const r = await dedupe(db, 'claude', clusterRunner([[PHONE_A, PHONE_B]]), { rules: () => rules, onRuleEvidence: (id, ids) => got.push([id, ids]), now: NOW });
     expect(r.attached).toBe(1);
     expect(got).toEqual([['r1', ['e2', 'e3']]]);
     expect(listCandidates(db, 'pending').map((c) => c.text)).toEqual(['Use a fresh test account on the phone']);
@@ -146,6 +146,7 @@ describe('dedupe', () => {
       async (): Promise<RunResult> => ({ ok: true, text: '{"clusters":"nope"}', usage: {} }),
     ];
     for (const run of failing) {
+      combineAgain(db); // a pass that failed twice rests
       const r = await dedupe(db, 'claude', run, { now: NOW });
       expect(r.errors).toHaveLength(1);
       expect(listCandidates(db)).toEqual(before);
@@ -234,7 +235,7 @@ describe('dedupe: accepted rules across areas', () => {
   it('attaches a suggestion in another area that restates an accepted rule', async () => {
     cand(SIM_WORK, ['e2'], { domain: 'workstyle', type: 'rule' });
     const got: [string, string[]][] = [];
-    const r = await dedupe(db, 'claude', clusterRunner([[SIM_RULE, SIM_WORK]]), { rules, onRuleEvidence: (id, ids) => got.push([id, ids]), now: NOW });
+    const r = await dedupe(db, 'claude', clusterRunner([[SIM_RULE, SIM_WORK]]), { rules: () => rules, onRuleEvidence: (id, ids) => got.push([id, ids]), now: NOW });
     expect(calls.at(-1)!.prompt).toContain('every area');
     expect(calls.at(-1)!.prompt).toContain(SIM_RULE);
     expect(r.attached).toBe(1);
@@ -249,7 +250,7 @@ describe('dedupe: accepted rules across areas', () => {
     const before = calls.length;
     await dedupe(db, 'claude', clusterRunner([]), { now: NOW });
     expect(calls).toHaveLength(before);
-    await dedupe(db, 'claude', clusterRunner([[SIM_RULE, SIM_WORK]]), { rules, now: NOW });
+    await dedupe(db, 'claude', clusterRunner([[SIM_RULE, SIM_WORK]]), { rules: () => rules, now: NOW });
     expect(calls.length).toBeGreaterThan(before);
     expect(listCandidates(db, 'pending').map((c) => c.text)).toEqual(['Bump the build number']);
   });
@@ -259,7 +260,7 @@ describe('dedupe: restatements it cannot attach', () => {
   it('marks a suggestion the model grouped with an accepted rule of another type, instead of dropping the match', async () => {
     const rules: Rule[] = [{ id: 'r1', domain: 'testing-mobile', type: 'environment', scope: 'global', text: 'A physical iPhone is connected for testing', evidenceIds: ['e1'], confidence: 0.8, updatedAt: 'x' }];
     const id = cand('Install builds on the connected iPhone and test there', ['e2'], { domain: 'testing-mobile', type: 'procedure' });
-    await dedupe(db, 'claude', clusterRunner([['A physical iPhone is connected for testing', 'Install builds on the connected iPhone and test there']]), { rules, now: NOW, domains: ['testing-mobile'] });
+    await dedupe(db, 'claude', clusterRunner([['A physical iPhone is connected for testing', 'Install builds on the connected iPhone and test there']]), { rules: () => rules, now: NOW, domains: ['testing-mobile'] });
     const c = listCandidates(db, 'pending').find((x) => x.id === id)!;
     expect(c.similarTo).toBe('r1');
   });
@@ -339,7 +340,7 @@ describe('dedupe: same-habit groups and contradictions', () => {
     db.prepare("INSERT INTO settings (key, value) VALUES ('dedupe:workstyle', '[]')").run();
     const push = cand(PUSH, ['e3'], { domain: 'release', type: 'rule' });
     const part = cand(AUDIT_RULE, ['e4'], { domain: 'workstyle', type: 'rule' });
-    const r = await dedupe(db, 'claude', groupRunner([[AUDIT_PROC, AUDIT_RULE]], [[NO_PUSH, PUSH]]), { now: NOW, rules: [accepted, audit] });
+    const r = await dedupe(db, 'claude', groupRunner([[AUDIT_PROC, AUDIT_RULE]], [[NO_PUSH, PUSH]]), { now: NOW, rules: () => [accepted, audit] });
     expect(calls.at(-1)!.prompt).toMatch(/overlap/);
     // Markers of the older prompt are gone; this version's are written.
     expect(db.prepare("SELECT key FROM settings WHERE key = 'dedupe:workstyle'").get()).toBeUndefined();
@@ -431,7 +432,7 @@ describe('dedupe: decisions made while the model runs', () => {
     const rule: Rule = { id: 'r1', domain: 'testing-mobile', type: 'environment', scope: 'global', text: PHONE_A, evidenceIds: [], confidence: 0.8, updatedAt: 'x' };
     const got: string[] = [];
     const r = await dedupe(db, 'claude', racingRunner([[PHONE_A, PHONE_B]], () => setStatus(b, 'accepted')), {
-      now: NOW, rules: [rule], onRuleEvidence: (id) => got.push(id),
+      now: NOW, rules: () => [rule], onRuleEvidence: (id) => got.push(id),
     });
     expect(r.attached).toBe(0);
     expect(got).toEqual([]);
@@ -462,7 +463,7 @@ describe('dedupe: each area finds overlaps and contradictions itself', () => {
         usage: {},
       };
     };
-    const r = await dedupe(db, 'claude', run, { now: NOW, rules: [accepted] });
+    const r = await dedupe(db, 'claude', run, { now: NOW, rules: () => [accepted] });
     expect(calls[0]).toMatchObject({ jsonSchema: DEDUPE_SCHEMA });
     expect(r).toMatchObject({ combined: 1, related: 2, conflicts: 1 });
     const byId = new Map(listCandidates(db, 'pending').map((c) => [c.id, c]));
@@ -514,4 +515,73 @@ describe('dedupe: product decisions and long combined rules', () => {
     expect(listCandidates(db, 'pending').every((c) => !c.relatedTo)).toBe(true);
     expect(calls).toHaveLength(1);
   });
+});
+
+describe('dedupe: a pass that keeps failing, or is cut short', () => {
+  const junk = async (req: RunRequest): Promise<RunResult> => (calls.push(req), { ok: true, text: 'not json', usage: {} });
+  const HOUR = 3_600_000;
+  const at = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
+
+  it('rests after failing twice over the same items: asked again a day later, for something new, or by another model', async () => {
+    cand(PHONE_A, ['e1']);
+    cand(PHONE_B, ['e2']);
+    for (let h = 0; h < 5; h++) await dedupe(db, 'claude', junk, { now: at(h) });
+    expect(calls).toHaveLength(2);
+    // Another model may manage.
+    await dedupe(db, 'claude', junk, { now: at(5), model: 'opus' });
+    expect(calls).toHaveLength(3);
+    for (const h of [6, 7]) await dedupe(db, 'claude', junk, { now: at(h) });
+    expect(calls).toHaveLength(5);
+    await dedupe(db, 'claude', junk, { now: at(8) });
+    expect(calls).toHaveLength(5);
+    await dedupe(db, 'claude', junk, { now: at(32) });
+    expect(calls).toHaveLength(6);
+    cand('Install builds on the phone', ['e3']);
+    const r = await dedupe(db, 'claude', clusterRunner([[PHONE_A, PHONE_B]]), { now: at(33) });
+    expect(calls).toHaveLength(7);
+    expect(r.merged).toBe(1);
+    expect(getSetting(db, 'dedupe:v4:testing-mobile:failed')).toBeUndefined();
+  });
+
+  it('a limit or an outage is not the pass failing: it is tried on every run', async () => {
+    cand(PHONE_A, ['e1']);
+    cand(PHONE_B, ['e2']);
+    let n = 0;
+    for (const error of ['quota', 'unavailable', 'quota', 'not-logged-in'] as const) await dedupe(db, 'claude', async () => (n++, { ok: false, error, message: 'x' }), { now: NOW });
+    expect(n).toBe(4);
+  });
+
+  it('goes on from the last chunk that went through, and looks at every item once', async () => {
+    for (let i = 0; i < 100; i++) cand(`habit ${i} about the linter and topic${i % 7}`, ['e1'], { type: 'rule' });
+    let ok = 0;
+    let n = 0;
+    // The limit is hit on every third call.
+    const limited = async (): Promise<RunResult> => (++n % 3 === 0 ? { ok: false, error: 'quota', message: 'limit' } : (ok++, { ok: true, text: '{"clusters":[]}', usage: {} }));
+    const errors: number[] = [];
+    for (let run = 0; run < 4; run++) errors.push((await dedupe(db, 'claude', limited, { now: NOW })).errors.length);
+    expect(ok).toBe(5); // 100 new items, 20 per prompt
+    expect(errors).toEqual([1, 1, 0, 0]);
+  });
+});
+
+describe('dedupe: an accepted rule deleted or reworded during the call', () => {
+  const rule: Rule = { id: 'r1', domain: 'testing-mobile', type: 'environment', scope: 'global', text: PHONE_A, evidenceIds: [], confidence: 0.8, updatedAt: 'x' };
+
+  for (const [name, after] of [['deleted', []], ['reworded', [{ ...rule, text: 'Use the emulator' }]]] as [string, Rule[]][])
+    it(`${name}: the suggestion that restated it stays`, async () => {
+      cand(PHONE_B, ['e3']);
+      let rules = [rule];
+      const got: string[] = [];
+      const inner = clusterRunner([[PHONE_A, PHONE_B]]);
+      const run = async (req: RunRequest) => {
+        const r = await inner(req);
+        rules = after;
+        return r;
+      };
+      const r = await dedupe(db, 'claude', run, { now: NOW, rules: () => rules, onRuleEvidence: (id) => got.push(id) });
+      expect(r.attached).toBe(0);
+      expect(got).toEqual([]);
+      expect(listCandidates(db, 'pending')).toMatchObject([{ text: PHONE_B }]);
+      expect(listCandidates(db, 'pending')[0]!.similarTo).toBeUndefined();
+    });
 });

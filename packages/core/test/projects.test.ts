@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, type Db } from '../src/db.js';
 import { extract, listCandidates } from '../src/distill/extract.js';
+import { getEvidence } from '../src/evidence.js';
 import { canonicalProject, clearProjectCache, projectKey, projectOf, sameProject } from '../src/projects.js';
 import { commitAll, G, put } from './helpers/git.js';
 import { plan } from '../src/apply/apply.js';
@@ -83,7 +84,7 @@ describe('extract files project scopes under the repo', () => {
         { domain: 'review', type: 'rule', scope: `project:${tmp}`, text: 'c', evidenceIds: ['e1'] },
       ],
     };
-    const res = await extract(db, { evidence: [], context: {} }, 'claude', async () => ({ ok: true, text: JSON.stringify(out), usage: {} }));
+    const res = await extract(db, { evidence: getEvidence(db, ['e1', 'e2']), context: {} }, 'claude', async () => ({ ok: true, text: JSON.stringify(out), usage: {} }));
     expect(res.dropped).toBe(1);
     expect(listCandidates(db, 'pending').map((c) => c.scope).sort()).toEqual([`project:${repo}`, `project:${repo}`]);
   });

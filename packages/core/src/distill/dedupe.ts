@@ -11,13 +11,14 @@ import { runAgent, type Learner, type RunError } from '../runner/run.js';
 import { type DomainId, type Rule } from '../types.js';
 import { playbookIds } from '../playbooks/registry.js';
 import { pathsOverlap } from '../playbooks/scope.js';
-import { learnedPending, listCandidates, rowToCandidate, type StoredCandidate } from './extract.js';
+import { learnedPending, listCandidates, rowToCandidate, STOP_LEARNING, type StoredCandidate } from './extract.js';
 import { parseJson, type Runner } from '../runner/ask.js';
 import { kindOf, negated, similar } from './merge.js';
 import { containsSecret } from '../redact.js';
 import { pool } from './pool.js';
 import { score } from './score.js';
 import { refold, settleFamily } from './families.js';
+import { clearPass, failedPass, resting } from './rest.js';
 import { defaultSay, extraLine, line, type Say } from './prompts.js';
 
 /** Most recent rejections a pass looks among, and the most it shows, to keep the prompt bounded as rejections pile up. */
@@ -28,16 +29,13 @@ const MAX_ITEMS = 60;
 const NEIGHBOURS = 6;
 /** Areas looked at at once. */
 const CONCURRENCY = 3;
-/** These will fail the same way for every domain, so stop instead of trying the rest. */
-const FATAL: RunError[] = ['quota', 'unavailable', 'not-installed', 'not-logged-in', 'budget'];
 
-type Item =
-  | { label: string; kind: 'candidate'; c: StoredCandidate }
-  | { label: string; kind: 'accepted'; r: Rule }
-  | { label: string; kind: 'rejected'; c: StoredCandidate };
+/** `about`: one of the new items this prompt is for, not one shown to compare them with. */
+type Item = { label: string; about: boolean } & ({ kind: 'candidate' | 'rejected'; c: StoredCandidate } | { kind: 'accepted'; r: Rule });
 
 export interface DedupeOptions {
-  rules?: Rule[];
+  /** The accepted rules, read again after each model call: one deleted or reworded meanwhile takes no suggestion. */
+  rules?: () => readonly Rule[];
   onRuleEvidence?: (ruleId: string, evidenceIds: string[]) => void;
   model?: string;
   now?: Date;
@@ -132,7 +130,7 @@ const FRESH_PER_PROMPT = 20;
 export function nearbyChunks(all: Unlabelled[], rejected: StoredCandidate[] = []): Item[][] {
   const text = (u: Pick) => (u.kind === 'accepted' ? u.r.text : u.c.text);
   const rej: Pick[] = rejected.map((c) => ({ kind: 'rejected' as const, c, fresh: false as const }));
-  if (all.length + Math.min(rej.length, MAX_REJECTED_SENT) <= MAX_ITEMS) return [label([...all, ...rej.slice(-MAX_REJECTED_SENT)])];
+  if (all.length + Math.min(rej.length, MAX_REJECTED_SENT) <= MAX_ITEMS) return [label([...all, ...rej.slice(-MAX_REJECTED_SENT)], (p) => p.fresh)];
   const fresh = all.filter((u) => u.fresh);
   const out: Item[][] = [];
   for (let from = 0; from < fresh.length; from += FRESH_PER_PROMPT) {
@@ -157,13 +155,13 @@ export function nearbyChunks(all: Unlabelled[], rejected: StoredCandidate[] = []
         if (o.kind === 'rejected' && rejSent++ >= MAX_REJECTED_SENT) continue;
         near.add(o);
       }
-    out.push(label([...chunk, ...near]));
+    out.push(label([...chunk, ...near], (p) => inChunk.has(p)));
   }
   return out;
 }
 
 /** Candidates first, then accepted rules, then rejections, as the prompt has always listed them. */
-function label(picked: Pick[]): Item[] {
+function label(picked: Pick[], about: (p: Pick) => boolean): Item[] {
   const order = { candidate: 0, accepted: 1, rejected: 2 } as const;
   const prefix = { candidate: 'p', accepted: 'a', rejected: 'x' } as const;
   const n = { candidate: 0, accepted: 0, rejected: 0 };
@@ -171,12 +169,13 @@ function label(picked: Pick[]): Item[] {
     .sort((a, b) => order[a.kind] - order[b.kind])
     .map((p): Item => {
       const label = `${prefix[p.kind]}${++n[p.kind]}`;
-      return p.kind === 'accepted' ? { label, kind: 'accepted', r: p.r } : { label, kind: p.kind, c: p.c };
+      return p.kind === 'accepted' ? { label, about: about(p), kind: 'accepted', r: p.r } : { label, about: about(p), kind: p.kind, c: p.c };
     });
 }
 
 const textOf = (i: Item) => (i.kind === 'accepted' ? i.r.text : i.c.text);
 const typeOf = (i: Item) => (i.kind === 'accepted' ? i.r.type : i.c.type);
+const domainOf = (i: Item) => (i.kind === 'accepted' ? i.r.domain : i.c.domain);
 
 function buildDedupePrompt(domain: DomainId | 'all', items: Item[], say: Say): string {
   return combiningTemplate(say, domain, items.map((i) => JSON.stringify({ id: i.label, kind: i.kind, type: typeOf(i), text: textOf(i) })));
@@ -229,6 +228,7 @@ export const combineAgain = (db: Db) => settingsLike(db, 'dedupe:').forEach(({ k
 const markerKey = (d: DomainId | 'all') => `${MARKER_PREFIX}${d}`;
 /** Accepted rules are remembered in the markers too, by id and text (an edited rule is looked at again). */
 const ruleMark = (r: Rule) => `rule:${r.id}:${r.text}`;
+const markOf = (i: Item) => (i.kind === 'accepted' ? ruleMark(i.r) : i.c.id);
 
 export async function dedupe(db: Db, agent: Learner, run: Runner = runAgent, opts: DedupeOptions = {}): Promise<DedupeResult> {
   const now = opts.now ?? new Date();
@@ -238,96 +238,98 @@ export async function dedupe(db: Db, agent: Learner, run: Runner = runAgent, opt
   // Markers of an older prompt version are never read again.
   for (const { key } of settingsLike(db, 'dedupe:')) if (!key.startsWith(MARKER_PREFIX)) deleteSetting(db, key);
   unfoldLongCombined(db, now.toISOString());
+  const rulesNow = () => opts.rules?.() ?? [];
   let fatal = false;
-  await pool(opts.domains ?? playbookIds(db), CONCURRENCY, async (domain) => {
-    if (fatal) return;
+
+  /**
+   * Looks at one area, or across them all: a prompt per chunk of what is new. What a chunk was about is marked as seen
+   * with its results, so a pass cut short goes on from there.
+   */
+  const look = async (area: DomainId | 'all'): Promise<void> => {
+    const here = (x: { domain: DomainId }) => area === 'all' || x.domain === area;
     // Members folded under a combined rule are reviewed through it, so they are left out here too.
-    const pending = learnedPending(db).filter((c) => c.domain === domain);
+    const pendingHere = () => learnedPending(db).filter(here);
+    const pending = pendingHere();
+    const rules = rulesNow().filter(here);
     if (!pending.length) return;
-    // Nothing new in this domain since the last successful pass: don't pay for the same answer twice.
+    // Duplicates inside one area are that area's pass; the one across areas only exists for the others.
+    if (area === 'all' && new Set([...pending, ...rules].map((x) => x.domain)).size < 2) return;
+    // Nothing new since the last successful pass: don't pay for the same answer twice.
     // A rule accepted since then counts as new: pending suggestions may restate it.
-    const rules = (opts.rules ?? []).filter((r) => r.domain === domain);
-    const seen = new Set<string>(JSON.parse(getSetting(db, markerKey(domain)) ?? '[]'));
-    if (pending.every((c) => seen.has(c.id)) && rules.every((r) => seen.has(ruleMark(r)))) return;
-    const rejected = listCandidates(db, 'rejected').filter((c) => c.domain === domain).slice(-MAX_REJECTED);
+    const key = markerKey(area);
+    const seen = new Set<string>(JSON.parse(getSetting(db, key) ?? '[]'));
+    const unseen = () => [...pendingHere().map((c) => c.id), ...rulesNow().filter(here).map(ruleMark)].filter((m) => !seen.has(m));
+    if (!unseen().length) return;
+    const looksAt = () => [agent, opts.model ?? '', ...unseen()];
+    if (resting(db, key, looksAt(), now)) return;
     const chunks = nearbyChunks(
       [
         ...pending.map((c) => ({ kind: 'candidate' as const, c, fresh: !seen.has(c.id) })),
         ...rules.map((r) => ({ kind: 'accepted' as const, r, fresh: !seen.has(ruleMark(r)) })),
       ],
-      rejected,
-    ).filter((items) => items.length >= 2);
-    if (!chunks.length) return;
+      area === 'all' ? [] : listCandidates(db, 'rejected').filter(here).slice(-MAX_REJECTED),
+    );
 
-    for (const items of chunks) {
+    const isPending = db.prepare("SELECT 1 FROM candidates WHERE id = ? AND status = 'pending'");
+    for (const chunk of chunks) {
       if (fatal) return;
-      let groups: Groups;
-      try {
-        const r = await run({ agent, prompt: buildDedupePrompt(domain, items, say), model: opts.model, jsonSchema: DEDUPE_SCHEMA });
-        if (!r.ok) {
-          res.errors.push(`${domain}: ${r.error}: ${r.message}`);
-          if (FATAL.includes(r.error)) fatal = true;
-          return;
+      // Decided, or forgotten with a project left out, during the calls before this one: not sent any more.
+      const items = chunk.filter((i) => i.kind !== 'candidate' || isPending.get(i.c.id));
+      let groups: Groups | undefined;
+      // One item alone has nothing to be compared with.
+      if (items.length >= 2) {
+        const failed = (error: RunError, message: string) => {
+          res.errors.push(`${area}: ${message}`);
+          if (STOP_LEARNING.includes(error)) fatal = true;
+          failedPass(db, key, looksAt(), now, error);
+        };
+        try {
+          const r = await run({ agent, prompt: buildDedupePrompt(area, items, say), model: opts.model, jsonSchema: DEDUPE_SCHEMA });
+          if (!r.ok) return failed(r.error, `${r.error}: ${r.message}`);
+          groups = parseGroups(parseJson(r.text, 'clusters'), new Map(items.map((i) => [i.label, i])), say);
+        } catch (e) {
+          return failed('bad-output', (e as Error).message);
         }
-        groups = parseGroups(parseJson(r.text, 'clusters'), new Map(items.map((i) => [i.label, i])), say);
-      } catch (e) {
-        res.errors.push(`${domain}: ${(e as Error).message}`);
-        return;
       }
 
       // The model call is slow: the user may have accepted or rejected items meanwhile, so apply() re-reads them.
       tx(db, () => {
-        dropProducts(db, groups.product, res);
-        apply(db, groups.clusters, opts, now, res);
-        applyGroups(db, groups.related, groups.conflicts, now, res);
+        const before = new Set(pendingHere().map((c) => c.id));
+        if (groups) {
+          const g = stillThere(groups, rulesNow());
+          dropProducts(db, g.product, res);
+          apply(db, area === 'all' ? g.clusters.filter((cl) => new Set(cl.map(domainOf)).size > 1) : g.clusters, opts, now, res);
+          applyGroups(db, g.related, g.conflicts, now, res);
+        }
+        for (const i of items) if (i.about) seen.add(markOf(i));
+        const after = pendingHere().map((c) => c.id);
+        // The combined rules it just wrote are its own answer.
+        for (const id of after) if (!before.has(id)) seen.add(id);
+        setSetting(db, key, JSON.stringify([...after, ...rules.map(ruleMark)].filter((m) => seen.has(m))));
       });
     }
-    const after = learnedPending(db).filter((c) => c.domain === domain);
-    setSetting(db, markerKey(domain), JSON.stringify([...after.map((c) => c.id), ...rules.map(ruleMark)]));
-  });
+    clearPass(db, key);
+  };
+
+  await pool(opts.domains ?? playbookIds(db), CONCURRENCY, (area) => look(area));
   // The same rule is often filed under two areas (a photo red line under testing, design and work style), which
   // the per-domain passes cannot see. One more pass over every pending candidate catches those. Only a full run
-  // does it, and the same type + polarity guard in apply() still decides what may merge.
-  if (!fatal && !opts.domains) await acrossDomains(db, agent, run, opts, now, res);
+  // does it, and the same type + polarity guard in apply() still decides what may merge. Accepted rules take part too:
+  // a suggestion filed under another area that restates one is attached to it.
+  if (!fatal && !opts.domains) await look('all');
   return res;
 }
 
-async function acrossDomains(db: Db, agent: Learner, run: Runner, opts: DedupeOptions, now: Date, res: DedupeResult): Promise<void> {
-  // Members already folded under a combined rule are represented by it.
-  const pending = learnedPending(db);
-  // Duplicates inside one area are the per-domain pass's call; this pass only exists for ones across areas. Accepted
-  // rules take part too: a suggestion filed under another area that restates one is attached to it.
-  const rules = opts.rules ?? [];
-  if (!pending.length) return;
-  if (new Set([...pending.map((c) => c.domain), ...rules.map((r) => r.domain)]).size < 2) return;
-  const seen = new Set<string>(JSON.parse(getSetting(db, markerKey('all')) ?? '[]'));
-  if (pending.every((c) => seen.has(c.id)) && rules.every((r) => seen.has(ruleMark(r)))) return;
-  const chunks = nearbyChunks([
-    ...pending.map((c) => ({ kind: 'candidate' as const, c, fresh: !seen.has(c.id) })),
-    ...rules.map((r) => ({ kind: 'accepted' as const, r, fresh: !seen.has(ruleMark(r)) })),
-  ]).filter((items) => items.length >= 2);
-  if (!chunks.length) return;
-  for (const items of chunks) {
-    try {
-      const r = await run({ agent, prompt: buildDedupePrompt('all', items, opts.say ?? defaultSay), model: opts.model, jsonSchema: DEDUPE_SCHEMA });
-      if (!r.ok) {
-        res.errors.push(`all: ${r.error}: ${r.message}`);
-        return;
-      }
-      const g = parseGroups(parseJson(r.text, 'clusters'), new Map(items.map((i) => [i.label, i])), opts.say ?? defaultSay);
-      const clusters = g.clusters.filter((cl) => new Set(cl.map((i) => (i.kind === 'accepted' ? i.r.domain : i.c.domain))).size > 1);
-      tx(db, () => {
-        dropProducts(db, g.product, res);
-        apply(db, clusters, opts, now, res);
-        applyGroups(db, g.related, g.conflicts, now, res);
-      });
-    } catch (e) {
-      res.errors.push(`all: ${(e as Error).message}`);
-      return;
-    }
-  }
-  const after = learnedPending(db);
-  setSetting(db, markerKey('all'), JSON.stringify([...after.map((c) => c.id), ...rules.map(ruleMark)]));
+/** The groups without rules deleted or reworded during the model call: what was said about those no longer holds. */
+function stillThere(g: Groups, rules: readonly Rule[]): Groups {
+  const now = new Set(rules.map(ruleMark));
+  const there = (i: Item) => i.kind !== 'accepted' || now.has(ruleMark(i.r));
+  return {
+    product: g.product,
+    clusters: g.clusters.map((cl) => cl.filter(there)),
+    related: g.related.filter((x) => x.items.every(there)),
+    conflicts: g.conflicts.filter((cl) => cl.every(there)),
+  };
 }
 
 type Combined = { items: Item[]; text: string; type: Rule['type'] };

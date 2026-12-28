@@ -42,6 +42,23 @@ describe('startDaemon', () => {
   });
 
 
+  it('two starting at once take turns: one runs, the other finds it running', { timeout: 20_000 }, async () => {
+    const root = home.root();
+    // Another process that is starting holds the lock.
+    const other = spawn('sleep', ['30'], { stdio: 'ignore' });
+    mkdirSync(join(root, 'jlm'), { recursive: true });
+    const lock = join(root, 'jlm', 'daemon.lock');
+    writeFileSync(lock, `${other.pid} ${Date.now()} x`);
+    await expect(startDaemon({ tickMs: 0 })).rejects.toThrow(/already running/);
+    expect(existsSync(join(root, 'jlm', 'daemon.json'))).toBe(false);
+    // It died while starting: its lock holds nobody up, and ours is gone once we run.
+    other.kill('SIGKILL');
+    await new Promise((r) => other.on('exit', r));
+    const d = await startDaemon({ tickMs: 0 });
+    expect(existsSync(lock)).toBe(false);
+    await d.stop();
+  });
+
   it.runIf(process.platform !== 'win32')('kills process groups a crashed daemon left running, then clears its record', async () => {
     const root = home.root();
     mkdirSync(join(root, 'jlm'), { recursive: true });

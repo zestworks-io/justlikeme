@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Db } from './db.js';
+import { likeEscape, type Db } from './db.js';
 import { jlmHome } from './paths.js';
 import type { Learned } from './distill/learned.js';
 import type { Learner, Usage } from './runner/run.js';
@@ -15,7 +15,6 @@ export interface RunRecord {
   endedAt?: string;
   status: 'running' | 'done' | 'failed' | 'paused';
   agent?: Learner;
-  playbookVersions: Record<string, string>;
   output?: string;
   usage?: Usage;
   error?: string;
@@ -52,7 +51,6 @@ export function startRun(db: Db, task: string, init: Partial<RunRecord> = {}): R
     task,
     startedAt: now.toISOString(),
     status: 'running',
-    playbookVersions: {},
     ...init,
   };
   persist(db, r);
@@ -61,7 +59,7 @@ export function startRun(db: Db, task: string, init: Partial<RunRecord> = {}): R
 
 /** A run record for a job that made no run of its own (scan); not stored. */
 export function syntheticRun(at: Date, task: string, output: string, id = ''): RunRecord {
-  return { id, task, startedAt: at.toISOString(), status: 'done', playbookVersions: {}, output };
+  return { id, task, startedAt: at.toISOString(), status: 'done', output };
 }
 
 export function finishRun(db: Db, id: string, patch: Partial<RunRecord>): RunRecord {
@@ -70,6 +68,22 @@ export function finishRun(db: Db, id: string, patch: Partial<RunRecord>): RunRec
   const r: RunRecord = { ...cur, endedAt: new Date().toISOString(), ...patch };
   persist(db, r);
   return r;
+}
+
+/** A learning run while it goes on: what its model calls used so far, so a quit or crash loses none of it. */
+export function saveUsage(db: Db, id: string, modelUsage: RunUsage): void {
+  const cur = getRun(db, id);
+  if (cur) persist(db, { ...cur, agentCalled: true, modelUsage });
+}
+
+/** What ends a run that was still going when JustLikeMe quit. */
+export const INTERRUPTED = 'Interrupted — JustLikeMe was closed';
+
+/** Runs an earlier service left as running (it was killed, or did not have the time to record their end). */
+export function settleLeftoverRuns(db: Db): void {
+  for (const { record } of db.prepare("SELECT record FROM runs WHERE status = 'running'").all() as { record: string }[])
+    // When it stopped is not known, so no end time is made up.
+    persist(db, { ...(JSON.parse(record) as RunRecord), status: 'failed', error: INTERRUPTED });
 }
 
 export function getRun(db: Db, id: string): RunRecord | undefined {
@@ -121,7 +135,7 @@ export function listRuns(db: Db, limit = 50, task?: string, filter: RunFilter = 
   // Every word must appear; % and _ are matched as typed.
   for (const word of filter.q?.toLowerCase().split(/\s+/).filter(Boolean) ?? []) {
     where.push(`${SEARCH_SQL} LIKE ? ESCAPE '\\'`);
-    args.push(`%${word.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    args.push(`%${likeEscape(word)}%`);
   }
   const rows = db
     .prepare(`SELECT record FROM runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY started_at DESC LIMIT ?`)

@@ -173,3 +173,19 @@ describe('mergeCandidates', () => {
     expect(listCandidates(db, 'pending')[0].confidence).toBeGreaterThan(0.3);
   });
 });
+
+describe('a combined rule that restates an accepted one', () => {
+  it('goes with everything folded under it: nothing comes back to the Inbox one by one', () => {
+    const rule: Rule = { id: 'r1', domain: 'release', type: 'rule', scope: 'global', text: 'Keep release notes concise and short', evidenceIds: [], confidence: 0.8, updatedAt: 'x' };
+    const whole = cand('Keep release notes concise and short.', ['e1', 'e2']);
+    const parts = [cand('Notes for a release are brief', ['e1']), cand('No long changelogs', ['e2'])];
+    db.prepare('UPDATE candidates SET combines = ? WHERE id = ?').run(JSON.stringify(parts), whole);
+    for (const p of parts) db.prepare('UPDATE candidates SET related_to = ? WHERE id = ?').run(whole, p);
+    const got: string[] = [];
+    expect(mergeCandidates(db, { rules: [rule], onRuleEvidence: (_, ids) => got.push(...ids) }).merged).toBe(1);
+    mergeCandidates(db, { rules: [rule] });
+    expect(got).toEqual(['e1', 'e2']);
+    expect(listCandidates(db, 'pending')).toEqual([]);
+    expect(listCandidates(db, 'rejected').map((c) => c.id)).toEqual(parts);
+  });
+});

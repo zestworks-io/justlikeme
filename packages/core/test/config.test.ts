@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ZodError } from 'zod';
-import { defaultConfig, loadConfig, mergeConfig, resolveSince, saveConfig } from '../src/config.js';
+import { defaultConfig, loadConfig, mergeConfig, readConfig, resolveSince, saveConfig } from '../src/config.js';
 
 describe('config', () => {
   it('I10: rejects a since value that is not "<n>d" or a date', () => {
@@ -38,15 +38,32 @@ describe('review fixes: config is never silently lost, since is bounded', () => 
     vi.restoreAllMocks();
   });
 
-  it('a config that fails to load is kept as config.json.bad-<ts> before falling back to defaults', () => {
-    const bad = JSON.stringify({ agent: 'claude', minConfidence: 7, writeTrackedFiles: true });
+  it('a config that is not JSON is kept as config.json.bad-<ts> before falling back to defaults', () => {
+    const bad = '{ "agent": "claude", ';
     writeFileSync(join(home, 'config.json'), bad);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(loadConfig()).toEqual(defaultConfig());
+    expect(readConfig()).toEqual({ config: defaultConfig(), problem: ['config.json'] });
     const copies = readdirSync(home).filter((f) => f.startsWith('config.json.bad-'));
     expect(copies).toHaveLength(1);
     expect(readFileSync(join(home, copies[0]), 'utf8')).toBe(bad);
     expect(warn).toHaveBeenCalled();
+  });
+
+  it('one invalid setting goes back to its default alone, is named, and the file is kept', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const file = { agent: 'codex', inboxExpiryDays: 9999, monthlyBudgetUsd: 5, agents: { codex: { learn: 'no', rules: false }, gemini: 3 }, agentWritten: { skip: false, markers: ['ok', 7] } };
+    writeFileSync(join(home, 'config.json'), JSON.stringify(file));
+    const { config, problem } = readConfig();
+    expect(problem.sort()).toEqual(['agentWritten.markers', 'agents.codex.learn', 'agents.gemini', 'inboxExpiryDays']);
+    expect(config).toMatchObject({ agent: 'codex', inboxExpiryDays: 30, monthlyBudgetUsd: 5 });
+    // Codex still gets no rules: only what could not be read is a default.
+    expect(config.agents.codex).toEqual({ learn: true, rules: false });
+    expect(config.agents.gemini).toEqual({ learn: true, rules: true });
+    expect(config.agentWritten).toEqual({ ...defaultConfig().agentWritten, skip: false });
+    expect(readdirSync(home).filter((f) => f.startsWith('config.json.bad-'))).toHaveLength(1);
+    expect(warn).toHaveBeenCalledOnce();
+    writeFileSync(join(home, 'config.json'), '[]');
+    expect(readConfig()).toEqual({ config: defaultConfig(), problem: ['config.json'] });
   });
 
   it('an old daily limit of learning runs becomes the most frequent schedule within it, and is dropped', () => {

@@ -7,13 +7,14 @@
  */
 import { randomUUID } from 'node:crypto';
 import { getSetting, setSetting, type Db } from '../db.js';
-import { runAgent, type Learner } from '../runner/run.js';
+import { runAgent, type Learner, type RunError } from '../runner/run.js';
 import { parseJson, type Runner } from '../runner/ask.js';
 import { FALLBACK, playbookDefs, type PlaybookDef } from '../playbooks/registry.js';
 import type { DomainId, Rule } from '../types.js';
 import { learnedPending } from './extract.js';
 import { containsSecret } from '../redact.js';
 import { defaultSay, extraLine, line, type Say } from './prompts.js';
+import { clearPass, failedPass, resting } from './rest.js';
 
 /** A theme needs this many rules to be worth its own playbook. */
 export const MIN_THEME = 4;
@@ -29,6 +30,7 @@ const SEEN = 'playbook-suggest:seen';
 /** The next look reads every rule as new (Settings → Prompts, after an edit); it stays a later look, not the first. */
 export function playbooksAgain(db: Db): void {
   if (getSetting(db, SEEN) !== undefined) setSetting(db, SEEN, '[]');
+  clearPass(db, SEEN);
 }
 
 type SuggestedItem = { kind: 'candidate' | 'rule'; id: string };
@@ -129,22 +131,30 @@ export async function suggestPlaybooks(
   const fresh = items.filter((x) => !seen.has(x.ref.id)).length;
   if (items.length < MIN_THEME || fresh < Math.min(NEW_ENOUGH, items.length)) return { suggested: 0 };
 
+  const at = opts.now ?? new Date();
+  const of = [agent, opts.model ?? '', ...items.map((x) => x.ref.id)];
+  if (resting(db, SEEN, of, at)) return { suggested: 0 };
+  const failed = (kind: RunError, message: string) => {
+    failedPass(db, SEEN, of, at, kind);
+    return { suggested: 0, error: `${kind}: ${message}` };
+  };
+
   const rejectedTitles = () => suggestions(db).filter((s) => s.status === 'rejected').map((s) => s.title);
   const res = await run({ agent, prompt: buildSuggestPrompt(playbookDefs(db), items, rejectedTitles(), max, opts.say ?? defaultSay), model: opts.model, jsonSchema: SUGGEST_SCHEMA });
-  if (!res.ok) return { suggested: 0, error: `${res.error}: ${res.message}` };
+  if (!res.ok) return failed(res.error, res.message);
   let list: unknown;
   try {
     list = (parseJson(res.text, 'suggestions') as { suggestions?: unknown })?.suggestions;
   } catch {
-    return { suggested: 0, error: 'bad-output: not JSON' };
+    return failed('bad-output', 'not JSON');
   }
-  if (!Array.isArray(list)) return { suggested: 0, error: 'bad-output: missing suggestions' };
+  if (!Array.isArray(list)) return failed('bad-output', 'missing suggestions');
 
   // Read again after the model call: the user may have decided a suggestion or added a playbook meanwhile.
   const all = suggestions(db);
   const byLabel = new Map(items.map((x) => [x.label, x]));
   const taken = new Set([...playbookDefs(db).map((p) => p.title.toLowerCase()), ...rejectedTitles().map((t) => t.toLowerCase())]);
-  const now = (opts.now ?? new Date()).toISOString();
+  const now = at.toISOString();
   const out: PlaybookSuggestion[] = [];
   for (const s of list.slice(0, max) as { title?: unknown; covers?: unknown; when?: unknown; items?: unknown }[]) {
     if (typeof s?.title !== 'string' || !Array.isArray(s.items)) continue;
@@ -162,5 +172,6 @@ export async function suggestPlaybooks(
   // A new look replaces the open suggestions (their rules were looked at again); decided ones are kept.
   saveSuggestions(db, [...all.filter((s) => s.status !== 'pending'), ...out]);
   setSetting(db, SEEN, JSON.stringify(items.map((x) => x.ref.id)));
+  clearPass(db, SEEN);
   return { suggested: out.length };
 }

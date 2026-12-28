@@ -71,7 +71,8 @@ export interface Usage {
 /** `unavailable`: the agent could not reach its provider (offline, DNS, refused) or the provider is down or overloaded. */
 /** `budget`: this month's learning budget (config monthlyBudgetUsd) is used up; the call was never made. */
 export type RunError = 'not-installed' | 'not-logged-in' | 'quota' | 'unavailable' | 'timeout' | 'cancelled' | 'bad-output' | 'failed' | 'budget';
-export type RunResult = { ok: true; text: string; usage: Usage } | { ok: false; error: RunError; message: string };
+/** A failed call has `usage` when the agent says what it used: it was paid for all the same. */
+export type RunResult = { ok: true; text: string; usage: Usage } | { ok: false; error: RunError; message: string; usage?: Usage };
 
 export const DENIED_COMMANDS = [
   'git commit', 'git push', 'git merge', 'git rebase', 'git reset', 'git checkout',
@@ -97,8 +98,12 @@ function jlmSecretReadDeny(home: string = jlmHome()): string[] {
 // calls. Verified live (claude 2.1.331): still authenticates.
 const SETTING_SOURCES = '';
 
-const QUOTA = /usage limit|rate limit|rate_limit|quota|429|too many requests|hit your .*limit/i;
-const AUTH = /not logged in|please run \/?login|invalid api key|authentication|unauthorized|401|codex login|set an auth method/i;
+// The wording of Claude Code 2.1.358 included ("You've reached your Fable limit for this week", "Your org is out of
+// usage", "Failed to authenticate: OAuth token revoked"). Status codes only as whole numbers: 214290 tokens is no 429.
+const QUOTA =
+  /usage limit|rate[ _-]?limit|spend limit|quota|\b429\b|too many requests|(?:hit|reached) your [^.:]{0,60}\blimit|out of (?:extra )?usage|usage credits|credit balance/i;
+const AUTH =
+  /not logged in|run \/?login|\b(?:log|sign) ?in again|(?:login|session) expired|token (?:has )?(?:been )?(?:expired|revoked)|failed to authenticate|invalid api key|authentication|unauthorized|\b401\b|codex login|set an auth method/i;
 /** No network, or the provider is down or overloaded: every call fails the same way until it comes back. */
 const UNAVAILABLE =
   /ECONNREFUSED|ENOTFOUND|ECONNRESET|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ENETDOWN|socket hang up|fetch failed|connection error|network error|unable to connect|could not resolve host|overloaded|service unavailable|bad gateway|gateway timeout|internal server error|\b(?:500|502|503|504|529)\b/i;
@@ -150,6 +155,9 @@ function parseClaude(r: { code: number; stdout: string; stderr: string }): RunRe
   let out: {
     is_error?: boolean;
     result?: string;
+    /** Why it failed, when there is no `result`: the messages, and a code such as error_max_structured_output_retries. */
+    errors?: unknown;
+    subtype?: string;
     api_error_status?: number | null;
     total_cost_usd?: number;
     usage?: { input_tokens?: number; output_tokens?: number };
@@ -162,32 +170,30 @@ function parseClaude(r: { code: number; stdout: string; stderr: string }): RunRe
     if (r.code !== 0) return { ok: false, error: classify(r.stderr + r.stdout), message: (r.stderr || r.stdout).trim().slice(0, 500) };
     return { ok: false, error: 'bad-output', message: 'claude did not return JSON' };
   }
+  const usage: Usage = {
+    inputTokens: out.usage?.input_tokens,
+    outputTokens: out.usage?.output_tokens,
+    costUsd: out.total_cost_usd,
+    ...(out.modelUsage && typeof out.modelUsage === 'object'
+      ? {
+          byModel: Object.fromEntries(
+            Object.entries(out.modelUsage).map(([m, u]) => [
+              m,
+              { inputTokens: u?.inputTokens, outputTokens: u?.outputTokens, cacheReadTokens: u?.cacheReadInputTokens, cacheWriteTokens: u?.cacheCreationInputTokens, costUsd: u?.costUSD },
+            ]),
+          ),
+        }
+      : {}),
+  };
   if (out.is_error || r.code !== 0) {
-    const msg = String(out.result ?? r.stderr ?? 'claude failed');
+    const errors = Array.isArray(out.errors) ? out.errors.filter((e) => typeof e === 'string').join('; ') : '';
+    const msg = String(out.result || errors || r.stderr.trim() || (out.subtype !== 'success' && out.subtype) || 'claude failed');
     const status = out.api_error_status ?? 0;
     const err = status === 429 ? 'quota' : status >= 500 ? 'unavailable' : classify(msg + ' ' + r.stderr);
-    return { ok: false, error: err, message: msg.slice(0, 500) };
+    return { ok: false, error: err, message: msg.slice(0, 500), usage };
   }
   const text = out.structured_output !== undefined ? JSON.stringify(out.structured_output) : String(out.result ?? '');
-  return {
-    ok: true,
-    text,
-    usage: {
-      inputTokens: out.usage?.input_tokens,
-      outputTokens: out.usage?.output_tokens,
-      costUsd: out.total_cost_usd,
-      ...(out.modelUsage && typeof out.modelUsage === 'object'
-        ? {
-            byModel: Object.fromEntries(
-              Object.entries(out.modelUsage).map(([m, u]) => [
-                m,
-                { inputTokens: u?.inputTokens, outputTokens: u?.outputTokens, cacheReadTokens: u?.cacheReadInputTokens, cacheWriteTokens: u?.cacheCreationInputTokens, costUsd: u?.costUSD },
-              ]),
-            ),
-          }
-        : {}),
-    },
-  };
+  return { ok: true, text, usage };
 }
 
 async function runCodex(req: RunRequest): Promise<RunResult> {
@@ -225,9 +231,9 @@ async function runCodex(req: RunRequest): Promise<RunResult> {
     }
     if (errors.length || r.code !== 0) {
       const msg = (errors.join('; ') || r.stderr || 'codex failed').trim();
-      return { ok: false, error: classify(msg + ' ' + r.stderr), message: msg.slice(0, 500) };
+      return { ok: false, error: classify(msg + ' ' + r.stderr), message: msg.slice(0, 500), usage };
     }
-    if (text === undefined) return { ok: false, error: 'bad-output', message: 'codex returned no agent message' };
+    if (text === undefined) return { ok: false, error: 'bad-output', message: 'codex returned no agent message', usage };
     return { ok: true, text, usage };
   } finally {
     if (schemaDir) rmSync(schemaDir, { recursive: true, force: true });

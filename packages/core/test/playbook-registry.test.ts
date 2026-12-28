@@ -120,6 +120,17 @@ describe('suggested playbooks', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('rests after answers it cannot read, and looks again once there is something else to look at', async () => {
+    for (const t of desktop) cand(t, 'workstyle');
+    let asked = 0;
+    const junk = async (): Promise<RunResult> => (asked++, { ok: true, text: 'no', usage: {} });
+    for (let i = 0; i < 4; i++) await suggestPlaybooks(db, 'claude', junk);
+    expect(asked).toBe(2);
+    cand('Notarize every build', 'workstyle');
+    await suggestPlaybooks(db, 'claude', junk);
+    expect(asked).toBe(3);
+  });
+
   it('a suggestion needs enough real items and a new name; accepting moves the rules in', async () => {
     const ids = desktop.map((t) => cand(t, 'workstyle'));
     const member = cand('Sign with the Apple identity', 'workstyle', { relatedTo: ids[0] });

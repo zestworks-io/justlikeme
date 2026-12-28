@@ -1,6 +1,7 @@
 /** Evidence rows: reading them (quotes, estimates) and recording the user's rule edits as evidence. */
 import { randomUUID } from 'node:crypto';
 import { tx, type Db } from './db.js';
+import type { EvidenceBatch } from './distill/batch.js';
 import { pruneCandidates } from './distill/extract.js';
 import { redact } from './redact.js';
 import type { Evidence } from './types.js';
@@ -63,6 +64,26 @@ export function getEvidence(db: Db, ids: string[]): EvidenceRow[] {
   if (!ids.length) return [];
   const q = `SELECT id, kind, text, project, ts, ref, session_id AS sessionId, context FROM evidence WHERE id IN (${ids.map(() => '?').join(',')})`;
   return db.prepare(q).all(...ids) as unknown as EvidenceRow[];
+}
+
+/**
+ * A batch without the messages forgotten since it was made (their project or session was left out, say). When the
+ * first of the messages that say the same goes, the next one is sent in its place.
+ */
+export function stillThere(db: Db, b: EvidenceBatch): EvidenceBatch {
+  const alive = new Set(getEvidence(db, b.evidence.map((e) => e.id)).map((e) => e.id));
+  if (b.evidence.every((e) => alive.has(e.id))) return b;
+  const kept = <T>(m: Record<string, T> | undefined) => m && Object.fromEntries(Object.entries(m).filter(([id]) => alive.has(id)));
+  /** The message sent for each one that repeats another: the first of them that is left. */
+  const first = new Map<string, string>();
+  const dupOf: Record<string, string> = {};
+  const evidence = b.evidence.filter((e) => alive.has(e.id));
+  for (const { id } of evidence) {
+    const said = b.dupOf?.[id] ?? id;
+    if (first.has(said)) dupOf[id] = first.get(said)!;
+    else first.set(said, id);
+  }
+  return { evidence, context: kept(b.context)!, dupOf, ...(b.pasted ? { pasted: kept(b.pasted) } : {}), ...(b.files ? { files: kept(b.files) } : {}) };
 }
 
 export function estimate(db: Db, since: string): { sessions: number; prompts: number; chars: number } {

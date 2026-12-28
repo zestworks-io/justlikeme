@@ -7,7 +7,7 @@ useTempHome('jlm-runlist-');
 let db: Db;
 
 const put = (r: Partial<RunRecord> & { id: string; task: string; startedAt: string; status: RunRecord['status'] }) =>
-  db.prepare('INSERT INTO runs (id, task, started_at, status, record) VALUES (?, ?, ?, ?, ?)').run(r.id, r.task, r.startedAt, r.status, JSON.stringify({ playbookVersions: {}, ...r }));
+  db.prepare('INSERT INTO runs (id, task, started_at, status, record) VALUES (?, ?, ?, ?, ?)').run(r.id, r.task, r.startedAt, r.status, JSON.stringify(r));
 
 beforeEach(() => {
   db = openDb(':memory:');

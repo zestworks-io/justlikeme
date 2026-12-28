@@ -118,7 +118,7 @@ for (const [hours, minutes, tokens, rest] of RUNS) {
   const start = Date.now() - hours * 3_600_000;
   const startedAt = new Date(start).toISOString();
   const used = { calls: 3, inputTokens: Math.round(tokens * 0.93), outputTokens: Math.round(tokens * 0.07) };
-  const record = { id: `demo-run-${hours}`, task: 'learn', startedAt, endedAt: new Date(start + minutes * 60_000).toISOString(), status: 'done', agent: 'claude', playbookVersions: {}, agentCalled: true, ...(tokens ? { modelUsage: { ...used, byModel: { 'claude-haiku-5-5': used } } } : {}), ...rest };
+  const record = { id: `demo-run-${hours}`, task: 'learn', startedAt, endedAt: new Date(start + minutes * 60_000).toISOString(), status: 'done', agent: 'claude', agentCalled: true, ...(tokens ? { modelUsage: { ...used, byModel: { 'claude-haiku-5-5': used } } } : {}), ...rest };
   db.prepare('INSERT INTO runs (id, task, started_at, status, record) VALUES (?, ?, ?, ?, ?)').run(record.id, record.task, startedAt, record.status, JSON.stringify(record));
 }
 for (const [id, domain, type, scope, text] of RULES) store.upsert({ id, domain, type: type as never, scope: scope as never, text, evidenceIds: [], confidence: 0.85, updatedAt: day(10) });

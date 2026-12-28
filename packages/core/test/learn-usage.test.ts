@@ -6,6 +6,7 @@ import { PlaybookStore } from '../src/playbooks/store.js';
 import { Core } from '../src/core.js';
 import { defaultConfig } from '../src/config.js';
 import { meter } from '../src/runner/meter.js';
+import { NEXT_STEP } from '../src/runner/problem.js';
 import { listRuns } from '../src/runs.js';
 import type { RunRequest, RunResult } from '../src/runner/run.js';
 import { useTempHome } from './helpers/home.js';
@@ -50,6 +51,12 @@ describe('meter', () => {
     expect(u.costUsd).toBeCloseTo(0.02);
     expect(u.byModel['claude-sonnet-5-5']).toMatchObject({ calls: 2, inputTokens: 2000, outputTokens: 400, cacheReadTokens: 600, cacheWriteTokens: 100 });
     expect(u.byModel['claude-haiku-5-5']).toMatchObject({ calls: 2, inputTokens: 80, outputTokens: 20 });
+  });
+
+  it('adds what a failed call cost, so it counts toward the budget', async () => {
+    const m = meter(async () => ({ ok: false, error: 'failed', message: 'x', usage: { inputTokens: 7, outputTokens: 2, costUsd: 0.42 } }));
+    await m.run({ agent: 'claude', prompt: 'a', model: 'sonnet' } as RunRequest);
+    expect(m.usage()).toMatchObject({ calls: 1, inputTokens: 7, costUsd: 0.42, byModel: { sonnet: { calls: 1, outputTokens: 2 } } });
   });
 
   it('files an agent without per-model figures under the requested model, and counts a failed call', async () => {
@@ -116,10 +123,25 @@ describe('rebuild refused', () => {
     db.prepare(
       `INSERT INTO candidates (id, domain, type, scope, text, evidence_ids, confidence, status, created_at, updated_at) VALUES ('p', 'release', 'rule', 'global', 'pending one', '[]', 0.5, 'pending', 't', 't')`,
     ).run();
-    c.scheduler.pause('learn', 'quota: limit hit');
+    c.scheduler.setPaused('learn', true);
     db.prepare("UPDATE evidence SET distilled_at = 'x'").run();
     expect(await c.rebuildLearning()).toEqual({ ok: false, reason: 'paused' });
     expect(db.prepare("SELECT id FROM candidates WHERE status = 'pending'").all()).toEqual([{ id: 'p' }]);
     expect(db.prepare('SELECT COUNT(*) AS n FROM evidence WHERE distilled_at IS NULL').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('a failed learning run as the app shows it', () => {
+  it('says what to do next, in the list and opened, and keeps the error as it was', async () => {
+    const c = core(async () => ({ ok: false, error: 'not-logged-in', message: 'Please run /login' }));
+    c.markOnboarded();
+    await c.scan();
+    await c.distill();
+    const problem = { kind: 'not-logged-in', message: 'Please run /login', next: NEXT_STEP['not-logged-in'] };
+    const [run] = c.runs(1);
+    expect(run).toMatchObject({ status: 'failed', error: 'not-logged-in: Please run /login', problem });
+    expect(c.getRun(run!.id)).toMatchObject({ problem });
+    // It is worked out when shown, so runs from before have it too: nothing more is stored.
+    expect(listRuns(db, 1)[0]).not.toHaveProperty('problem');
   });
 });

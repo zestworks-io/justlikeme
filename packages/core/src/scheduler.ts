@@ -3,23 +3,51 @@ import { CronExpressionParser } from 'cron-parser';
 import type { RunRecord } from './runs.js';
 
 const GAP_MS = 2 * 60_000;
+/** How long a job waits after its agent's usage limit: it runs again at its first scheduled time after this. */
+const LIMIT_WAIT_MS = 5 * 3_600_000;
+
+/** A run hit the agent's usage limit, at `at`. Kept until a run gets through, so a second hit in a row says nothing new. */
+export interface Limit {
+  reason: string;
+  at: string;
+  /** The user asked to go on before the wait was over. */
+  over?: true;
+}
+
+/** What a job does. `scheduled`: its time came, rather than someone asking for it. */
+type Work = (o: { scheduled: boolean }) => Promise<RunRecord>;
 
 interface Job {
   name: string;
   cron: string;
-  fn: () => Promise<RunRecord>;
+  fn: Work;
+  /** Turned off by the user. */
   paused: boolean;
-  pauseReason?: string;
+  limit?: Limit;
   running: boolean;
   lastRunAt?: string;
 }
 
-type Notification = { kind: 'paused'; job: string; reason: string } | { kind: 'run'; job: string; run: RunRecord };
+type Notification = { kind: 'paused'; job: string; reason: string; until?: string } | { kind: 'run'; job: string; run: RunRecord };
+
+export interface JobStatus {
+  name: string;
+  cron: string;
+  paused: boolean;
+  pauseReason?: string;
+  /** When a pause for a usage limit ends by itself; one of the user's own has none. */
+  pausedUntil?: string;
+  running: boolean;
+  lastRunAt?: string;
+  next?: string;
+}
+
+/** The daemon's log: nothing else says so when a job throws. */
+const warn = (what: string, e: unknown) => console.warn(`${what} failed: ${(e as Error).message}`);
 
 export class Scheduler extends EventEmitter {
   private jobs = new Map<string, Job>();
   private lastTick: Date;
-  private timer?: NodeJS.Timeout;
 
   constructor(
     private clock: () => Date,
@@ -28,6 +56,8 @@ export class Scheduler extends EventEmitter {
       lastTick?: Date;
       /** Called with the new lastTick before a tick runs its due jobs (to persist it: a quit mid-job must not rerun it). */
       onAdvance?: (at: Date) => void;
+      /** Called when a job's usage limit starts, changes or is over (to persist it: `add` takes it back). */
+      onLimit?: (job: string, limit: Limit | undefined) => void;
     },
   ) {
     super();
@@ -38,79 +68,94 @@ export class Scheduler extends EventEmitter {
     Object.assign(this.opts, opts);
   }
 
-  add(name: string, cron: string, fn: () => Promise<RunRecord>): void {
+  /** Adds a job (`limit`: as saved by onLimit), or changes when one runs: what it is doing right now goes on. */
+  add(name: string, cron: string, fn: Work, limit?: Limit): void {
     CronExpressionParser.parse(cron); // validate
-    const prev = this.jobs.get(name);
-    this.jobs.set(name, { name, cron, fn, paused: prev?.paused ?? false, pauseReason: prev?.pauseReason, running: false, lastRunAt: prev?.lastRunAt });
-  }
-
-  remove(name: string): void {
-    this.jobs.delete(name);
-  }
-
-  pause(name: string, reason: string): void {
     const j = this.jobs.get(name);
-    if (!j) return;
-    j.paused = true;
-    j.pauseReason = reason;
-    this.emit('notify', { kind: 'paused', job: name, reason } satisfies Notification);
+    if (j) Object.assign(j, { cron, fn });
+    else this.jobs.set(name, { name, cron, fn, paused: false, limit, running: false });
   }
 
-  /** Resumes a job; emits 'resumed'. */
+  /** The user turns a job off or on. */
+  setPaused(name: string, paused: boolean): void {
+    const j = this.jobs.get(name);
+    if (j) j.paused = paused;
+  }
+
+  /** The user wants the job to go on: it is on, and no longer waits for a usage limit. */
   resume(name: string): void {
+    this.setPaused(name, false);
     const j = this.jobs.get(name);
-    if (j) {
-      j.paused = false;
-      j.pauseReason = undefined;
-    }
-    this.emit('resumed', name);
+    if (j?.limit) this.setLimit(j, { ...j.limit, over: true });
   }
 
-  status(): { name: string; cron: string; paused: boolean; pauseReason?: string; running: boolean; lastRunAt?: string; next?: string }[] {
+  private setLimit(j: Job, limit: Limit | undefined): void {
+    j.limit = limit;
+    this.opts.onLimit?.(j.name, limit);
+  }
+
+  /** The scheduled time a pause for a usage limit ends at, or undefined when the job is not waiting for one. */
+  private limitedUntil(j: Job): Date | undefined {
+    if (!j.limit || j.limit.over) return undefined;
+    const waited = Date.parse(j.limit.at) + LIMIT_WAIT_MS;
+    const until = CronExpressionParser.parse(j.cron, { currentDate: new Date(waited - 1) }).next().toDate();
+    return until > this.clock() ? until : undefined;
+  }
+
+  status(): JobStatus[] {
     const now = this.clock();
-    return [...this.jobs.values()].map((j) => ({
-      name: j.name,
-      cron: j.cron,
-      paused: j.paused,
-      pauseReason: j.pauseReason,
-      running: j.running,
-      lastRunAt: j.lastRunAt,
-      next: CronExpressionParser.parse(j.cron, { currentDate: now }).next().toDate().toISOString(),
-    }));
+    return [...this.jobs.values()].map((j) => {
+      const until = j.paused ? undefined : this.limitedUntil(j);
+      return {
+        name: j.name,
+        cron: j.cron,
+        paused: j.paused || !!until,
+        pauseReason: j.paused ? 'paused by user' : until && j.limit?.reason,
+        ...(until ? { pausedUntil: until.toISOString() } : {}),
+        running: j.running,
+        lastRunAt: j.lastRunAt,
+        next: (until ?? CronExpressionParser.parse(j.cron, { currentDate: now }).next().toDate()).toISOString(),
+      };
+    });
   }
 
-  get lastTickAt(): Date {
-    return this.lastTick;
-  }
-
-  private async execute(j: Job): Promise<RunRecord> {
+  private async execute(j: Job, scheduled: boolean): Promise<RunRecord> {
     const now = this.clock();
     j.running = true;
     try {
-      const run = await j.fn();
+      const run = await j.fn({ scheduled });
       j.lastRunAt = now.toISOString();
       this.emit('notify', { kind: 'run', job: j.name, run } satisfies Notification);
-      if (run.error?.startsWith('quota')) this.pause(j.name, run.error);
+      if (run.error?.startsWith('quota')) this.hitLimit(j, run.error);
+      else if (j.limit && run.agentCalled && !run.error) this.setLimit(j, undefined);
       return run;
     } finally {
       j.running = false;
     }
   }
 
-  /** Why runNow would refuse the job right now, or undefined when it would run it. */
+  private hitLimit(j: Job, reason: string): void {
+    const again = !!j.limit;
+    this.setLimit(j, { reason, at: this.clock().toISOString() });
+    // Told once: not when it tried again and the limit still stands, nor when the user turned the job off meanwhile.
+    if (again || j.paused) return;
+    this.emit('notify', { kind: 'paused', job: j.name, reason, until: this.limitedUntil(j)?.toISOString() } satisfies Notification);
+  }
+
+  /** Why the job does not run by itself right now, or undefined when it would. */
   blocked(name: string): 'unknown' | 'paused' | 'running' | undefined {
     const j = this.jobs.get(name);
     if (!j) return 'unknown';
-    if (j.paused) return 'paused';
+    if (j.paused || this.limitedUntil(j)) return 'paused';
     if (j.running) return 'running';
     return undefined;
   }
 
-  /** Manual trigger from the UI/CLI. */
+  /** Manual trigger from the UI/CLI. One waiting for a usage limit is tried all the same: the limit may be over. */
   async runNow(name: string): Promise<{ ok: true; run: RunRecord } | { ok: false; reason: 'unknown' | 'paused' | 'running' }> {
-    const reason = this.blocked(name);
-    if (reason) return { ok: false, reason };
-    return { ok: true, run: await this.execute(this.jobs.get(name)!) };
+    const j = this.jobs.get(name);
+    if (!j || j.paused || j.running) return { ok: false, reason: !j ? 'unknown' : j.paused ? 'paused' : 'running' };
+    return { ok: true, run: await this.execute(j, false) };
   }
 
   async tick(): Promise<void> {
@@ -120,30 +165,19 @@ export class Scheduler extends EventEmitter {
     try {
       this.opts.onAdvance?.(now);
     } catch (e) {
-      this.emit('error-run', { job: 'tick', error: (e as Error).message });
+      warn('saving when jobs last ran', e);
     }
     const slept = now.getTime() - last.getTime() > GAP_MS;
     for (const j of this.jobs.values()) {
       const prev = CronExpressionParser.parse(j.cron, { currentDate: new Date(now.getTime() + 1) }).prev().toDate();
       if (prev <= last) continue; // nothing scheduled since the last tick
       if (slept && !this.opts.catchUp && now.getTime() - prev.getTime() > GAP_MS) continue;
-      if (j.paused || j.running) continue;
+      if (this.blocked(j.name)) continue;
       try {
-        await this.execute(j);
+        await this.execute(j, true);
       } catch (e) {
-        this.emit('error-run', { job: j.name, error: (e as Error).message });
+        warn(`job ${j.name}`, e);
       }
     }
-  }
-
-  start(intervalMs = 60_000): void {
-    this.stop();
-    this.timer = setInterval(() => void this.tick(), intervalMs);
-    this.timer.unref?.();
-  }
-
-  stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
   }
 }

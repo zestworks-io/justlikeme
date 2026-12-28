@@ -31,7 +31,7 @@ function add(into: ModelUsage, t: ModelTokens): void {
 /** The name a call is filed under when the agent does not say which model answered. */
 const requested = (req: RunRequest) => req.model || `${req.agent} default`;
 
-/** Wraps a runner; `usage()` is the total so far. A failed call counts as a call with no tokens. */
+/** Wraps a runner; `usage()` is the total so far. A failed call counts too, with what the agent says it used, if anything. */
 export function meter(run: Runner): { run: Runner; usage: () => RunUsage } {
   const total: RunUsage = { ...empty(), byModel: {} };
   const model = (name: string) => (total.byModel[name] ??= empty());
@@ -39,11 +39,8 @@ export function meter(run: Runner): { run: Runner; usage: () => RunUsage } {
     run: async (req) => {
       const r = await run(req);
       total.calls++;
-      if (!r.ok) {
-        model(requested(req)).calls++;
-        return r;
-      }
-      const by = r.usage.byModel && Object.keys(r.usage.byModel).length ? r.usage.byModel : { [requested(req)]: r.usage };
+      const used = r.usage ?? {};
+      const by = used.byModel && Object.keys(used.byModel).length ? used.byModel : { [requested(req)]: used };
       for (const [name, t] of Object.entries(by)) {
         const m = model(name);
         m.calls++;
@@ -51,7 +48,7 @@ export function meter(run: Runner): { run: Runner; usage: () => RunUsage } {
         add(total, { ...t, costUsd: undefined });
       }
       // The call's total cost (when given) is the cost; per-model costs only break it down.
-      const cost = r.usage.costUsd ?? Object.values(by).reduce<number | undefined>((s, t) => (t.costUsd === undefined ? s : (s ?? 0) + t.costUsd), undefined);
+      const cost = used.costUsd ?? Object.values(by).reduce<number | undefined>((s, t) => (t.costUsd === undefined ? s : (s ?? 0) + t.costUsd), undefined);
       if (cost !== undefined) total.costUsd = (total.costUsd ?? 0) + cost;
       return r;
     },
