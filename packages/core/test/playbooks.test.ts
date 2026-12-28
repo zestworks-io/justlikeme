@@ -101,13 +101,6 @@ describe('PlaybookStore', () => {
     expect(store.list('release').some((r) => r.id === 'r4')).toBe(false);
     expect(readFileSync(join(dir, 'release.md'), 'utf8')).not.toContain('jlm:r4');
   });
-
-  it('version changes when the file changes', () => {
-    const v1 = store.version('release');
-    store.upsert({ ...RULES[0], text: 'changed' });
-    expect(store.version('release')).not.toBe(v1);
-    expect(store.version('design')).toBe('none');
-  });
 });
 
 describe('review fixes: playbook content is never lost or corrupted', () => {

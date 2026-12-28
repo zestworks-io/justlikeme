@@ -30,9 +30,21 @@ export interface ParsedPlaybook {
 /** Longest rule text, in characters. */
 export const RULE_MAX = 4000;
 
-// `paths=` takes everything up to the end, so a hand-edited pattern with a space never leaks into the scope.
-// An exported file (transfer.ts) has the same comment without the id: `<!-- jlm scope=global -->`.
-const ID_COMMENT = /\s*<!-- jlm(?::(\S+))? scope=(.+?)(?: paths=(.*?))? -->\s*$/;
+/**
+ * A rule line without the comment renderPlaybook ends it with, and what that says: `<!-- jlm:<id> scope=… paths=… -->`,
+ * or without the id in an exported file (transfer.ts). `paths=` takes everything up to the end, so a hand-edited pattern
+ * with a space never leaks into the scope. Read from the end in single steps, never by one regex over the line: a file
+ * someone sends can repeat the comment's start thousands of times.
+ */
+function splitComment(line: string): { text: string; id: string; scope: string; paths?: string } | null {
+  const l = line.trimEnd();
+  const at = l.lastIndexOf('<!-- jlm');
+  if (at < 0 || !l.endsWith(' -->')) return null;
+  const m = /^(?::(\S+))? scope=(.+)$/.exec(l.slice(at + '<!-- jlm'.length, -' -->'.length));
+  if (!m) return null;
+  const p = m[2]!.indexOf(' paths=', 1);
+  return { text: l.slice(0, at).trimEnd(), id: m[1] ?? '', scope: p < 0 ? m[2]! : m[2]!.slice(0, p), ...(p < 0 ? {} : { paths: m[2]!.slice(p + ' paths='.length) }) };
+}
 const ITEM = /^(?:[-*]|\d+\.)\s+(.*)$/;
 
 /** The `key: value` lines at the top of a playbook file, and the line the rest starts at. Only counts when it is closed; otherwise the lines are ordinary text. */
@@ -85,10 +97,10 @@ export function parsePlaybook(md: string): ParsedPlaybook {
 
   for (; i < lines.length; i++) {
     const line = lines[i];
-    const h2 = inFence ? null : line.match(/^##\s+(.+?)\s*$/);
+    const h2 = !inFence && /^##\s+\S/.test(line) ? line.slice(2).trim() : null;
     if (h2) {
       flush();
-      const t = SECTION_BY_TITLE.get(h2[1].toLowerCase());
+      const t = SECTION_BY_TITLE.get(h2.toLowerCase());
       section = t ?? 'unknown';
       if (section === 'unknown') passthrough.push(line);
       continue;
@@ -129,16 +141,16 @@ export function parsePlaybook(md: string): ParsedPlaybook {
       let id = '';
       let scope: Scope = 'global';
       let paths: string[] | undefined;
-      const c = text.match(ID_COMMENT);
+      const c = splitComment(text);
       if (c) {
-        id = c[1] ?? '';
-        if (SCOPE_RE.test(c[2].trim())) scope = c[2].trim() as Scope;
+        id = c.id;
+        if (SCOPE_RE.test(c.scope.trim())) scope = c.scope.trim() as Scope;
         else currentUnclear = true;
         // A pattern that is not valid (hand-edited) is read as no limit: the rule is kept.
-        const ps = c[3]?.split(',');
+        const ps = c.paths?.split(',');
         if (validPaths(ps)) paths = normalizePaths(ps);
         else if (ps) currentUnclear = true;
-        text = text.replace(ID_COMMENT, '');
+        text = c.text;
       }
       current = { id, domain, type: section, scope, text, updatedAt: '', ...(paths ? { paths } : {}) };
       continue;

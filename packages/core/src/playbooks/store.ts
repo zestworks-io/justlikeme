@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tx, type Db } from '../db.js';
@@ -280,12 +280,5 @@ export class PlaybookStore {
       this.write(domain, { ...pb, rules: [...pb.rules.filter((r) => r.type !== type), ...next] });
     });
     return this.list(domain).filter((r) => r.type === type);
-  }
-
-  /** Short content hash of a domain file, recorded with each run. */
-  version(domain: DomainId): string {
-    const f = this.file(domain);
-    if (!existsSync(f)) return 'none';
-    return createHash('sha1').update(readFileSync(f)).digest('hex').slice(0, 12);
   }
 }

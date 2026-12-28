@@ -112,8 +112,31 @@ export interface ImportFile {
 /** What a file would add, or why it can't be imported. */
 export type CheckedFile = ImportResult | { error: string };
 
-/** Text a reader of the file would not see: HTML comments, invisible and direction-changing characters. */
-const HIDDEN = /<!--|[\u200B\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|[\u{E0000}-\u{E007F}]/u;
+/**
+ * Text a reader of the file would not see: HTML comments, characters shown as nothing (Unicode's Default_Ignorable:
+ * joiners, selectors, fillers, direction marks, tags) and control characters, which can hide text in a terminal.
+ */
+const HIDDEN = /<!--|\p{Default_Ignorable_Code_Point}|[^\P{Cc}\t\n]/u;
+/**
+ * Where such a character belongs to what is seen: in an emoji (its selector, a joined family, a keycap, the three flags
+ * made of tags), one joiner inside a word of a script written with them (Persian, Hindi…), and one direction mark
+ * beside right-to-left text.
+ */
+const JOINING = String.raw`[\p{Script=Arabic}\p{Script=Syriac}\p{Script=Nko}\p{Script=Mongolian}\p{Script=Devanagari}\p{Script=Bengali}\p{Script=Gurmukhi}\p{Script=Gujarati}\p{Script=Oriya}\p{Script=Tamil}\p{Script=Telugu}\p{Script=Kannada}\p{Script=Malayalam}\p{Script=Sinhala}\p{Script=Khmer}\p{Script=Myanmar}]`;
+const RTL = String.raw`[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]`;
+const PART_OF_TEXT = new RegExp(
+  [
+    String.raw`\u{1F3F4}\u{E0067}\u{E0062}(?:\u{E0065}\u{E006E}\u{E0067}|\u{E0073}\u{E0063}\u{E0074}|\u{E0077}\u{E006C}\u{E0073})\u{E007F}`,
+    String.raw`(?<=\p{Extended_Pictographic})[\uFE0E\uFE0F]`,
+    String.raw`(?<=[0-9#*])\uFE0F(?=\u20E3)`,
+    String.raw`(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D(?=\p{Extended_Pictographic})`,
+    String.raw`(?:(?<=${JOINING})[\u200C\u200D]|[\u200C\u200D](?=${JOINING}))(?!\p{Default_Ignorable_Code_Point})`,
+    String.raw`(?<=${RTL}[^\p{L}\p{Default_Ignorable_Code_Point}]{0,3})[\u200E\u200F\u061C](?!\p{Default_Ignorable_Code_Point})`,
+    String.raw`(?<!\p{Default_Ignorable_Code_Point})[\u200E\u200F\u061C](?=[^\p{L}\p{Default_Ignorable_Code_Point}]{0,3}${RTL})`,
+  ].join('|'),
+  'gu',
+);
+const hidesText = (s: string) => HIDDEN.test(s) && HIDDEN.test(s.replace(PART_OF_TEXT, ' '));
 const same = (text: string) => text.replace(/\s+/g, ' ').trim().toLowerCase();
 
 export function importPlaybook(db: Db, md: string, o: ImportOptions): ImportResult {
@@ -121,7 +144,7 @@ export function importPlaybook(db: Db, md: string, o: ImportOptions): ImportResu
   if (!head[MARK] || !head.title) throw new CoreError(400, 'not a playbook exported from JustLikeMe');
   if (head[MARK] !== VERSION) throw new CoreError(400, 'this file was exported by a newer version of JustLikeMe: upgrade, then import it again');
   // Its name and descriptions reach the agents too, once a rule in a new playbook is accepted.
-  if ([head.title, head.covers ?? '', head.when ?? ''].some((s) => HIDDEN.test(s))) throw new CoreError(400, 'this file hides text in its name or description');
+  if ([head.title, head.covers ?? '', head.when ?? ''].some(hidesText)) throw new CoreError(400, 'this file hides text in its name or description');
   const file = parsePlaybook(md);
   const unclear = new Set(file.unclear);
 
@@ -142,7 +165,7 @@ export function importPlaybook(db: Db, md: string, o: ImportOptions): ImportResu
       skipped.push({ text, why: known });
       continue;
     }
-    if (unclear.has(text) || !validScope(raw) || text.length > RULE_MAX || HIDDEN.test(text)) {
+    if (unclear.has(text) || !validScope(raw) || text.length > RULE_MAX || hidesText(text)) {
       skipped.push({ text: text.slice(0, RULE_MAX), why: 'unreadable' });
       continue;
     }
