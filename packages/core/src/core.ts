@@ -31,7 +31,7 @@ import { clearProjectCache, projectOf } from './projects.js';
 import { appliesTo, formatScope, normalizePaths, parseScope, redundantScope } from './playbooks/scope.js';
 import { hasAny, knownTraitsOf, refreshTraits, restoreTraits, savedTraits, traitsOf } from './traits.js';
 import { addExclusion, forgetAgentWritten, leftOutMatcher, leftOutRoots, removeExclusion, rereadAll, scan, type ScanResult } from './indexer.js';
-import { listSessions, type SessionPage, type SessionQuery } from './sessions.js';
+import { listSessions, sessionsByAgent, type SessionPage, type SessionQuery } from './sessions.js';
 import { FALLBACK, PROJECT_FIT, addPlaybook, deletable, dropPlaybook, isPlaybook, playbookDef, playbookDefs, updatePlaybook, type PlaybookDef, type PlaybookInput } from './playbooks/registry.js';
 import { playbooksAgain, playbooksTemplate, saveSuggestions, suggestPlaybooks, suggestions } from './distill/suggest.js';
 import * as health from './health.js';
@@ -1777,7 +1777,7 @@ export class Core extends EventEmitter {
   async agents(planned?: ApplyChange[], fresh = false) {
     // Detection from the last minute is reused (the status poll keeps it warm); after a fix it is asked afresh.
     const [detected, changes] = await Promise.all([this.detected(fresh), planned ?? this.applyPlan()]);
-    const rows = this.db.prepare('SELECT agent, COUNT(*) AS n, MAX(started_at) AS last FROM sessions GROUP BY agent').all() as { agent: string; n: number; last: string | null }[];
+    const rows = sessionsByAgent(this.db, resolveSince(this.config.scan.since, this.clock()));
     const written = managedTargets();
     const readers = { opencodeFallback: this.config.agents.opencode.claudeFallback };
     // Agents on that keep Claude Code's CLAUDE.md or skills written even with Claude Code's own switch off.

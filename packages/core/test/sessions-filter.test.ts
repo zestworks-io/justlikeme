@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openDb } from '../src/db.js';
-import { listSessions } from '../src/sessions.js';
+import { listSessions, sessionsByAgent } from '../src/sessions.js';
 
 describe('sessions: filter by several agents', () => {
   it('takes a comma-separated list of agents', () => {
@@ -79,6 +79,9 @@ describe('sessions: nothing to show', () => {
     expect(page.total).toBe(2);
     expect(page.projects.map((p) => p.project).sort()).toEqual(['/w/kept', '/w/new']);
     expect(page.agents).toEqual(['claude-code', 'codex']);
+    // The Agents page counts the same ones.
+    const byAgent = sessionsByAgent(db, '2026-10-30T00:00:00Z');
+    expect(byAgent.map((a) => [a.agent, a.n]).sort()).toEqual([['claude-code', 1], ['codex', 1]]);
     // Without a window, everything read is listed (as before).
     expect(listSessions(db).total).toBe(3);
   });

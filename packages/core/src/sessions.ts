@@ -105,10 +105,17 @@ export function groupProjects(folders: readonly { project: string; sessions: num
   return [...groups.values()].map(({ shownAt: _, ...g }) => g);
 }
 
+/** Sessions worth showing: inside the learning window (its start is the one parameter), or with something the user said saved. */
+const SHOWN = `(COALESCE(NULLIF(s.ended_at, ''), s.started_at, '') >= ? OR EXISTS (SELECT 1 FROM evidence e WHERE e.session_id = s.id))`;
+
+/** How many of each agent's sessions the Sessions page shows, and when the newest started (the Agents page). */
+export function sessionsByAgent(db: Db, since: string): { agent: string; n: number; last: string | null }[] {
+  return db.prepare(`SELECT s.agent, COUNT(*) AS n, MAX(s.started_at) AS last FROM sessions s WHERE ${SHOWN} GROUP BY s.agent`).all(since) as { agent: string; n: number; last: string | null }[];
+}
+
 export function listSessions(db: Db, query: SessionQuery = {}): SessionPage {
   const terms = searchTerms(query.q);
-  // Sessions worth showing: inside the learning window, or with something the user said saved.
-  const shownSql = query.since ? `(COALESCE(NULLIF(s.ended_at, ''), s.started_at, '') >= ? OR EXISTS (SELECT 1 FROM evidence e WHERE e.session_id = s.id))` : '';
+  const shownSql = query.since ? SHOWN : '';
   const shownArgs = query.since ? [query.since] : [];
   const where: string[] = shownSql ? [shownSql] : [];
   const args: (string | number)[] = [...shownArgs];
