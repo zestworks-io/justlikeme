@@ -1,17 +1,17 @@
 /**
  * `jlm uninstall`: takes out everything apply wrote (blocks, rule and project files, skill links, ignore lines), as
  * recorded in the apply manifests plus the current plan's targets, but only where JustLikeMe's markers are still there;
- * turns off opening at login; and deletes JustLikeMe's own folder unless asked to keep it.
+ * turns off opening at login; and deletes JustLikeMe's own folder unless asked to keep it, or a skill of the user's that
+ * Replace set aside is still in it.
  */
 import { existsSync, readdirSync, rmdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, parse, resolve } from 'node:path';
-import { writeFileAtomic } from '../fsutil.js';
-import { isInside, isSymlink, realOr } from '../fsutil.js';
+import { basename, join, parse, resolve } from 'node:path';
+import { isInside, isSymlink, realOr, writeFileAtomic } from '../fsutil.js';
 import { JLM_MARKER, jlmHome } from '../paths.js';
 import { AGENTS } from '../agents/index.js';
 import {
-  addedLines, legacySkillsDirOf, MOVED, ourSkill, readManifests, readOrNull, removePath, restoreSkill, skillsDirOf, skillUnlinks, unsafeNow,
+  addedLines, legacySkillsDirOf, MOVED, ourSkill, readExact, readManifests, readOrNull, removeFile, removePath, restoreSkill, skillsDirOf, skillUnlinks, unsafeNow,
   type ApplyChange,
 } from './apply.js';
 import { removeBlock, END, START } from './blocks.js';
@@ -34,8 +34,8 @@ interface Target {
   created: boolean;
   /** For ignore files: the lines applies added. */
   lines: Set<string>;
-  /** A folder of the user's that our skill replaced (manifest `moved:…`): put back. */
-  moved?: string;
+  /** Folders of the user's that our skill replaced (manifest `moved:…`), oldest first: put back. */
+  moved: string[];
 }
 
 /**
@@ -90,14 +90,14 @@ function collect(planned: readonly ApplyChange[]): Map<string, Target> {
   const out = new Map<string, Target>();
   const note = (target: string, kind: Kind, created: boolean) => {
     const k: Kind = kind === 'skill-copy' || kind === 'skill-unlink' ? 'skill-link' : kind;
-    const t = out.get(target) ?? { kind: k, created, lines: new Set<string>() };
+    const t = out.get(target) ?? { kind: k, created, lines: new Set<string>(), moved: [] };
     out.set(target, t);
     return t;
   };
   for (const m of readManifests())
     for (const e of m.entries) {
       const t = note(e.target, e.kind, e.before === null);
-      if (e.before?.startsWith(MOVED)) t.moved = e.before;
+      if (e.before?.startsWith(MOVED)) t.moved.push(e.before);
       if (e.kind === 'gitignore') for (const l of addedLines(e)) t.lines.add(l);
     }
   // Planned targets may hold our marker from an apply whose manifest is gone. Ignore lines are only planned while missing.
@@ -105,23 +105,46 @@ function collect(planned: readonly ApplyChange[]): Map<string, Target> {
   return out;
 }
 
+/** `target`, or while something is there, a name beside it that is free. */
+function freeName(target: string): string {
+  let name = target;
+  for (let i = 1; existsSync(name) || isSymlink(name); i++) name = `${target}-before-justlikeme${i > 1 ? `-${i}` : ''}`;
+  return name;
+}
+
+/** Skill folders of the user's that Replace set aside and that are still nowhere but in the data folder. */
+function setAside(data: string): string[] {
+  const inside = (dir: string): string[] => {
+    try {
+      return readdirSync(dir).map((n) => join(dir, n));
+    } catch (e) {
+      if (['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '')) return [];
+      throw e; // there may be some: the data folder must stay
+    }
+  };
+  return inside(join(data, 'apply')).flatMap((apply) => inside(join(apply, 'replaced'))).flatMap(inside).filter((f) => basename(f).startsWith('jlm-'));
+}
+
 /** Takes our part out of one target; what was done, or why it stays. */
 function strip(target: string, t: Target): { removed?: string; left?: string } | null {
   if (t.kind === 'skill-link') {
     const ours = ourSkill(target);
     if (ours) removePath(target);
-    // What it replaced is kept in the data folder, which goes: back in its place, or beside what is there now.
-    if (t.moved && existsSync(t.moved.slice(MOVED.length))) restoreSkill(existsSync(target) || isSymlink(target) ? `${target}-before-justlikeme` : target, t.moved);
+    // What it replaced is kept in the data folder, which goes: the newest back in its place, others (or when something
+    // is there now) beside it, under a name nothing has.
+    for (const moved of [...t.moved].reverse()) if (existsSync(moved.slice(MOVED.length))) restoreSkill(freeName(target), moved);
     if (ours) return { removed: 'skill' };
     return null; // gone, or a skill of the user's own by that name
   }
   if (t.kind === 'file') return null; // the skill source, in the data folder
   if (unsafeNow(t.kind, target)) return { left: 'symlink' };
-  const text = readOrNull(target);
+  const now = readExact(target);
+  if ('error' in now) return { left: now.error };
+  const { text } = now;
   if (text === null) return null;
   if (t.kind === 'project-file' || t.kind === 'rule-file') {
     if (!text.includes(OURS)) return { left: 'edited: our marker is gone' };
-    rmSync(target, { force: true });
+    removeFile(target);
     return { removed: 'rule file' };
   }
   if (t.kind === 'gitignore') {
@@ -129,7 +152,7 @@ function strip(target: string, t: Target): { removed?: string; left?: string } |
     const kept = lines.filter((l) => !t.lines.has(l));
     if (kept.length === lines.length) return null;
     const rest = kept.join('\n');
-    if (!rest.trim() && t.created) rmSync(target, { force: true });
+    if (!rest.trim() && t.created) removeFile(target);
     else writeFileAtomic(target, rest);
     return { removed: 'ignore lines' };
   }
@@ -137,8 +160,8 @@ function strip(target: string, t: Target): { removed?: string; left?: string } |
   if (!text.includes(START) && !text.includes(END)) return null;
   const r = removeBlock(text);
   if (!r.ok) return { left: r.reason };
-  if (!r.text.trim() && t.created) rmSync(target, { force: true });
-  else writeFileAtomic(target, r.text.trim() ? r.text : '');
+  if (!r.text.trim() && t.created) removeFile(target);
+  else writeFileAtomic(target, r.text);
   return { removed: 'rules section' };
 }
 
@@ -157,7 +180,7 @@ export function uninstall(o: { planned?: readonly ApplyChange[]; keepData?: bool
   withApplyLock(() => {
     const targets = collect(o.planned ?? []);
     // Our skills in every skills folder, recorded or not.
-    for (const a of AGENTS) for (const dir of [skillsDirOf(a), legacySkillsDirOf(a)]) if (dir) for (const c of skillUnlinks(dir)) if (!targets.has(c.target)) targets.set(c.target, { kind: 'skill-link', created: false, lines: new Set() });
+    for (const a of AGENTS) for (const dir of [skillsDirOf(a), legacySkillsDirOf(a)]) if (dir) for (const c of skillUnlinks(dir)) if (!targets.has(c.target)) targets.set(c.target, { kind: 'skill-link', created: false, lines: new Set(), moved: [] });
     for (const [target, t] of targets) {
       try {
         const r = strip(target, t);
@@ -170,6 +193,12 @@ export function uninstall(o: { planned?: readonly ApplyChange[]; keepData?: bool
   });
   const autostart = disableAutostart(o);
   let deleted = false;
+  let kept: UninstallResult['left'];
+  try {
+    kept = setAside(path).map((target) => ({ target, reason: 'your own skill, which could not be put back: move it out, then uninstall again' }));
+  } catch (e) {
+    kept = [{ target: path, reason: `not deleted: ${(e as Error).message}` }];
+  }
   if (o.keepData) left.push({ target: path, reason: 'kept (--keep-data)' });
   else if (ours === false) {
     left.push({ target: path, reason: 'not a JustLikeMe data folder: not deleted' });
@@ -180,6 +209,8 @@ export function uninstall(o: { planned?: readonly ApplyChange[]; keepData?: bool
         /* not empty, or gone */
       }
   }
+  // Never deleted while it holds the only copy of a folder of the user's.
+  else if (kept.length) left.push(...kept);
   else if (existsSync(path)) {
     rmSync(path, { recursive: true, force: true });
     deleted = true;

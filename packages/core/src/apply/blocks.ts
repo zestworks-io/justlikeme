@@ -1,7 +1,7 @@
 export const START = '<!-- justlikeme:start -->';
 export const END = '<!-- justlikeme:end -->';
 
-export type BlockResult = { ok: true; text: string } | { ok: false; reason: 'unclosed-marker' | 'duplicate-markers' };
+export type BlockResult = { ok: true; text: string } | { ok: false; reason: 'unclosed-marker' | 'duplicate-markers' | 'not-utf8' };
 
 function count(s: string, needle: string): number {
   return s.split(needle).length - 1;
@@ -15,6 +15,8 @@ export function replaceBlock(existing: string | null, body: string): BlockResult
   const ends = count(existing, END);
   if (starts > 1 || ends > 1) return { ok: false, reason: 'duplicate-markers' };
   if (starts === 0 && ends === 0) {
+    // UTF-16 without a byte order mark reads as UTF-8 with a NUL in every other place: our text would not fit in it.
+    if (existing.includes('\0')) return { ok: false, reason: 'not-utf8' };
     const sep = existing.endsWith('\n') ? '\n' : '\n\n';
     return { ok: true, text: existing + sep + block + '\n' };
   }

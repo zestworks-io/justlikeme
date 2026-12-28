@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
-  cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { isDir, isInside, isSymlink, movePath, realOr, writeFileAtomic } from '../fsutil.js';
+import { isDir, isInside, isSymlink, movePath, realOr, realpath, writeFileAtomic } from '../fsutil.js';
 import { CoreError } from '../errors.js';
 import { exec } from '../exec.js';
 import { claudeHome, jlmHome } from '../paths.js';
@@ -217,11 +217,35 @@ const unlimited = (r: Rule) => !r.paths?.length;
 
 const HEADER = '## How I work (managed by JustLikeMe — edit in the app; changes here are overwritten)';
 
+/** A file's text to look at, never to write back (readExact): null when it cannot be read. */
 export function readOrNull(f: string): string | null {
   try {
     return readFileSync(f, 'utf8');
   } catch {
     return null;
+  }
+}
+
+/** The path a file system error is about does not exist (ENOTDIR: a folder on its way is a file). */
+const isMissing = (e: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '');
+
+/**
+ * A file's text, for a change that writes it back: null only when there is no file. A file that is there but cannot be
+ * read is an error, never "missing" (it would be replaced, and deleted by undo), and so is one that is not UTF-8:
+ * decoded anyway, the bytes that are not would be written back as U+FFFD. The text keeps a byte order mark, so written
+ * back it is the same bytes.
+ */
+export function readExact(f: string): { text: string | null } | { error: 'not-utf8' | 'cannot-read' } {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(f);
+  } catch (e) {
+    return isMissing(e) ? { text: null } : { error: 'cannot-read' };
+  }
+  try {
+    return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
+  } catch {
+    return { error: 'not-utf8' };
   }
 }
 
@@ -255,10 +279,15 @@ function withBlock(text: string | null, body: string | null): { ok: true; text: 
   return r.ok ? { ok: true, text: r.text.trim() ? r.text : '' } : r;
 }
 
+/** A target that is left as it is, and why. */
+const blocked = (target: string, kind: ApplyChange['kind'], error: string): Draft => ({ target, kind, before: null, after: '', error });
+
 function blockChange(target: string, rawBody: string): Draft {
-  if (unsafeTarget(target)) return { target, kind: 'block', before: null, after: '', error: 'symlink' };
+  if (unsafeTarget(target)) return blocked(target, 'block', 'symlink');
   const body = neutralizeMarkers(rawBody);
-  const before = readOrNull(target);
+  const now = readExact(target);
+  if ('error' in now) return blocked(target, 'block', now.error);
+  const before = now.text;
   const r = replaceBlock(before, body);
   return r.ok ? { target, kind: 'block', before, after: r.text, body } : { target, kind: 'block', before, after: before ?? '', error: r.reason };
 }
@@ -269,14 +298,27 @@ const skillsRoot = () => join(jlmHome(), 'skills');
 /** A skill in an agent's folder is ours: a link into our skill source, or a copy we marked. */
 export function ourSkill(dest: string): boolean {
   if (isSymlink(dest)) return isInside(realOr(skillsRoot()), realOr(dest)) || isInside(skillsRoot(), resolve(dirname(dest), readlinkSync(dest)));
-  return existsSync(join(dest, MANAGED));
+  return isOurCopy(dest);
+}
+
+/** What a skill copy of ours holds, next to what the system leaves in a folder it showed. */
+const COPY_FILES = new Set([MANAGED, 'SKILL.md', '.DS_Store', 'Thumbs.db', 'desktop.ini']);
+
+/** A copy we marked, with nothing of the user's added: copies are deleted whole, and their files would go with it. */
+function isOurCopy(dest: string): boolean {
+  try {
+    const names = readdirSync(dest);
+    return names.includes(MANAGED) && names.every((n) => COPY_FILES.has(n));
+  } catch {
+    return false;
+  }
 }
 
 /** How a skill folder entry is now, as recorded in `before`: null | `link:<path>` | `copy:<SKILL.md>` | `other`. */
 function skillState(dest: string): string | null {
   if (isSymlink(dest)) return 'link:' + readlinkSync(dest);
   if (!existsSync(dest)) return null;
-  return existsSync(join(dest, MANAGED)) ? 'copy:' + (readOrNull(join(dest, 'SKILL.md')) ?? '') : 'other';
+  return isOurCopy(dest) ? 'copy:' + (readOrNull(join(dest, 'SKILL.md')) ?? '') : 'other';
 }
 
 function skillChange(dest: string, src: string): Draft {
@@ -379,8 +421,10 @@ function withLines(text: string | null, lines: readonly string[]): string | null
 /** The change keeping `missing` out of git in this repo's info/exclude. */
 function ignoreChange(exclude: string, missing: string[]): Draft | null {
   if (!missing.length) return null;
-  if (isSymlink(exclude)) return { target: exclude, kind: 'gitignore', before: null, after: '', error: 'symlink' };
-  const before = readOrNull(exclude);
+  if (isSymlink(exclude)) return blocked(exclude, 'gitignore', 'symlink');
+  const now = readExact(exclude);
+  if ('error' in now) return blocked(exclude, 'gitignore', now.error);
+  const before = now.text;
   const after = withLines(before, missing);
   return after === null ? null : { target: exclude, kind: 'gitignore', before, after, lines: missing };
 }
@@ -412,8 +456,10 @@ function inAgentHome(target: string): boolean {
  * themselves; in a project, never through a symlinked folder or to a path outside the repo.
  */
 function ruleFileChange(target: string, after: string): Draft | null {
-  if (!inAgentHome(target) && unsafeNested(target)) return { target, kind: 'rule-file', before: null, after: '', error: 'symlink' };
-  const before = readOrNull(target);
+  if (!inAgentHome(target) && unsafeNested(target)) return blocked(target, 'rule-file', 'symlink');
+  const now = readExact(target);
+  if ('error' in now) return blocked(target, 'rule-file', now.error);
+  const before = now.text;
   if (before !== null && !before.includes(OURS)) return { target, kind: 'rule-file', before, after: before, error: 'not-managed' };
   return before === null && !after ? null : { target, kind: 'rule-file', before, after };
 }
@@ -443,11 +489,11 @@ function createdByApply(target: string): boolean {
   return false;
 }
 
-/** What the user wrote in ~/.claude/CLAUDE.md, without our block. */
+/** What the user wrote in ~/.claude/CLAUDE.md, without our block; nothing when it cannot be read exactly (it is reported). */
 function claudeOwnText(): string {
-  const text = readOrNull(join(claudeHome(), 'CLAUDE.md'));
-  if (!text) return '';
-  const r = removeBlock(text);
+  const now = readExact(join(claudeHome(), 'CLAUDE.md'));
+  if ('error' in now || !now.text) return '';
+  const r = removeBlock(now.text);
   return r.ok ? r.text.trim() : '';
 }
 
@@ -461,8 +507,10 @@ function nativeTarget(format: Exclude<PathFormat, 'heading'>, at: { home: string
 /** Writing (or, with '', deleting) Cursor's rule file: never through a symlink, never one the user wrote themselves. */
 function cursorRulesChange(project: string, after: string): Draft | null {
   const target = join(project, CURSOR_RULES);
-  if (unsafeNested(target)) return { target, kind: 'project-file', before: null, after: '', error: 'symlink' };
-  const before = readOrNull(target);
+  if (unsafeNested(target)) return blocked(target, 'project-file', 'symlink');
+  const now = readExact(target);
+  if ('error' in now) return blocked(target, 'project-file', now.error);
+  const before = now.text;
   if (before !== null && !before.includes(OURS)) return { target, kind: 'project-file', before, after: before, error: 'not-managed' };
   return before === null && !after ? null : { target, kind: 'project-file', before, after };
 }
@@ -576,9 +624,9 @@ export async function plan(
   const cursor = !!cursorAgent;
   const changes: Draft[] = [];
   // A rule may name any folder: only repos JustLikeMe has seen sessions in are written to.
-  for (const root of unknown) changes.push({ target: join(root, LOCAL_FILE), kind: 'block', before: null, after: '', error: 'unknown-project' });
+  for (const root of unknown) changes.push(blocked(join(root, LOCAL_FILE), 'block', 'unknown-project'));
   // Manifests that cannot be read: what they wrote can be neither undone nor cleaned up, so say so.
-  for (const f of unreadableManifests()) changes.push({ target: f, kind: 'file', before: null, after: '', error: 'unreadable-manifest' });
+  for (const f of unreadableManifests()) changes.push(blocked(f, 'file', 'unreadable-manifest'));
   const pathFile = (format: Exclude<PathFormat, 'heading'>, at: { home: string } | { project: string }, g: PathGroup) => {
     const target = nativeTarget(format, at, g);
     const title = defs.get(g.domain)?.title ?? g.domain;
@@ -680,30 +728,37 @@ export async function plan(
   for (const [d, rs] of byDomain) {
     const srcDir = join(jlmHome(), 'skills', `jlm-${d}`);
     const srcFile = join(srcDir, 'SKILL.md');
-    changes.push({ target: srcFile, kind: 'file', before: readOrNull(srcFile), after: skillMarkdown(d, rs, defs) });
+    const now = readExact(srcFile);
+    changes.push('error' in now ? blocked(srcFile, 'file', now.error) : { target: srcFile, kind: 'file', before: now.text, after: skillMarkdown(d, rs, defs) });
     for (const h of homes) if (h.skills) changes.push(skillChange(join(h.skillsDir, `jlm-${d}`), srcDir));
   }
 
   // Rules that were removed must leave the agents too: empty out blocks we wrote earlier and drop stale skills.
   // Only what is written counts: a repo that left the known ones (its rules now `unknown-project`) loses its old block.
   const planned = new Set(changes.filter((c) => !c.error).map((c) => c.target));
-  for (const target of previouslyManaged('rule-file')) {
+  for (const target of previouslyManaged('rule-file').keys()) {
     if (planned.has(target)) continue;
     const c = ruleFileChange(target, '');
     if (c) changes.push(c);
   }
-  for (const target of previouslyManaged('project-file')) {
+  for (const target of previouslyManaged('project-file').keys()) {
     if (planned.has(target)) continue;
     const c = cursorRulesChange(dirname(dirname(dirname(target))), '');
     if (c) changes.push(c);
   }
-  for (const target of previouslyManaged('block')) {
+  for (const [target, wrote] of previouslyManaged('block')) {
     if (planned.has(target)) continue;
     if (unsafeTarget(target)) {
-      changes.push({ target, kind: 'block', before: null, after: '', error: 'symlink' });
+      changes.push(blocked(target, 'block', 'symlink'));
       continue;
     }
-    const before = readOrNull(target);
+    const now = readExact(target);
+    if ('error' in now) {
+      // Only when a block of ours should still be in it: else there is nothing to take out, nor to report each time.
+      if (wrote.includes(START)) changes.push(blocked(target, 'block', now.error));
+      continue;
+    }
+    const before = now.text;
     const r = withBlock(before, null);
     if (!r) continue;
     changes.push(r.ok ? { target, kind: 'block', before, after: r.text, body: null } : { target, kind: 'block', before, after: before ?? '', error: r.reason });
@@ -722,8 +777,9 @@ export async function plan(
       if (!name.startsWith('jlm-') || byDomain.has(d)) continue;
       for (const h of homes) if (h.skills) unlink(join(h.skillsDir, name));
       const srcFile = join(srcRoot, name, 'SKILL.md');
-      const before = readOrNull(srcFile);
-      if (before !== null) changes.push({ target: srcFile, kind: 'file', before, after: '' });
+      const now = readExact(srcFile);
+      if ('error' in now) changes.push(blocked(srcFile, 'file', now.error));
+      else if (now.text !== null) changes.push({ target: srcFile, kind: 'file', before: now.text, after: '' });
     }
   }
   // Skills folders apply no longer links into (Codex's ~/.codex/skills, now ~/.agents/skills): our links there go.
@@ -733,7 +789,10 @@ export async function plan(
   }
   // A skill link already pointing at its source is recorded as `link:<path>` against `<path>`: that is no change.
   const same = (c: Draft) => c.before === c.after || (c.kind === 'skill-link' && c.before === `link:${c.after}`);
-  return changes.filter((c) => c.error || !same(c)).map((c) => ({ ...c, agent: agentOf(c.target) }));
+  // One that cannot be written may have been met twice: as a target now, and as one from before.
+  const errors = new Set<string>();
+  const again = (c: Draft) => errors.size === errors.add(`${c.error} ${c.target}`).size;
+  return changes.filter((c) => (c.error ? !again(c) : !same(c))).map((c) => ({ ...c, agent: agentOf(c.target) }));
 }
 
 /** Manifests that cannot be read, by path (each logged once). */
@@ -790,10 +849,23 @@ export function readManifests(): Manifest[] {
   return readManifestsAll().manifests.filter((m) => !m.undoneAt);
 }
 
-function previouslyManaged(kind: ApplyChange['kind']): Set<string> {
-  const s = new Set<string>();
-  for (const m of readManifests()) for (const e of m.entries) if (e.kind === kind) s.add(e.target);
+/** Every target of this kind an apply wrote, with what the newest one left in it. */
+function previouslyManaged(kind: ApplyChange['kind']): Map<string, string> {
+  const s = new Map<string, string>();
+  for (const m of readManifests()) for (const e of m.entries) if (e.kind === kind) s.set(e.target, e.after);
   return s;
+}
+
+/** Deletes a file. Through a symlink (a dotfile manager's) the real file goes and the link stays, as when writing. */
+export function removeFile(p: string): void {
+  let real: string;
+  try {
+    real = realpath(p);
+  } catch (e) {
+    if (isMissing(e)) return; // nothing there, or a link to nothing
+    throw e;
+  }
+  rmSync(real, { force: true });
 }
 
 export function removePath(p: string): void {
@@ -825,7 +897,9 @@ function rebase(c: ApplyChange): { before: string | null; after: string } | { er
   if (c.kind === 'skill-link' || c.kind === 'skill-copy' || c.kind === 'skill-unlink') {
     return skillState(c.target) === c.before ? { before: c.before, after: c.after } : { error: 'changed-since-plan' };
   }
-  const now = readOrNull(c.target);
+  const read = readExact(c.target);
+  if ('error' in read) return read;
+  const now = read.text;
   if (now === c.before) return { before: c.before, after: c.after };
   if (c.kind === 'block' && c.body !== undefined) {
     const r = withBlock(now, c.body);
@@ -839,94 +913,111 @@ function rebase(c: ApplyChange): { before: string | null; after: string } | { er
   return { error: 'changed-since-plan' };
 }
 
+type SymlinkFn = (target: string, path: string, type?: 'dir' | 'junction') => void;
+
 /**
  * Carries out planned changes and records them in a manifest (for undo). When none can be written, nothing is done:
  * `applyId` is '' and `failed` lists the errors. Each target is read again first: the user
  * may have edited it since plan(). Files are replaced atomically; one apply runs at a time (lock.ts).
  */
-export function applyChanges(
-  changes: ApplyChange[],
-  deps: { symlink?: (target: string, path: string, type?: 'dir' | 'junction') => void } = {},
-): { applyId: string; failed: { target: string; reason: string }[] } {
+export function applyChanges(changes: ApplyChange[], deps: { symlink?: SymlinkFn } = {}): { applyId: string; failed: { target: string; reason: string }[] } {
   // Nothing that can be written (only errors, or nothing at all): no apply is made, so no empty one to undo.
   if (!changes.some((c) => !c.error)) return { applyId: '', failed: changes.map((c) => ({ target: c.target, reason: c.error! })) };
-  return withApplyLock(() => applyUnlocked(changes, deps));
+  return withApplyLock(() => applyUnlocked(changes, deps.symlink ?? symlinkSync));
 }
 
-function applyUnlocked(
-  changes: ApplyChange[],
-  deps: { symlink?: (target: string, path: string, type?: 'dir' | 'junction') => void },
-): { applyId: string; failed: { target: string; reason: string }[] } {
-  const symlink = deps.symlink ?? ((t: string, p: string, type?: 'dir' | 'junction') => symlinkSync(t, p, type));
+function applyUnlocked(changes: ApplyChange[], symlink: SymlinkFn): { applyId: string; failed: { target: string; reason: string }[] } {
   const applyId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 8)}`;
   const manifest: Manifest = { applyId, at: new Date().toISOString(), entries: [], failed: [] };
+  const { entries, failed } = manifest;
   const dir = join(applyRoot(), applyId);
+  const file = join(dir, 'manifest.json');
   mkdirSync(dir, { recursive: true });
-  // Written after every change so a crash mid-apply can still be undone.
-  const save = () => writeFileAtomic(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  const save = () => writeFileAtomic(file, JSON.stringify(manifest, null, 2));
   save();
 
   for (const c of changes) {
     if (c.error) {
-      manifest.failed.push({ target: c.target, reason: c.error });
-      save();
+      failed.push({ target: c.target, reason: c.error });
       continue;
     }
-    // Checked again here: the file may have been swapped for a symlink since plan().
-    if (unsafeNow(c.kind, c.target)) {
-      manifest.failed.push({ target: c.target, reason: 'symlink' });
-      save();
-      continue;
-    }
+    let entry: ManifestEntry | undefined;
     try {
-      const now = rebase(c);
+      // Checked again here: the file may have been swapped for a symlink since plan().
+      const now = unsafeNow(c.kind, c.target) ? { error: 'symlink' } : rebase(c);
       if (now === 'skip') continue;
       if ('error' in now) {
-        manifest.failed.push({ target: c.target, reason: now.error });
-        save();
+        failed.push({ target: c.target, reason: now.error });
         continue;
       }
-      const { after } = now;
-      let { before } = now;
-      if (c.kind === 'skill-link' || c.kind === 'skill-copy') {
+      entry = { target: c.target, kind: c.kind, before: now.before, after: c.kind === 'skill-unlink' ? '' : now.after };
+      // The user's own folder, replaced because they asked: kept, never deleted.
+      if (entry.before === 'other') entry.before = MOVED + join(dir, 'replaced', String(entries.length), basename(c.target));
+      // Recorded before the target is touched: whatever stops an apply (a crash, a full disk), all it did can be undone.
+      // An entry for a change that never happened is harmless: undo finds the target as it was.
+      entries.push(entry);
+      save();
+      if (c.kind === 'skill-link' || c.kind === 'skill-copy') putSkill(entry, symlink);
+      else if (c.kind === 'skill-unlink') removePath(c.target);
+      else if (entry.after === '' && c.kind !== 'gitignore') removeFile(c.target);
+      else {
         mkdirSync(dirname(c.target), { recursive: true });
-        if (before === 'other') {
-          // The user's own folder, replaced because they asked: kept, never deleted.
-          const kept = join(dir, 'replaced', String(manifest.entries.length), basename(c.target));
-          movePath(c.target, kept);
-          before = MOVED + kept;
-        } else if (before !== null) removePath(c.target);
-        let kind: ApplyChange['kind'] = 'skill-link';
-        try {
-          symlink(after, c.target, process.platform === 'win32' ? 'junction' : 'dir');
-        } catch (e) {
-          const code = (e as NodeJS.ErrnoException).code;
-          if (code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOTSUP') {
-            if (before?.startsWith(MOVED)) restoreSkill(c.target, before);
-            throw e;
-          }
-          cpSync(after, c.target, { recursive: true });
-          writeFileSync(join(c.target, MANAGED), 'Managed by JustLikeMe\n');
-          kind = 'skill-copy';
-        }
-        manifest.entries.push({ target: c.target, kind, before, after });
-      } else if (c.kind === 'skill-unlink') {
-        removePath(c.target);
-        manifest.entries.push({ target: c.target, kind: c.kind, before, after: '' });
-      } else if (after === '' && (c.kind === 'block' || c.kind === 'file' || c.kind === 'project-file' || c.kind === 'rule-file')) {
-        rmSync(c.target, { force: true });
-        manifest.entries.push({ target: c.target, kind: c.kind, before, after: '' });
-      } else {
-        mkdirSync(dirname(c.target), { recursive: true });
-        writeFileAtomic(c.target, after);
-        manifest.entries.push({ target: c.target, kind: c.kind, before, after });
+        writeFileAtomic(c.target, entry.after);
       }
     } catch (e) {
-      manifest.failed.push({ target: c.target, reason: (e as Error).message });
+      // A skill that could not be put back stays recorded, so undo and uninstall can.
+      if (entry && (!isSkill(entry.kind) || asBefore(entry))) entries.pop();
+      failed.push({ target: c.target, reason: (e as Error).message });
     }
-    save();
   }
-  return { applyId, failed: manifest.failed };
+  // Nothing was written after all: no apply to undo.
+  if (!entries.length && failed.length) {
+    try {
+      rmSync(file, { force: true });
+      rmdirSync(dir);
+    } catch {
+      /* a folder without a manifest is no apply */
+    }
+    return { applyId: '', failed };
+  }
+  try {
+    save();
+  } catch {
+    // The disk filled up at the end: what was done is recorded already, only the last failures are not.
+  }
+  return { applyId, failed };
+}
+
+const isSkill = (kind: ApplyChange['kind']): boolean => kind === 'skill-link' || kind === 'skill-copy' || kind === 'skill-unlink';
+
+/** Whether a skill entry's target is as it was before that apply (never changed, or put back already). */
+function asBefore(e: ManifestEntry): boolean {
+  if (!e.before?.startsWith(MOVED)) return skillState(e.target) === e.before;
+  return !existsSync(e.before.slice(MOVED.length)) && !ourSkill(e.target);
+}
+
+/** Puts our skill in place: a link to its source or, where links are not allowed (Windows), a marked copy. */
+function putSkill(entry: ManifestEntry, symlink: SymlinkFn): void {
+  const { target, before, after } = entry;
+  mkdirSync(dirname(target), { recursive: true });
+  if (before?.startsWith(MOVED)) movePath(target, before.slice(MOVED.length));
+  else if (before !== null) removePath(target);
+  let copying = false;
+  try {
+    try {
+      symlink(after, target, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (e) {
+      if (!['EPERM', 'EACCES', 'ENOTSUP'].includes((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      copying = true;
+      cpSync(after, target, { recursive: true });
+      writeFileSync(join(target, MANAGED), 'Managed by JustLikeMe\n');
+      entry.kind = 'skill-copy';
+    }
+  } catch (e) {
+    if (copying) removePath(target); // our own unfinished copy
+    restoreSkill(target, before);
+    throw e;
+  }
 }
 
 /** Ignore lines an apply added to a file: the lines of `after` that `before` did not have. */
@@ -952,60 +1043,95 @@ function undoUnlocked(applyId: string): { skipped: string[] } {
   const skipped: string[] = [];
 
   for (const e of [...me.entries].reverse()) {
-    if (newer.has(e.target)) {
-      skipped.push(e.target);
-      continue;
+    let done = false;
+    try {
+      done = !newer.has(e.target) && revert(e);
+    } catch (err) {
+      // One file that cannot be written never keeps the others from going back.
+      console.warn(`justlikeme: could not undo ${e.target}: ${(err as Error).message}`);
     }
-    if (e.kind === 'skill-link' || e.kind === 'skill-copy' || e.kind === 'skill-unlink') {
-      if (e.kind !== 'skill-unlink' && (existsSync(e.target) || isSymlink(e.target))) {
-        if (!ourSkill(e.target)) {
-          skipped.push(e.target);
-          continue;
-        }
-        removePath(e.target);
-      }
-      if (!existsSync(e.target) && !isSymlink(e.target)) restoreSkill(e.target, e.before);
-      continue;
-    }
-    if (unsafeNow(e.kind, e.target)) {
-      skipped.push(e.target);
-      continue;
-    }
-    const current = readOrNull(e.target);
-    const untouched = (current ?? '') === e.after;
-    // A Cursor or path-rule file the user has since made their own (our marker gone) is theirs now.
-    if ((e.kind === 'project-file' || e.kind === 'rule-file') && !untouched && current !== null && !current.includes(OURS)) {
-      skipped.push(e.target);
-      continue;
-    }
-    if (untouched || e.kind === 'file' || e.kind === 'project-file' || e.kind === 'rule-file') {
-      if (e.before === null) rmSync(e.target, { force: true });
-      else {
-        mkdirSync(dirname(e.target), { recursive: true });
-        writeFileAtomic(e.target, e.before);
-      }
-      continue;
-    }
-    if (e.kind === 'gitignore') {
-      // Take out only the lines this apply added.
-      const added = addedLines(e);
-      if (current !== null && added.size) writeFileAtomic(e.target, current.split('\n').filter((l) => !added.has(l)).join('\n'));
-      continue;
-    }
-    // A block the user edited around since: put back only the block as it was.
-    const oldBody = blockBody(e.before);
-    const r = oldBody === null ? removeBlock(current ?? '') : replaceBlock(current, oldBody);
-    if (!r.ok) {
-      skipped.push(e.target);
-      continue;
-    }
-    const text = oldBody === null ? r.text.replace(/^\n+/, '') : r.text;
-    if (!text.trim() && e.before === null) rmSync(e.target, { force: true });
-    else writeFileAtomic(e.target, text);
+    if (!done) skipped.push(e.target);
   }
   // Every file went back: the apply is undone for good (a partial undo can be tried again once the others are free).
   if (!skipped.length) writeFileAtomic(join(applyRoot(), me.applyId, 'manifest.json'), JSON.stringify({ ...me, undoneAt: new Date().toISOString() }, null, 2));
   return { skipped };
+}
+
+/** Whether a folder does not exist; one that cannot be looked at still counts as there. */
+function isGone(dir: string): boolean {
+  try {
+    statSync(dir);
+    return false;
+  } catch (e) {
+    return isMissing(e);
+  }
+}
+
+/** The folder a target needs to mean anything: the project, or the agent's home (its skills' parent). */
+function folderOf(e: ManifestEntry): string {
+  const at = dirname(e.target);
+  if (e.kind !== 'project-file' && e.kind !== 'rule-file') return isSkill(e.kind) ? dirname(at) : at;
+  // Rule files sit in a folder of the agent's home, or two deep in a project (.claude/rules, .cursor/rules, .github/instructions).
+  return inAgentHome(e.target) ? dirname(at) : dirname(dirname(at));
+}
+
+/** Puts one target of an apply back as it was; false when it is left alone (the user made it theirs, or it cannot be read). */
+function revert(e: ManifestEntry): boolean {
+  if (isSkill(e.kind)) return revertSkill(e);
+  // A project or agent removed since is not made again. (The skill source is ours: always put back.)
+  if (e.kind !== 'file' && isGone(folderOf(e))) return true;
+  if (unsafeNow(e.kind, e.target)) return false;
+  const now = readExact(e.target);
+  if ('error' in now) return false;
+  const current = now.text;
+  if (current === e.before) return true;
+  // The user deleted it since: it stays deleted.
+  if (current === null && e.after !== '' && e.kind !== 'file') return true;
+  const untouched = (current ?? '') === e.after;
+  const whole = e.kind === 'file' || e.kind === 'project-file' || e.kind === 'rule-file';
+  // A Cursor or path-rule file the user has since made their own (our marker gone) is theirs now.
+  if (whole && e.kind !== 'file' && !untouched && !current?.includes(OURS)) return false;
+  if (untouched || whole) {
+    if (e.before === null) removeFile(e.target);
+    else {
+      mkdirSync(dirname(e.target), { recursive: true });
+      writeFileAtomic(e.target, e.before);
+    }
+    return true;
+  }
+  if (e.kind === 'gitignore') {
+    // Take out only the lines this apply added.
+    const added = addedLines(e);
+    if (added.size) writeFileAtomic(e.target, current!.split('\n').filter((l) => !added.has(l)).join('\n'));
+    return true;
+  }
+  // A block the user edited around since: put back only the block as it was.
+  const oldBody = blockBody(e.before);
+  const r = oldBody === null ? removeBlock(current!) : replaceBlock(current, oldBody);
+  if (!r.ok) return false;
+  // In a file we made, the blank lines after our block only set the user's text off from it.
+  const text = oldBody === null && !e.before ? r.text.replace(/^\n+/, '') : r.text;
+  if (!text.trim() && e.before === null) removeFile(e.target);
+  else writeFileAtomic(e.target, text);
+  return true;
+}
+
+function revertSkill(e: ManifestEntry): boolean {
+  if (asBefore(e)) return true;
+  const moved = e.before?.startsWith(MOVED);
+  // An agent removed since does not get its links back; a folder of the user's that we kept always goes back.
+  if (!moved && isGone(folderOf(e))) return true;
+  if (existsSync(e.target) || isSymlink(e.target)) {
+    // Taken out by the apply, and something else is there now: the user's.
+    if (e.kind === 'skill-unlink') return true;
+    if (!ourSkill(e.target)) return false;
+    removePath(e.target);
+  }
+  // Nothing to put back when the folder we kept was deleted from our data.
+  if (moved && !existsSync(e.before!.slice(MOVED.length))) return true;
+  mkdirSync(dirname(e.target), { recursive: true });
+  restoreSkill(e.target, e.before);
+  return true;
 }
 
 /**
@@ -1023,8 +1149,14 @@ export function managedTargets(): { target: string; kind: ApplyChange['kind']; a
 /** Removing our skills (links into JustLikeMe's skill source, or copies we marked) from one skills folder; never others. */
 export function skillUnlinks(dir: string): ApplyChange[] {
   if (!isDir(dir)) return [];
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return []; // not ours to list: the others still are
+  }
   const out: ApplyChange[] = [];
-  for (const name of readdirSync(dir)) {
+  for (const name of names) {
     if (!name.startsWith('jlm-')) continue;
     const dest = join(dir, name);
     if (ourSkill(dest)) out.push({ target: dest, kind: 'skill-unlink', before: skillState(dest), after: '', agent: agentOf(dest) });

@@ -1,13 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { openDb } from '../src/db.js';
 import { PlaybookStore } from '../src/playbooks/store.js';
-import { plan, applyChanges, undo, readManifests, replacements, excludeWithoutGit } from '../src/apply/apply.js';
+import { plan, applyChanges, undo, readManifests, replacements, excludeWithoutGit, listApplies, MANAGED } from '../src/apply/apply.js';
 import { resetExec, setExec } from '../src/exec.js';
 import { START } from '../src/apply/blocks.js';
 import { renderPathFile } from '../src/apply/pathrules.js';
@@ -29,6 +29,15 @@ const r = (id: string, text: string, o: Partial<Rule> = {}): Rule => ({
 });
 const read = (f: string) => readFileSync(f, 'utf8');
 const exclude = () => join(project, '.git', 'info', 'exclude');
+/** Windows has no POSIX modes, and root reads and writes whatever they say. */
+const noModes = process.platform === 'win32' || process.getuid?.() === 0;
+/** Bytes that are not UTF-8: UTF-16 with a byte order mark (PowerShell's `>`), and "规则\n" in GBK, "café\n" in Latin-1. */
+const FOREIGN: [string, Buffer][] = [
+  ['UTF-16', Buffer.from('\ufeff# Mine\n', 'utf16le')],
+  ['UTF-16 without a byte order mark', Buffer.from('# Mine\n', 'utf16le')],
+  ['GBK', Buffer.from([0xb9, 0xe6, 0xd4, 0xf2, 0x0a])],
+  ['Latin-1', Buffer.from('caf\xe9\n', 'latin1')],
+];
 const opts = () => ({ minConfidence: 0.5, writeTrackedFiles: false, projects: [project] });
 
 beforeEach(() => {
@@ -194,6 +203,201 @@ describe('ignore lines go to info/exclude', GIT_SUITE, () => {
   });
 });
 
+describe('files that cannot be written back exactly are left alone', GIT_SUITE, () => {
+  it.each(FOREIGN)('%s: reported in the plan, never written, and the other files still are', async (_, bytes) => {
+    const f = join(claude, 'CLAUDE.md');
+    writeFileSync(f, bytes);
+    const changes = await plan(store, opts());
+    expect(changes.filter((c) => c.target === f)).toEqual([expect.objectContaining({ error: 'not-utf8' })]);
+    const res = applyChanges(changes);
+    expect(res.failed).toEqual([{ target: f, reason: 'not-utf8' }]);
+    expect(readFileSync(f)).toEqual(bytes);
+    expect(read(join(codex, 'AGENTS.md'))).toContain('Release notes are concise');
+    expect(undo(res.applyId).skipped).toEqual([]);
+    expect(readFileSync(f)).toEqual(bytes);
+  });
+
+  it('a file saved in another encoding after the preview, or after the apply', async () => {
+    const f = join(claude, 'CLAUDE.md');
+    writeFileSync(f, '# Mine\n');
+    const changes = await plan(store, opts());
+    const utf16 = FOREIGN[0][1];
+    writeFileSync(f, utf16);
+    expect(applyChanges(changes).failed).toEqual([{ target: f, reason: 'not-utf8' }]);
+    expect(readFileSync(f)).toEqual(utf16);
+
+    writeFileSync(f, '# Mine\n');
+    const { applyId } = applyChanges(await plan(store, opts()));
+    const saved16 = Buffer.from('\ufeff' + read(f), 'utf16le');
+    writeFileSync(f, saved16);
+    expect(undo(applyId).skipped).toEqual([f]);
+    expect(readFileSync(f)).toEqual(saved16);
+    // Our block may still be in it: said on the next plan even with no rules left, and by uninstall.
+    store.remove('g1');
+    expect((await plan(store, opts())).filter((c) => c.target === f)).toEqual([expect.objectContaining({ error: 'not-utf8' })]);
+    expect(uninstall({ env: { HOME: join(root, 'home') }, platform: 'darwin' }).left).toContainEqual({ target: f, reason: 'not-utf8' });
+    expect(readFileSync(f)).toEqual(saved16);
+  });
+
+  it.each([['a byte order mark and CRLF', '\ufeff# Mine\r\n\r\ntext\r\n'], ['no newline at the end', '# Mine'], ['blank lines around', '\n\n# Mine \n\n\n'], ['nothing in it', '']])('UTF-8 with %s comes back byte for byte', async (_, text) => {
+    const f = join(claude, 'CLAUDE.md');
+    writeFileSync(f, text);
+    const { applyId, failed } = applyChanges(await plan(store, opts()));
+    expect(failed).toEqual([]);
+    expect(read(f)).toContain('Release notes are concise');
+    expect(undo(applyId).skipped).toEqual([]);
+    expect(readFileSync(f)).toEqual(Buffer.from(text));
+  });
+
+  it.skipIf(noModes)('one that cannot be read is not taken for a missing one', async () => {
+    const f = join(claude, 'CLAUDE.md');
+    writeFileSync(f, '# Mine\n');
+    const before = await plan(store, opts());
+    chmodSync(f, 0);
+    const changes = await plan(store, opts());
+    expect(changes.filter((c) => c.target === f)).toEqual([expect.objectContaining({ error: 'cannot-read' })]);
+    // Also when it became unreadable after the preview.
+    for (const cs of [changes, before]) {
+      const res = applyChanges(cs);
+      expect(res.failed).toContainEqual({ target: f, reason: 'cannot-read' });
+      expect(undo(res.applyId).skipped).toEqual([]);
+    }
+    chmodSync(f, 0o644);
+    expect(read(f)).toBe('# Mine\n');
+
+    const { applyId } = applyChanges(await plan(store, opts()));
+    const written = read(f);
+    chmodSync(f, 0);
+    expect(undo(applyId).skipped).toEqual([f]);
+    expect(uninstall({ keepData: true, env: { HOME: join(root, 'home') }, platform: 'darwin' }).left).toContainEqual({ target: f, reason: 'cannot-read' });
+    chmodSync(f, 0o644);
+    expect(read(f)).toBe(written);
+  });
+
+  it('a symlink to a file that does not exist yet stays when the file we made goes', async () => {
+    const f = join(claude, 'CLAUDE.md');
+    const real = join(root, 'dotfiles', 'CLAUDE.md');
+    mkdirSync(join(root, 'dotfiles'));
+    symlinkSync(real, f);
+    const { applyId } = applyChanges(await plan(store, opts()));
+    expect(read(real)).toContain('Release notes are concise');
+    expect(undo(applyId).skipped).toEqual([]);
+    expect(readlinkSync(f)).toBe(real);
+    expect(existsSync(real)).toBe(false);
+  });
+});
+
+describe('what an apply did is recorded before it does it', GIT_SUITE, () => {
+  /** The plan with the skill links first, so their symlink hook runs before the other files are written. */
+  const linksFirst = async () => (await plan(store, opts())).sort((a, b) => Number(b.kind === 'skill-link') - Number(a.kind === 'skill-link'));
+
+  it('a link, and a folder set aside, are in the record when they are made', async () => {
+    const dest = join(claude, 'skills', 'jlm-release');
+    mkdirSync(dest, { recursive: true });
+    writeFileSync(join(dest, 'SKILL.md'), 'mine');
+    const seen: unknown[] = [];
+    const res = applyChanges(replacements(await plan(store, opts()), [dest]), {
+      symlink: (t, p, type) => {
+        seen.push(readManifests().at(-1)!.entries.find((e) => e.target === p));
+        symlinkSync(t, p, type);
+      },
+    });
+    expect(seen).toEqual([expect.objectContaining({ target: dest, before: expect.stringMatching(/^moved:/) })]);
+    expect(undo(res.applyId).skipped).toEqual([]);
+    expect(read(join(dest, 'SKILL.md'))).toBe('mine');
+  });
+
+  it.skipIf(noModes)('when the record cannot be written, the file is not touched and the apply goes on', async () => {
+    const f = join(claude, 'CLAUDE.md');
+    writeFileSync(f, '# Mine\n');
+    let dir = '';
+    const res = applyChanges(await linksFirst(), {
+      symlink: (t, p, type) => {
+        symlinkSync(t, p, type);
+        dir = join(jlm, 'apply', readdirSync(join(jlm, 'apply')).find((n) => n !== 'apply.lock')!);
+        chmodSync(dir, 0o500); // stands in for a full disk, from the first link on
+      },
+    });
+    chmodSync(dir, 0o700);
+    const link = join(claude, 'skills', 'jlm-release');
+    expect(readManifests().at(-1)!.entries.map((e) => e.target)).toEqual([link]);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(read(f)).toBe('# Mine\n');
+    expect(existsSync(join(codex, 'AGENTS.md'))).toBe(false);
+    expect(res.failed.map((x) => x.target)).toEqual(expect.arrayContaining([f, join(codex, 'AGENTS.md')]));
+    expect(undo(res.applyId).skipped).toEqual([]);
+    expect(lstatSync(link, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  it('undo of a record whose changes never happened changes nothing', async () => {
+    const dest = join(claude, 'skills', 'jlm-release');
+    mkdirSync(dest, { recursive: true });
+    writeFileSync(join(dest, 'SKILL.md'), 'mine');
+    const f = join(claude, 'CLAUDE.md');
+    writeFileSync(f, '# Mine\n');
+    const dir = join(jlm, 'apply', 'crashed');
+    mkdirSync(dir, { recursive: true });
+    const gone = join(claude, 'rules', 'jlm-release.md');
+    const entries = [
+      { target: f, kind: 'block', before: '# Mine\n', after: '# Mine\n\nours' },
+      { target: gone, kind: 'rule-file', before: null, after: 'managed by JustLikeMe' },
+      { target: dest, kind: 'skill-link', before: `moved:${join(dir, 'replaced', '2', 'jlm-release')}`, after: join(jlm, 'skills', 'jlm-release') },
+    ];
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ applyId: 'crashed', at: '2026-01-01T00:00:00.000Z', entries, failed: [] }));
+    expect(undo('crashed')).toEqual({ skipped: [] });
+    expect(read(f)).toBe('# Mine\n');
+    expect(read(join(dest, 'SKILL.md'))).toBe('mine');
+    expect(existsSync(gone)).toBe(false);
+  });
+
+  it('every kind of change goes in and comes back', async () => {
+    mkdirSync(join(root, 'home', '.cursor'), { recursive: true });
+    store.upsert(r('pp', 'Paths rule', { scope: `project:${project}`, paths: ['src/**'] }));
+    store.upsert(r('gp', 'Paths everywhere', { paths: ['docs/**'] }));
+    writeFileSync(join(claude, 'CLAUDE.md'), '# Mine\n');
+    const files = () => (readdirSync(root, { recursive: true }) as string[]).filter((n) => !n.startsWith('jlm') && lstatSync(join(root, n)).isFile()).sort().map((n) => [n, read(join(root, n))]);
+    const links = () => (readdirSync(root, { recursive: true }) as string[]).filter((n) => !n.startsWith('jlm') && lstatSync(join(root, n)).isSymbolicLink()).sort();
+    const start = files();
+    const first = applyChanges(await plan(store, opts()));
+    expect(first.failed).toEqual([]);
+    const applied = [files(), links()];
+    // Everything out again: blocks emptied or deleted, rule files and skill links removed.
+    for (const id of ['g1', 'p1', 'pp', 'gp']) store.remove(id);
+    const second = applyChanges(await plan(store, opts()));
+    expect(second.failed).toEqual([]);
+    const kinds = new Set(readManifests().flatMap((m) => m.entries.map((e) => e.kind)));
+    expect([...kinds].sort()).toEqual(['block', 'file', 'gitignore', 'project-file', 'rule-file', 'skill-link', 'skill-unlink']);
+    expect(undo(second.applyId).skipped).toEqual([]);
+    expect([files(), links()]).toEqual(applied);
+    expect(undo(first.applyId).skipped).toEqual([]);
+    expect([files(), links()]).toEqual([start, []]);
+  });
+
+  it.skipIf(noModes)('when no file at all can be written, there is no apply', async () => {
+    const f = join(claude, 'CLAUDE.md');
+    const changes = (await plan(store, opts())).filter((c) => c.target === f);
+    chmodSync(claude, 0o500);
+    const res = applyChanges(changes);
+    chmodSync(claude, 0o700);
+    expect(res).toEqual({ applyId: '', failed: [{ target: f, reason: expect.stringContaining('EACCES') }] });
+    expect(listApplies()).toEqual([]);
+  });
+
+  it('a skill copy of ours the user added files to is theirs: never deleted', async () => {
+    const eperm = { symlink: () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); } };
+    const first = applyChanges(await plan(store, opts()), eperm);
+    const copy = join(claude, 'skills', 'jlm-release');
+    expect(existsSync(join(copy, MANAGED))).toBe(true);
+    writeFileSync(join(copy, 'notes.md'), 'my notes');
+    const again = await plan(store, opts());
+    expect(again.find((c) => c.target === copy)).toMatchObject({ error: 'not-managed' });
+    applyChanges(again, eperm);
+    expect(undo(first.applyId).skipped).toContain(copy);
+    uninstall({ env: { HOME: join(root, 'home') }, platform: 'darwin' });
+    expect(read(join(copy, 'notes.md'))).toBe('my notes');
+  });
+});
+
 describe('only one apply at a time', () => {
   it('waits for a live owner, then gives up; a dead owner is taken over', () => {
     mkdirSync(join(jlm, 'apply'), { recursive: true });
@@ -340,6 +544,58 @@ describe('plan safety', GIT_SUITE, () => {
 });
 
 describe('uninstall', GIT_SUITE, () => {
+  /** A skill of the user's that Replace set aside, with ours in its place. */
+  const replaced = async () => {
+    const dest = join(claude, 'skills', 'jlm-release');
+    mkdirSync(dest, { recursive: true });
+    writeFileSync(join(dest, 'SKILL.md'), 'mine');
+    applyChanges(replacements(await plan(store, opts()), [dest]));
+    const kept = readManifests().at(-1)!.entries.find((e) => e.target === dest)!.before!.slice('moved:'.length);
+    return { dest, kept };
+  };
+  const run = () => uninstall({ env: { HOME: join(root, 'home') }, platform: 'darwin' });
+
+  it.skipIf(noModes)('keeps its data folder while a skill set aside cannot be put back, and says where it is', async () => {
+    const { dest, kept } = await replaced();
+    chmodSync(dirname(dest), 0o500);
+    const res = run();
+    chmodSync(dirname(dest), 0o700);
+    expect(res.data).toEqual({ path: jlm, deleted: false });
+    expect(res.left).toContainEqual({ target: kept, reason: expect.stringContaining('your own skill') });
+    expect(read(join(kept, 'SKILL.md'))).toBe('mine');
+    // Once it can be written, uninstalling again finishes.
+    expect(run().data.deleted).toBe(true);
+    expect(read(join(dest, 'SKILL.md'))).toBe('mine');
+  });
+
+  it('keeps its data folder when no record names the skill set aside', async () => {
+    const { kept } = await replaced();
+    rmSync(join(dirname(dirname(dirname(kept))), 'manifest.json'));
+    expect(run().data.deleted).toBe(false);
+    expect(read(join(kept, 'SKILL.md'))).toBe('mine');
+  });
+
+  it('puts back every skill set aside, each under a free name', async () => {
+    const { dest } = await replaced();
+    // The user puts another one of their own there, replaced as well, and has the next name taken.
+    rmSync(dest, { recursive: true, force: true });
+    mkdirSync(dest);
+    writeFileSync(join(dest, 'SKILL.md'), 'mine too');
+    applyChanges(replacements(await plan(store, opts()), [dest]));
+    mkdirSync(`${dest}-before-justlikeme`);
+    writeFileSync(join(`${dest}-before-justlikeme`, 'SKILL.md'), 'taken');
+    expect(run().data.deleted).toBe(true);
+    expect(['', '-before-justlikeme', '-before-justlikeme-2'].map((n) => read(join(dest + n, 'SKILL.md')))).toEqual(['mine too', 'taken', 'mine']);
+  });
+
+  it.skipIf(noModes)('goes on past a skills folder it cannot list', async () => {
+    applyChanges(await plan(store, opts()));
+    chmodSync(join(claude, 'skills'), 0);
+    const res = run();
+    chmodSync(join(claude, 'skills'), 0o700);
+    expect(res.removed.map((x) => x.target)).toContain(join(codex, 'AGENTS.md'));
+  });
+
   it('takes out what apply wrote where our marker is still there, and deletes the data folder', async () => {
     writeFileSync(join(claude, 'CLAUDE.md'), '# Mine\n');
     applyChanges(await plan(store, opts()));
