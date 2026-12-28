@@ -23,6 +23,8 @@ function makeDb(): string {
   db.exec(`CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, parent_id TEXT, title TEXT, time_created INTEGER, time_updated INTEGER);
     CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
     CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);`);
+  // One transaction: each insert on its own is written through to the disk, which takes seconds on a slow one.
+  db.exec('BEGIN');
   const t = 1765372800000;
   db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_a', '/work/shop', null, 'Lint', t, t + 9000);
   db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_child', '/work/shop', 'ses_a', 'Sub', t + 1, t + 2);
@@ -43,6 +45,7 @@ function makeDb(): string {
   part('prt_6', 'msg_5', 'ses_a', 5000, { type: 'text', text: 'Continue if you have next steps', synthetic: false, metadata: { compaction_continue: true } });
   msg('msg_6', 'ses_child', 6000, 'user');
   part('prt_7', 'msg_6', 'ses_child', 6000, { type: 'text', text: 'find the lint config' });
+  db.exec('COMMIT');
   db.close();
   return file;
 }

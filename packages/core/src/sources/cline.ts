@@ -18,11 +18,12 @@
  *     these but never writes them; a task continued in v4 becomes a session with the same id (read once, from v4).
  */
 import { existsSync } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { clineDataHome, vscodeUserDirs } from '../paths.js';
 import type { Message, Session, Source } from '../types.js';
-import { withTimes } from './time.js';
+import { readJson } from './json.js';
+import { isoTime, withTimes } from './time.js';
 
 /** Cline's VS Code extension id, the name of its globalStorage folder. */
 const EXTENSION = 'saoudrizwan.claude-dev';
@@ -65,14 +66,6 @@ interface SdkMessage {
   metadata?: { displayRole?: string; kind?: string };
 }
 
-const iso = (ms: unknown) => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : '');
-const readJson = async <T>(f: string): Promise<T | undefined> => {
-  try {
-    return JSON.parse(await readFile(f, 'utf8')) as T;
-  } catch {
-    return undefined;
-  }
-};
 async function dirs(dir: string): Promise<string[]> {
   try {
     return (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort();
@@ -102,7 +95,7 @@ async function readSdk(file: string): Promise<Session> {
     const text = blocks.filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text!).join('\n');
     const kept = user ? typedText(text) : text.trim();
     if (!kept) return;
-    messages.push({ id: `${id}:${m.id ?? i}`, sessionId: id, role: m.role, text: kept, ts: iso(m.ts), isOriginal: user && typed });
+    messages.push({ id: `${id}:${m.id ?? i}`, sessionId: id, role: m.role, text: kept, ts: isoTime(m.ts), isOriginal: user && typed });
   });
   const mtime = (await stat(file)).mtime.toISOString();
   return withTimes({
@@ -135,7 +128,7 @@ async function readLegacy(file: string): Promise<Session> {
     const user = r.say === 'task' || r.say === 'user_feedback';
     if (!user && r.say !== 'text' && r.say !== 'completion_result') return;
     const text = r.text.trim();
-    if (text) messages.push({ id: `${id}:${r.ts ?? i}`, sessionId: id, role: user ? 'user' : 'assistant', text, ts: iso(r.ts), isOriginal: user });
+    if (text) messages.push({ id: `${id}:${r.ts ?? i}`, sessionId: id, role: user ? 'user' : 'assistant', text, ts: isoTime(r.ts), isOriginal: user });
   });
   const mtime = (await stat(file)).mtime.toISOString();
   const project = await workspaceOf(dirname(dirname(dirname(file))), id);

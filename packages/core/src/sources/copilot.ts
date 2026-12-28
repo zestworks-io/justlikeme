@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { readJsonl } from '../jsonl.js';
 import { copilotHome, vscodeUserDirs } from '../paths.js';
 import type { Message, Session, Source } from '../types.js';
-import { withTimes } from './time.js';
+import { isoTime, withTimes } from './time.js';
 import { attachEdits, patchFiles, type SeenEdit } from './edits.js';
 
 /** Copilot CLI tools that change a file. */
@@ -28,7 +28,6 @@ async function list(dir: string): Promise<{ name: string; dir: boolean }[]> {
   }
 }
 
-const iso = (ms: unknown) => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : '');
 const pathOfUri = (u: unknown): string | undefined => {
   const o = u as { fsPath?: string; path?: string; scheme?: string } | undefined;
   if (typeof o?.fsPath === 'string') return o.fsPath;
@@ -136,13 +135,13 @@ async function parseVscode(file: string): Promise<Session> {
   const project = await workspaceFolder(file);
   const messages: Message[] = [];
   const edits: SeenEdit[] = [];
-  let startedAt = iso(data?.creationDate);
+  let startedAt = isoTime(data?.creationDate);
   let endedAt = startedAt;
   const requests = Array.isArray(data?.requests) ? (data.requests as Record<string, unknown>[]) : [];
   requests.forEach((r, n) => {
     const msg = r?.message as { text?: string } | string | undefined;
     const text = (typeof msg === 'string' ? msg : msg?.text ?? '').trim();
-    const ts = iso(r?.timestamp);
+    const ts = isoTime(r?.timestamp);
     if (ts) {
       if (!startedAt) startedAt = ts;
       endedAt = ts;

@@ -13,12 +13,13 @@
  * typed in metadata.kilo.injected.title.
  */
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { openReadOnly } from '../db.js';
 import { kiloDataHome, opencodeDataHome } from '../paths.js';
 import type { Message, Session, Source } from '../types.js';
-import { withTimes } from './time.js';
+import { readJson } from './json.js';
+import { isoTime, withTimes } from './time.js';
 import { attachEdits, patchFiles, type SeenEdit } from './edits.js';
 
 type Agent = 'opencode' | 'kilo';
@@ -40,7 +41,6 @@ interface Part {
   state?: { input?: { filePath?: string; patchText?: string } };
 }
 
-const iso = (ms: number | undefined) => (typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : '');
 
 /** What a text part says the user wrote: its text, or for an expanded slash command the command as typed. */
 function typedText(p: Part): string | null {
@@ -53,7 +53,7 @@ function toSession(agent: Agent, file: string, s: { id: string; directory: strin
   const messages: Message[] = [];
   const edits: SeenEdit[] = [];
   const typed = !s.parent;
-  let endedAt = iso(s.created);
+  let endedAt = isoTime(s.created);
   for (const m of msgs) {
     const ps = parts.get(m.id) ?? [];
     for (const p of ps) {
@@ -64,12 +64,12 @@ function toSession(agent: Agent, file: string, s: { id: string; directory: strin
     }
     const text = ps.map(typedText).filter((t): t is string => t !== null).join('\n').trim();
     if (!text || (m.role !== 'user' && m.role !== 'assistant')) continue;
-    const ts = iso(m.time?.created);
+    const ts = isoTime(m.time?.created);
     if (ts) endedAt = ts;
     messages.push({ id: `${s.id}:${m.id}`, sessionId: s.id, role: m.role, text, ts, isOriginal: m.role === 'user' && typed });
   }
   attachEdits(messages, edits, s.directory);
-  return withTimes({ id: s.id, agent, file, project: s.directory, startedAt: iso(s.created) || messages[0]?.ts || '', endedAt, messages });
+  return withTimes({ id: s.id, agent, file, project: s.directory, startedAt: isoTime(s.created) || messages[0]?.ts || '', endedAt, messages });
 }
 
 function splitAddress(file: string, dbName: string): { db: string; id: string } | null {
@@ -103,13 +103,6 @@ async function jsonFiles(dir: string): Promise<string[]> {
     return [];
   }
 }
-const readJson = async <T>(f: string): Promise<T | undefined> => {
-  try {
-    return JSON.parse(await readFile(f, 'utf8')) as T;
-  } catch {
-    return undefined;
-  }
-};
 
 async function readJsonSession(file: string): Promise<Session> {
   const s = await readJson<{ id?: string; directory?: string; parentID?: string; time?: { created?: number } }>(file);
