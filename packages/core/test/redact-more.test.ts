@@ -76,3 +76,74 @@ describe('redact: prose after a strong key is not a secret', () => {
     it(`redacts "${text}"`, () => expect(containsSecret(text)).toBe(true));
 });
 
+
+describe('redact: more keys and the ways people say a password', () => {
+  const hex = (n: number) => '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'.slice(0, n);
+  const secret: [string, string, string][] = [
+    ['an AWS secret with slashes', 'AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', 'wJalr'],
+    ['the same as JSON', '"aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"', 'wJalr'],
+    ['a Rails secret', `SECRET_KEY_BASE: ${hex(20)}/${hex(30)}`, hex(20)],
+    ['a GitLab token', `use ${'glpat'}-xYz12AbC34dEf56GhI78 for CI`, 'glpat'],
+    ['a DigitalOcean token', `export T=dop_v1_${hex(64)}`, 'dop_v1'],
+    ['a Shopify token', `the shop uses shpat_${hex(32)}`, 'shpat_'],
+    ['a Supabase token', `sbp_${hex(40)}`, 'sbp_'],
+    ['an Ethereum private key', `deploy with 0x${hex(64)}`, hex(64)],
+    ['basic auth', "curl -H 'Authorization: Basic dXNlcjpodW50ZXI='", 'dXNl'],
+    ['a password flag', 'mysql -u root --password hunter2x db', 'hunter2x'],
+    ['a token flag', 'run deploy --api-key ab12cd34', 'ab12cd34'],
+    ['said in English', 'the staging password is Hunter2!, log in with it', 'Hunter2'],
+    ['said in Chinese', '测试账号的密码是 abc12345，先登录', 'abc12345'],
+    ['said in Chinese with a colon', '密码：Qwer1234', 'Qwer1234'],
+    ['a URL password holding an @', 'postgres://app:p@ss1@db.example.com/x', 'ss1'],
+    ['a Chinese mobile', '我的手机号是13800138000', '13800138000'],
+    ['a Chinese mobile in groups', 'phone 138-0013-8000', '8000'],
+  ];
+  for (const [name, text, part] of secret)
+    it(`redacts ${name}`, () => {
+      expect(redact(text).text).not.toContain(part);
+      expect(containsSecret(text)).toBe(true);
+    });
+
+  it('keeps the host of a URL whose password was taken out', () => {
+    expect(redact('postgres://app:p@ss1@db.example.com/x').text).toBe('postgres://app:[REDACTED:url-password]@db.example.com/x');
+  });
+
+  const fine = [
+    // What is said about passwords, tokens and keys
+    'the password is required', 'the password is at least 8 characters long', 'the password is 12-character minimum', 'password is sha256-hashed before saving',
+    'the password is base64-encoded', 'The password is bcrypt2 hashed', 'if the password is null or empty, return 400', 'the password is user.password2 in the form',
+    'the password is stored in 1Password', 'the password was changed on 2026-12-01', 'the password is 8-20 characters', 'password is utf8mb4 text', 'the password is in .env.local2',
+    'the passphrase is checked by verify2(input)', 'the password is <PASSWORD1>', 'the password is $DB_PASS1', 'the password is 20 chars',
+    'use --password to pass it', 'the --token option is deprecated', 'run with --password --verbose2', 'pass --token $TOKEN1 instead', 'read it with --password-file /run/secrets/db1', '--token ~/.config/token1', '--api-key <key1>',
+    '密码是必填的', '密码：至少8位，包含大写字母', '密码是 sha256 加密的', '密码为空时提示错误', '密码：不能超过20个字符', '密码是 user.password2',
+    // Keys that are not secrets
+    'private_key: ~/.ssh/id_ed25519', 'ssh_private_key=/etc/ssl/private/server1_key', 'signing_key: certs/release-2026-01.pem', 'privateKey: Uint8ArrayBuffer', 'access_key = readKeyFromVault(1)', 'encryptionKey: string', 'private_key = EphemeralPrivateKey::generate(&X25519, &rng)', 'signing_key: process.env.SIGNING_KEY_2026', 'generate_private_key: x25519_generate_private_key',
+    'primary_key=user_id_2', 'foreign_key: orders_customer_id_1', 'accessKey="s"', 'React key={item.id2}',
+    // Hex that is public
+    `the tx 0x${hex(64)} failed`, `transaction hash 0x${hex(64)}`, 'send it to 0x52908400098527886E0F7030069857D2E4169EE7', 'color 0xff00ff and mask 0xdeadbeef',
+    // 11 digits that are no phone
+    'the file has 15032385536 bytes', 'order 13912345678 failed', 'took 18234567890 ns', 'id=17512345678', '共 13800138000 字节', 'offset 13900000000 to 14000000000',
+    // Words the new patterns start with
+    'Basic understanding of Kubernetes1 needed', 'Authorization: Basic', 'glob pattern glpat', 'docs at https://example.com:8080/a@b', 'git clone git@github.com2/x', 'see https://example.com/@scope/pkg1',
+  ];
+  for (const text of fine)
+    it(`leaves "${text.slice(0, 60)}" alone`, () => {
+      expect(redact(text).text).toBe(text);
+      expect(containsSecret(text)).toBe(false);
+    });
+});
+
+describe('redact: time grows with the text, not with its square', () => {
+  // Without bounds these took seconds, and sixteen times as long for four times the text; now tens of milliseconds.
+  const pumps: [string, string][] = [
+    ['spaces', ' '], ['blank lines', '\n'], ['a key and spaces', `password${' '.repeat(500)}`], ['keys in a row', 'password=password:'], ['key starts', '-----BEGIN PRIVATE KEY-----'],
+    ['dotted words', 'a.'],
+  ];
+  for (const [name, unit] of pumps)
+    it(name, () => {
+      const text = `password: ${unit.repeat(Math.ceil(100_000 / unit.length))}`;
+      const t = performance.now();
+      redact(text);
+      expect(performance.now() - t).toBeLessThan(1500);
+    });
+});

@@ -51,34 +51,69 @@ function bareSecret(m: string, at: number, all: string): boolean {
   return !/^[ \t]+\p{L}/u.test(all.slice(at + m.length));
 }
 
+/** The value of a cryptographic key, not the file that holds it (`~/.ssh/id_ed25519`, `certs/a.pem`) or code that makes it (`config.keys2.main`, `x25519_new_key`). */
+const keyValue = (m: string) =>
+  !/^(?:~|\.{0,2}\/[\w.-]+\/)|\.[A-Za-z][A-Za-z0-9]{1,4}$|::|[&[\]]|^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+$|^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(m);
+
+/** Names of algorithms and encodings, which have letters and digits as a password does ("the password is sha256-hashed"). */
+const ALGORITHM = /^(?:sha|md\d|bcrypt|argon|scrypt|pbkdf|hmac|aes|rsa|ed25519|x25519|base\d|utf|ascii|latin|oauth|oidc|jwt|totp|hotp|2fa|mfa|pkcs|x509|ntlm|crc)/i;
+/** A word after a password flag or "the password is" that reads as a password: letters with a digit, and no path, call or algorithm. */
+const proseSecret = (m: string) => /\d/.test(m) && /[A-Za-z]/.test(m) && !ALGORITHM.test(m) && !/[/\\()[\]{}<>=]|\.\w|^\d+(?:-|[a-z]+$)/i.test(m);
+
+/** An 11-digit number is a Chinese mobile only beside a word that says so: byte counts and ids look the same. */
+const mobileCn = (_: string, at: number, all: string) => /手机|电话|電話|号码|联系|短信|微信|phone|mobile|\btel\b|\bsms\b|whatsapp|wechat/i.test(all.slice(Math.max(0, at - 24), at));
+
+// Every pattern takes time linear in the text (test/redact-more.test.ts), as this runs over whole transcripts and
+// pasted logs: a repeat that can start at many places is bounded, and stops where the next one starts.
 type Pattern = [kind: string, re: RegExp, valid?: (match: string, at: number, all: string) => boolean];
 
 const PATTERNS: Pattern[] = [
-  ['private-key', /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g],
+  ['private-key', /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN )[\s\S])*?-----END [A-Z ]*PRIVATE KEY-----/g],
   ['anthropic', /\bsk-ant-[A-Za-z0-9_-]{20,}/g],
   ['openai', /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}/g],
   ['github', /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})/g],
   ['aws', /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
   ['google', /\bAIza[0-9A-Za-z_-]{30,}/g],
+  // GitLab, DigitalOcean, Shopify and Supabase
+  ['token', /\b(?:gl(?:pat|ptt|dt|rt|cbt|ft|soat)-[A-Za-z0-9_-]{16,}|do[opr]_v1_[a-f0-9]{40,}|shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{24,}|sbp_[A-Za-z0-9]{24,})/g],
   ['slack-webhook', /\bhttps:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]+/g],
   ['slack', /\bxox[abposr]-[A-Za-z0-9-]{10,}/g],
-  // The password in scheme://user:password@host (only the password is replaced).
-  ['url-password', /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+(?=@)/gi],
+  // The password in scheme://user:password@host (only the password is replaced), which may hold an @ itself.
+  ['url-password', /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+:)[^\s@/]+(?:@[^\s@/"'\x60<>,;)]+)*(?=@)/gi],
   // `DB_PASSWORD=…`, `api_key: "…"`, `client_secret=…`: only the value, and it must look like a literal (letters and digits), not a type, variable or template.
-  ['assignment', /(?<=\b(?:[A-Za-z0-9]+[_-])*(?:password|passwd|secret|token|api[_-]?key|apikey)["']?\s*[=:]\s*["']?)(?![$<{%])(?=[^\s"'\x60,;]*\d)(?=[^\s"'\x60,;]*[A-Za-z])[^\s"'\x60,;()]{8,}/gi],
+  ['assignment', /(?<=\b(?:[A-Za-z0-9]+[_-])*(?:password|passwd|secret|token|api[_-]?key|apikey)["']?\s{0,20}[=:]\s{0,20}["']?)(?![$<{%])(?=[^\s"'\x60,;]{0,200}\d)(?=[^\s"'\x60,;]{0,200}[A-Za-z])[^\s"'\x60,;()]{8,}/gi],
+  // `AWS_SECRET_ACCESS_KEY=…`, `SECRET_KEY_BASE`, `private_key`: the same, but not the path of a key file.
+  ['key', /(?<=\b(?:[A-Za-z0-9]+[_-])*(?:secret|private|access|signing|encryption)[_-]?(?:access[_-]?)?key(?:[_-]?base)?["']?\s{0,20}[=:]\s{0,20}["']?)(?![$<{%])(?=[^\s"'\x60,;]{0,200}\d)(?=[^\s"'\x60,;]{0,200}[A-Za-z])[^\s"'\x60,;()]{20,}/gi, keyValue],
   // With a strong key the value needs no digit: quoted (6+ characters), or bare (8+, not a path, call or property).
-  ['assignment', new RegExp(String.raw`(?<=${STRONG_KEY}["']?\s*[=:]\s*["'])(?![$<{%])[^\s"'\x60]{6,}(?=["'])`, 'gi'), (m) => !NOT_A_VALUE.test(m)],
-  ['assignment', new RegExp(String.raw`(?<=${STRONG_KEY}["']?\s*[=:]\s*)(?![$<{%~/.])[^\s"'\x60,;()./]{8,}(?=$|[\s"'\x60,;)])`, 'gi'), bareSecret],
-  ['jwt', /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g],
+  ['assignment', new RegExp(String.raw`(?<=${STRONG_KEY}["']?\s{0,20}[=:]\s{0,20}["'])(?![$<{%])[^\s"'\x60]{6,}(?=["'])`, 'gi'), (m) => !NOT_A_VALUE.test(m)],
+  ['assignment', new RegExp(String.raw`(?<=${STRONG_KEY}["']?\s{0,20}[=:]\s{0,20})(?![$<{%~/.])[^\s"'\x60,;()./]{8,200}(?=$|[\s"'\x60,;)])`, 'gi'), bareSecret],
+  // `mysql --password hunter2` (with = it is an assignment), `the password is hunter2`, `密码是 hunter2`
+  ['password', /(?<=(?:^|\s)--(?:[a-z0-9]+-)?(?:password|passwd|pass|pwd|secret|token|api-?key)\s["']?)(?![-$<{%~/.])[^\s"'\x60,;]{6,200}/gi, proseSecret],
+  ['password', /(?<=\b(?:password|passwd|passcode|passphrase)\s(?:is|was)\s{1,3}["'\x60]?)(?![-$<{%~/.])[^\s"'\x60,;]{6,200}/gi, proseSecret],
+  ['password', /(?<=(?:密码|口令|密碼)\s{0,3}(?:是|为|為|：|:)\s{0,3}["'“\x60]?)(?![-$<{%~/.])[\x21-\x7E]{6,200}/g, proseSecret],
+  ['basic-auth', /(?<=\bAuthorization["']?\s{0,20}[=:]\s{0,20}["']?Basic\s{1,20})[A-Za-z0-9+/_-]{6,}={0,2}/gi],
+  ['jwt', /\beyJ[A-Za-z0-9_-]{8,2000}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g],
   ['bearer', /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/g],
-  ['email', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g],
+  ['email', /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,63}\b/g],
   ['phone', /(?<![\w.])\+\d{10,15}\b/g],
   ['phone', /(?<![\w.])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}\b/g],
   // +44 20 7946 0958, +86 138-0013-8000, +49 (30) 1234567
   ['phone', /(?<![\w.+])\+\d{1,3}(?:[ .-]?\(?\d{1,4}\)?){2,5}(?![\w.])/g, phoneDigits],
+  ['phone', /(?<![\w.+-])1[3-9]\d(?:\d{8}|-\d{4}-\d{4}| \d{4} \d{4})(?![\w-]|\.\d)/g, mobileCn],
   ['ip', /(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/g, ipv4],
   ['ip', /(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])/gi, ipv6],
 ];
+
+/** What a text must hold for a kind to be in it at all: these patterns look around every character, so most texts skip them. */
+const NEEDS: Record<string, RegExp> = {
+  'private-key': /PRIVATE KEY/,
+  'url-password': /:\/\//,
+  assignment: /pass|pwd|secret|token|api[_-]?key|credential/i,
+  key: /(?:secret|private|access|signing|encryption)[_-]?(?:access[_-]?)?key(?:[_-]?base)?["']?\s{0,20}[=:]/i,
+  password: /\s--[a-z0-9-]*(?:pass|pwd|secret|token|key)|\b(?:password|passwd|passcode|passphrase)\s(?:is|was)\s|密码|密碼|口令/i,
+  'basic-auth': /authorization/i,
+  email: /@/,
+};
 
 const TOKEN = /[A-Za-z0-9_+=-]{32,}/g;
 
@@ -95,8 +130,12 @@ function entropy(s: string): number {
 
 /** Words that make a 40- or 64-character hex run read as a git object id or a digest. */
 const GIT_WORDS = /commit|sha|hash|rev|digest|checksum/i;
+/** Words beside a 0x value of 32 bytes that is public: a transaction, a block, an event's topic. */
+const CHAIN_WORDS = /\btxn?s?\b|transaction|block|topic|bytes32|root|keccak/i;
 
 function looksRandom(tok: string, near = ''): boolean {
+  // 0x and 32 bytes is what an Ethereum private key looks like; an address (20 bytes) is public.
+  if (/^0x[0-9a-f]{64}$/i.test(tok)) return !CHAIN_WORDS.test(near) && looksRandom(tok.slice(2), near);
   if (/^[0-9a-f]+$/i.test(tok)) {
     // Git SHA-1/SHA-256 ids are everywhere in logs, but only with a word saying so; any other all-hex run of 32+ chars is treated as a key.
     if ((tok.length === 40 || tok.length === 64) && GIT_WORDS.test(near)) return false;
@@ -113,11 +152,11 @@ function looksRandom(tok: string, near = ''): boolean {
   return entropy(tok) >= 4.0;
 }
 
-function scan(text: string, extra: RegExp[], only?: ReadonlySet<string>): { text: string; found: { kind: string; match: string }[] } {
+function scan(text: string, extra: RegExp[]): { text: string; found: { kind: string; match: string }[] } {
   const found: { kind: string; match: string }[] = [];
   let out = text;
   for (const [kind, re, valid] of PATTERNS) {
-    if (only && !only.has(kind)) continue;
+    if (NEEDS[kind] && !NEEDS[kind].test(text)) continue;
     out = out.replace(re, (m: string, ...rest: unknown[]) => {
       const at = rest.find((x) => typeof x === 'number') as number;
       if (valid && !valid(m, at, rest.find((x) => typeof x === 'string') as string)) return m;
@@ -132,7 +171,6 @@ function scan(text: string, extra: RegExp[], only?: ReadonlySet<string>): { text
       return '[REDACTED:custom]';
     });
   }
-  if (only && !only.has('entropy')) return { text: out, found };
   out = out.replace(TOKEN, (tok, at: number, all: string) => {
     if (!looksRandom(tok, all.slice(Math.max(0, at - 30), at + tok.length + 30))) return tok;
     found.push({ kind: 'entropy', match: tok });
