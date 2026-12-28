@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultConfig } from '../src/config.js';
@@ -19,7 +19,8 @@ const NOW = new Date('2026-12-20T12:00:00Z');
 /** One computer: its own data folder, and repos JustLikeMe has seen a session in (`github` when it has that remote). */
 function computer(name: string, repos: { folder: string; github?: string }[] = []) {
   const db: Db = openDb(':memory:');
-  const root = (folder: string) => join(home.root(), name, folder);
+  const base = realpathSync.native(home.root()); // long names on Windows, as projects are stored
+  const root = (folder: string) => join(base, name, folder);
   for (const r of repos) {
     mkdirSync(join(root(r.folder), '.git'), { recursive: true });
     writeFileSync(join(root(r.folder), '.git', 'config'), r.github ? `[remote "origin"]\n\turl = git@github.com:${r.github}.git\n` : '');
