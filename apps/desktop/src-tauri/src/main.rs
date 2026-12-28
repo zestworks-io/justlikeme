@@ -670,6 +670,9 @@ fn main() {
         .expect("failed to build JustLikeMe");
 
     app.run(|app, event| match event {
+        // Setup is done and the window exists: scripts/smoke.mjs waits for this line before it quits.
+        #[cfg(debug_assertions)]
+        RunEvent::Ready => eprintln!("jlm: the window is ready"),
         // Any exit request (Cmd-Q, the updater, …) waits until the sidecar is stopped, off the main thread; quit()
         // then exits again with `stopped` set.
         RunEvent::ExitRequested { api, .. } => {

@@ -82,6 +82,14 @@ async function apiOk(info) {
   const r = await fetch(`http://127.0.0.1:${info.port}/api/status`, { headers: { 'x-jlm-token': info.token } });
   if (r.status !== 200) fail(`GET /api/status returned ${r.status}`);
 }
+/** Waits until the app's window exists. The first WebView2 start on a fresh Windows machine takes seconds, and the app
+ *  cannot act on Quit before it is done: asked earlier, the time measured would be the start's, not Quit's. */
+async function windowReady() {
+  for (let i = 0; i < 600 && !log.includes('jlm: the window is ready'); i++) await sleep(50);
+  const line = log.split('\n').find((l) => l.includes('jlm: the window is ready'));
+  if (!line) fail('the window was not ready within 30 s');
+  return line.match(/^\[(\+\d+ ms)\]/)[1];
+}
 const within = (p, ms) => Promise.race([p, sleep(ms).then(() => undefined)]);
 
 // 1. Quit (tray Quit / ExitRequested): the sidecar stops gracefully first (daemon.json removed), then the app exits.
@@ -98,6 +106,7 @@ const within = (p, ms) => Promise.race([p, sleep(ms).then(() => undefined)]);
   console.log(`[quit] core API ok on port ${info.port} (sidecar pid ${info.pid})`);
   if (existsSync(mark)) fail('[quit] the sidecar ran the code NODE_OPTIONS named');
   console.log('[quit] NODE_OPTIONS ignored by the sidecar');
+  console.log(`[quit] window ready at ${await windowReady()}`);
   const quitAt = Date.now();
   writeFileSync(quitFile, '');
   const asked = since();
