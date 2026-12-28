@@ -7,7 +7,7 @@ Every step, from what is read to which file each agent gets. For the short versi
 
 New Claude Code, Codex, Gemini CLI, Cursor, GitHub Copilot, OpenCode, Kilo Code, Cline and Antigravity sessions are read every 10 minutes. Only messages you typed count; agent replies are used only to understand what you were correcting.
 
-A project (its whole repo, with its GitHub review comments) or a single session can be left out on the Sessions page: what was said there is forgotten, and no rules are written into a left-out project.
+A project (its whole repo, with its GitHub review comments) or a single session can be left out on the Sessions page: what was said there is forgotten at once, also by a learning run going on, and no rules are written into a left-out project.
 
 ## 2. Distill
 
@@ -41,7 +41,7 @@ Rejected rules are never proposed again; your edits teach it too.
 
 Rather not review this batch? The inbox's *Decide for me* button decides it once (or for good).
 
-Rather not review at all? Set Settings → Learning → Review suggestions to *Decide for me*: after each learning run JustLikeMe accepts what it learned, merges repeats into your rules, creates suggested playbooks, takes firmer wording for rules that are not followed, and applies. Contradictions and stale rules still wait for you, and so does any suggestion with a link, a command, a setting (an environment variable or a flag), a credential path, or wording that is not from your own messages (it may have come from an agent reply or a paste), so text you did not write never reaches your agents unread. Each pass is listed in Activity as *Decided for you*, and every rule can be deleted and every apply undone.
+Rather not review at all? Set Settings → Learning → Review suggestions to *Decide for me*: after each learning run JustLikeMe accepts what it learned, merges repeats into your rules, creates suggested playbooks, takes firmer wording for rules that are not followed, and applies. Contradictions and stale rules still wait for you, and so does any suggestion with a link, a command, a setting (an environment variable or a flag), a credential path, or wording that is not from your own messages (it may have come from an agent reply or a paste), so text you did not write never reaches your agents unread. Each pass that did something is listed in Activity as *Decided for you*, and every rule can be deleted and every apply undone. An undo lasts: the rules that were new in that apply are held back (send them again from the Apply page), and nothing is applied by itself until there is something else to send.
 
 ## 4. Apply
 
@@ -63,7 +63,7 @@ A rule limited to files is written in each agent's own format: Claude Code's `.c
 
 The Agents page (in the sidebar) lists every agent beside the one you select (installed ones first, a dot showing which need you): what it learns from, the exact files it reads your rules from (with a preview), rule changes waiting to reach it (review the diff and apply them for that agent only), anything wrong with a one-click fix, and two switches: learn from its sessions, and give it your rules (turning that off takes the rules out on the next apply).
 
-Applying has its own page, **Apply** in the sidebar, whose badge counts the rules waiting to go in or come out (each one shows *Not applied yet* on Playbooks); the inbox shows a reminder with *Review and apply* (the first button once a batch is done or everything is decided) that opens it.
+Applying has its own page, **Apply** in the sidebar, whose badge counts the rules waiting to go in or come out (each one shows *Not applied yet* on Playbooks); the inbox shows a reminder with *Review and apply* (the first button once a batch is done or everything is decided) that opens it. Settings → Learning → *Apply accepted rules automatically* (off by default) does it for you about 30 seconds after your last change; an apply you undo stays undone.
 
 Rules accepted or reworded one at a time can end up repeating or contradicting each other. After each learning run (only when a rule is new or changed, in one model call) your accepted rules are compared with each other, and the Apply page starts with what was found. Rules that say much the same come with one rule to replace them: edit it, then merge, and it keeps every quote behind the ones it replaces; or keep them separate. A pair that contradicts says why: edit, hold back or delete either, or keep both. Nothing is merged without you, also in *Decide for me*. When rules have changed since the last look, *Check now* compares them before you apply.
 
@@ -71,7 +71,7 @@ The page lists the rules it adds and which agents each one goes to (new, changed
 
 You see the diff first, every earlier apply shows the rules it put in and took out, and every apply can be undone.
 
-A file you edit between the preview and the apply keeps your edit: our section is put into it as it is then, and a whole file of ours you changed is skipped. Files are replaced in one step (a symlinked `~/.claude/CLAUDE.md` stays a symlink), and one apply runs at a time, whether from the app or `jlm`.
+A file you edit between the preview and the apply keeps your edit: our section is put into it as it is then, and a whole file of ours you changed is skipped. A file that is not saved as UTF-8, or that cannot be read, is never written: the plan says so, and the other files still get your rules. Files are replaced in one step (a symlinked `~/.claude/CLAUDE.md` stays a symlink), and one apply runs at a time, whether from the app or `jlm`.
 
 ## 5. Is it working?
 
@@ -96,7 +96,7 @@ format. Edits are redacted like everything else that is sent. With none, the pro
 
 ## Export and import
 
-A playbook can be exported as one readable Markdown file and imported on another computer; all of them can be exported at once, one file each, and several files imported together. The file holds the rules only, with their type, scope and path limits: no quotes, ids or notes. Secrets, emails and phone numbers are redacted again, and a project is named by its GitHub `owner/repo`, which finds the importer's own checkout. A rule for a project with no GitHub name is left out, and the export says so. Imported rules arrive in the Inbox as suggestions under the file's name: learning does not merge or expire them, *Decide for me* leaves them to you, and nothing is a rule before you accept it. A rule whose scope can't be read, or that hides text from whoever reads the file, is refused rather than guessed at.
+A playbook can be exported as one readable Markdown file and imported on another computer; all of them can be exported at once, one file each, and several files imported together. The file holds the rules only, with their type, scope and path limits: no quotes, ids or notes. Secrets, emails and phone numbers are redacted again, and a project is named by its GitHub `owner/repo`, which finds the importer's own checkout. A rule for a project with no GitHub name is left out, and the export says so. Imported rules arrive in the Inbox as suggestions under the file's name: learning does not merge or expire them, *Decide for me* leaves them to you, and nothing is a rule before you accept it. A rule whose scope can't be read, or that hides text from whoever reads the file (comments, invisible characters), is refused rather than guessed at. Emoji, and languages written with joining characters, are fine.
 
 ## Playbook files
 

@@ -70,6 +70,7 @@ If an agent changes its format, open an issue with the *An agent changed its for
 - Code style: follow the file you are in. Comments are short and say why, not what.
 - Anything that writes into a user's files goes through apply (diff, backup, undo). Anything that sends data
   anywhere new needs an update to PRIVACY.md.
-- `pnpm lint`, `pnpm typecheck` and `pnpm test` must pass. CI also runs `cargo check` on the desktop app.
-- Database schema changes: add a nullable column to `COLUMNS` or an index to `INDEXES` in `packages/core/src/db.ts`;
+- `pnpm lint`, `pnpm typecheck` and `pnpm test` must pass. CI also builds the desktop app, runs its smoke test
+  and its Rust tests (`cargo test`).
+- Database schema changes: add a nullable column to `COLUMNS`, or a table or index to `ADDED`, in `packages/core/src/db.ts`;
   anything else is a new entry at the end of `MIGRATIONS`, with a test.

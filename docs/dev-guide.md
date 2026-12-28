@@ -154,7 +154,8 @@ language's own separator.
 1. Add it to `ConfigSchema` in `packages/core/src/config.ts` with a default, so older config files still load.
    Unknown or out-of-range values should fall back rather than fail the whole file.
 2. Show it in Settings: `packages/ui/src/components/LearningSettings.tsx` (learning), or `pages/Settings.tsx`
-   (general). Use the app's `Select`, `Switch` and `Row` components.
+   (general). Use the app's `Select`, `Switch` and `Row` components. List it for `jlm config` in
+   `packages/cli/src/settings.ts`.
 3. Test the schema (`packages/core/test/config.test.ts`) and the control.
 
 ### A prompt
@@ -172,7 +173,7 @@ fixture-based test.
 
 ### The database
 
-Add a nullable column to `COLUMNS`, or an index to `INDEXES`, in `packages/core/src/db.ts`. Anything else is a new
+Add a nullable column to `COLUMNS`, or a table or index to `ADDED`, in `packages/core/src/db.ts`. Anything else is a new
 entry at the end of `MIGRATIONS`, with a test.
 
 ## Build
@@ -205,11 +206,14 @@ Releases are built by `.github/workflows/release.yml` when a `v*` tag is pushed.
 2. **Tag and push:** `git tag v0.2.0 && git push origin v0.2.0`. A tag with a `-` (`v0.2.0-beta.1`) is a prerelease,
    published to npm under the `next` tag.
 3. **The workflow:**
-   - **preflight** checks the updater public key is set and every README's version badge matches;
+   - **preflight** checks the updater public key is set, every version field is the tag's and every README's version
+     badge matches, then waits (up to an hour) for the commit's CI run and stops unless it passed. So the commit must be
+     on `main`; pushing it together with the tag is fine. After a CI failure that is not the code's, re-run CI, then
+     the release;
    - **desktop** builds for macOS (Apple Silicon and Intel, signed ad hoc, not by Apple), Windows and Linux (not signed),
      and uploads to a **draft** GitHub release with the updater's `latest.json`;
    - **npm** publishes `justlikeme` with provenance.
-4. **Publish the draft** release on GitHub once you've checked it. Installed apps see the update on their next launch.
+4. **Publish the draft** release on GitHub once you've checked it. Installed apps see the update within a day, or on their next launch.
 
 The repository needs two secrets, for updates: `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 The macOS app is signed ad hoc, not by Apple, so there are no Apple secrets. npm needs no token: the workflow publishes
@@ -224,11 +228,13 @@ in `plugins.updater.pubkey` in `tauri.conf.json`; until then, preflight stops th
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request:
 
-- **test:** `pnpm typecheck` and `pnpm test` on macOS, Windows and Linux;
-- **desktop:** `cargo check` of the Tauri app;
+- **test:** `pnpm lint`, `pnpm typecheck` and `pnpm test` on macOS, Windows and Linux;
 - **desktop-smoke:** builds the app and launches it on macOS, Windows and Linux (under a virtual display): Quit stops
-  the background service cleanly, a killed app's service stops by itself, and an app that finds another service
-  running leaves it alone.
+  the background service cleanly, a killed app's service stops by itself, an app that finds another service
+  running leaves it alone, and a service that dies is started again. On Linux also `cargo test`, and `cargo check` of
+  the updater code, which debug builds leave out.
+
+A newer push to the same branch cancels the older run.
 
 Dependabot (`.github/dependabot.yml`) opens weekly updates for npm, Cargo and GitHub Actions. It skips major
 `@types/node` updates: the types stay on the oldest Node the app supports, so code can't use newer APIs. GitHub

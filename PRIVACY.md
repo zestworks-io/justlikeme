@@ -58,9 +58,11 @@ duplicates, spot contradictions, suggest playbooks and reword rules you are not 
 when they are stored, so their unredacted text is never kept or sent. A rule the model returns that holds a secret is
 dropped, and the rest are redacted again.
 File and project paths are not redacted. It replaces with `[REDACTED:<kind>]`: private keys; Anthropic,
-OpenAI, GitHub, AWS, Google and Slack keys and tokens; Slack webhooks; passwords in URLs; values assigned to
-`password` / `secret` / `token` / `api_key`-like names; JWTs; `Bearer` tokens; email addresses; phone numbers; IP
-addresses (IPv4 and IPv6); and
+OpenAI, GitHub, GitLab, AWS, Google, Slack, DigitalOcean, Shopify and Supabase keys and tokens; Slack webhooks;
+passwords in URLs; values assigned to `password` / `secret` / `token` / `api_key` / `secret_access_key`-like names, or
+given to a `--password`-like flag; a word with letters and digits after "the password is" or "密码是"; JWTs; `Bearer`
+tokens and `Basic` authorization; email addresses; phone numbers (a Chinese mobile number without +86 only beside a word
+like "phone" or "手机"); IP addresses (IPv4 and IPv6); and
 long random-looking strings (by character mix and entropy). Redaction is pattern based: it cannot catch every secret,
 so treat what you type to your agents as what may be sent.
 
@@ -68,7 +70,7 @@ so treat what you type to your agents as what may be sent.
 
 - **`gh`** calls the GitHub API (`api.github.com`, or your GitHub Enterprise host) with your login, to list your
   review comments. Only when learning from GitHub is on (Settings).
-- **Update check** (desktop app only): on launch it fetches
+- **Update check** (desktop app only): on launch and once a day, unless you turn it off in Settings → About, it fetches
   `https://github.com/zestworks-io/justlikeme/releases/latest/download/latest.json`. When a newer version exists it
   downloads it from GitHub Releases and verifies its signature, then asks you; nothing is installed until you choose
   *Restart to install*. The request carries no identifier beyond what any HTTPS request does (your IP address, the

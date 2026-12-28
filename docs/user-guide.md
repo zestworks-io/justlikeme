@@ -34,12 +34,13 @@ jlm doctor   # which agents are found, and what to install or sign in to
 jlm ui       # starts the background service and opens the app in your browser
 ```
 
-`jlm doctor` prints one line per agent: `✓` when it's ready, `✗` with the command that fixes it.
+`jlm doctor` prints one line per agent: `✓` when it's ready, `–` when it's not installed, `✗` when it's not signed in,
+and the command that fixes it.
 
 ```
-✓ claude 2.1.339
-✗ codex  →  npm install -g @openai/codex  (or: brew install codex)
-✗ gh 2.102.0  →  gh auth login
+✓ Claude Code     2.1.339
+– Codex           not installed  →  npm install -g @openai/codex  (or: brew install codex)
+✗ GitHub CLI      not signed in  →  gh auth login
 ```
 
 On first launch, setup finds your agent and reads your recent sessions on its own. Change how far back it reads or which
@@ -53,7 +54,7 @@ every 4 hours (you can change this in [Settings](#settings)).
 
 ## Inbox: review what it learned
 
-![The Inbox: a suggested playbook selected, with contradictions and new rules listed beside it](images/inbox.png)
+![The Inbox: a new rule selected, with the quotes behind it; a suggested playbook and a contradiction listed beside it](images/inbox.png)
 
 The Inbox holds everything that needs a decision, most important first:
 
@@ -208,8 +209,14 @@ under Earlier applies brings it back.
 
 The app lists every apply under **Earlier applies** (the newest 8, then **Show more**), with how many rules it put in and took out. Click one to see them: the rules it put into agents'
 files and the ones it took out, each with the agents. **Undo** asks first, then puts every file back as it was before
-that apply. A file a later apply wrote again (or that you edited since) is left alone, and the app tells you which
-ones: undo the later apply first.
+that apply. A file a later apply wrote again is left alone, and the app tells you which ones: undo the later apply
+first. So is one it cannot read or write now: fix that, then undo again. In a file you edited since, only our section goes
+back; a file or project you deleted stays deleted. With *Decide for me* or *Apply accepted rules automatically* on, the rules that were
+new in that apply are also held back, so they are not sent again by themselves; **Send to agents** does.
+
+A file that is not saved as UTF-8 (Notepad and older PowerShell can save UTF-16) is skipped, as writing to it would damage
+your text: save it as UTF-8, then apply again. Rules that only go into such a file, or one JustLikeMe cannot read, are
+listed under **Can't be written yet**, and **Files** says what is wrong with it.
 
 From the command line:
 
@@ -226,7 +233,7 @@ jlm undo <applyId>    # put those files back
 The Agents page lists every supported agent, installed ones first. A dot marks the ones that need you. For the
 selected agent you see:
 
-- whether it's found and signed in;
+- whether it's ready, needs you or isn't signed in, with its version;
 - skills it isn't getting because another skill has the same name, with a link to the Apply page to replace them;
 - rule changes waiting to reach it, with **Review changes** to apply them for that agent only;
 - two switches: **Learn from its sessions**, and **Give it my rules** (turning that off takes your rules out on the
@@ -237,10 +244,11 @@ selected agent you see:
 
 ![Activity: learning runs by day, what each read and found, and the tokens it used](images/activity.png)
 
-A small chart shows how many new rules were found on each of the last 7 days. Below it, Activity lists everything
-JustLikeMe did with your agent: each learning run, with what it read, the rules it found,
+A small chart shows how many new rules were found on each of the last 7 days, beside the runs, tokens and failures of
+those days. Below it, Activity lists everything JustLikeMe did with your agent: each learning run, with what it read, the rules it found,
 how long it took and the tokens it used. A run with nothing new to read calls no model and uses no tokens. A
-run that compared your rules says how many could be merged or contradict each other. A line in amber says when part of a run didn't finish; the next one tries that part again. Open a run to read
+run that compared your rules says how many could be merged or contradict each other. A line in amber says when part of a run didn't finish; a later one tries that part again. A failed run says what
+to do about it. Open a run to read
 everything it found, as it read when the run ended: contradictions, suggested playbooks, new rules, and the rules you
 have that it found more evidence for. Each says what became of it since, with a link to it in your Inbox or playbook.
 Search runs, by a rule's words too, or show only failed ones. **Schedule** lists every scheduled job, each
@@ -270,27 +278,32 @@ leave out a single session from its row.
 ![Settings → Learning: schedule, history window, review mode and clean-up](images/settings-learning.png)
 
 **General:** theme, language (English, 简体中文, 繁體中文, 日本語, 한국어, Español; your rules stay in the language you
-wrote them in), and the open-source licenses.
+wrote them in), and the open-source licenses. In the desktop app also: open at login, and **Remind me when something
+waits for me** (on by default), a notification for suggestions to review and rules not applied yet, once a day at most
+and only with counts. In **About**: **Check for updates once a day** (on by default; also at launch).
 
 **Learning:**
 
 | Setting | What it does | Default |
 |---|---|---|
-| Learn from new sessions on its own | Runs learning on a schedule. Off: sessions are still read, but no model is called. | On |
+| Learn from new sessions on its own | Runs learning on a schedule. Off: sessions are still read, but no model is called, not by *Run now* either. | On |
 | Learn every | 1, 2, 4, 6 or 12 hours, or once a day. *Run now* is never held back. | 4 hours |
 | Read history from the last | Older sessions and review comments are not read. | 90 days |
 | Catch up on learning when the computer wakes up | A missed run happens once, not once per missed hour. | On |
 | Learn from my GitHub review comments | Reads the review comments you wrote, through your own `gh` login. | On |
 | Skip what agents wrote as me | Leaves out review comments an agent or GitHub app posted with your account, and messages with a line starting with one of the *Agent markers* (`🤖`, `Generated with`, `Co-Authored-By:`, which you can edit). | On |
 | Review suggestions | *I review them*, or *Decide for me*. | I review them |
+| Apply accepted rules automatically | Applies what waits about 30 seconds after your last change, while JustLikeMe runs. An apply you undo stays undone. Not shown with *Decide for me*, which applies too. | Off |
 | Suggest a rule after you have said it | Fewer mentions is sooner but noisier. Red lines are suggested the first time. | 4 times |
 | Clear undecided suggestions after | Ones nothing new was said about. | 30 days |
 | Clear Activity after | This month's runs always stay. | 90 days |
 
 Settings → Learning also holds the agent learning runs through, the model it uses, and a monthly budget. When the
-budget is used up, learning waits until next month and the Inbox says so.
+budget is used up, learning waits until next month and the Inbox says so. When your agent's own usage limit is reached,
+learning goes on by itself about 5 hours later; the Inbox says when, and **Try now** (there, or in place of *Run now*)
+tries sooner.
 
-**Prompts:** what JustLikeMe tells the model, and how to change it. There are four: *Reading history* (what to learn,
+**Prompts:** what JustLikeMe tells the model, and how to change it. There are five: *Reading history* (what to learn,
 what to skip, how to word a rule), *Combining rules* (repeats, related rules, contradictions, product decisions to
 drop), *Comparing your rules* (which accepted rules to merge, contradictions), *Suggesting playbooks* and *Firmer wording*. Each opens with its editable parts filled in; **The whole prompt**
 shows everything that is sent. The rest is fixed, because JustLikeMe needs it to read the answer.
@@ -318,7 +331,7 @@ The `jlm` command comes with `npm install -g justlikeme`. It uses the same data 
 |---|---|
 | `jlm ui` | Start the background service if needed and open the app in your browser |
 | `jlm daemon` | Run the background service in the foreground |
-| `jlm status` | What was learned, and whether the background service is running |
+| `jlm status` | What was learned, what waits for you, whether learning is off or waiting, and whether the background service is running |
 | `jlm doctor` | Check your agents and the GitHub CLI, and say what to install or sign in to |
 | `jlm learn` | Read new sessions and learn from them now (like *Run now*) |
 | `jlm review` | Go through the suggestions waiting for you in the terminal, one key each; see [Review in the terminal](#review-in-the-terminal) |
@@ -363,7 +376,7 @@ $ jlm apply --dry-run
 ### Review in the terminal
 
 `jlm review` asks the Inbox's decisions one at a time, in the same order as the app: suggestions that disagree, ones
-that contradict a rule you accepted, then new rules, red lines first. Each shows its type, playbook, scope, how many
+that contradict a rule you accepted, then new rules, imported ones and red lines first. Each shows its type, playbook, scope, how many
 quotes back it and the strongest one.
 
 ```
@@ -386,8 +399,10 @@ a accept   e edit   s not now   r reject   n next   q quit
 
 Suggested playbooks, rules your agents are not following, and suggestions a rule already covers are decided in the
 app; `jlm review` says when any wait there. Without a terminal (in a script, or from an agent), `jlm review` lists
-instead, and `jlm review accept|skip|reject <id>` decides one by its id or the start of it. Accepted rules reach your
-agents with the next `jlm apply`.
+instead, and `jlm review accept|skip|reject <id>` decides one by its id or the start of it.
+
+When you accepted something, `jlm review` ends by showing what an apply would write and asks *Write this to your agents
+now?*: **y** writes it, as `jlm apply` does, and Enter leaves it for later.
 
 ### Rules, add and settings in the terminal
 
@@ -405,7 +420,8 @@ line.
   `--here`. Your agents can run it too, when you tell one to remember something.
 - **`jlm config`** lists every setting from Settings, with its value. Choose one to change it: a switch or a choice
   from a menu, a number or text typed. `jlm config set minQuotes 3` does the same from a script; `none` empties an optional setting such as
-  `model` or `monthlyBudgetUsd`, which then goes back to its default.
+  `model` or `monthlyBudgetUsd`, which then goes back to its default. `jlm config set learn false` turns learning off, and
+  `jlm config set remind false` the daily reminder.
 
 Added and changed rules reach your agents with the next `jlm apply`.
 
@@ -417,6 +433,9 @@ Added and changed rules reach your agents with the next `jlm apply`.
 | *…its command is not found* | Install the agent (`jlm doctor` prints the command), or choose another one in Settings → Learning. |
 | *The GitHub CLI is not signed in* | Run `gh auth login`, or turn off *Learn from my GitHub review comments*. |
 | *This month's learning budget is used up* | Raise the budget in Settings → Learning, or wait for next month. |
+| *Back to the default, as what was saved could not be read* | `config.json` had a value JustLikeMe does not know. Set the settings it names again. |
+| *JustLikeMe's service is not answering* | The window reconnects by itself once the background service is back. If it stays, quit and reopen the app, or run `jlm ui` and use the window it opens. |
+| *Not saved: a rule here changed since you opened this* | The rule was changed elsewhere (another window, the terminal, *Decide for me*). What you typed is still there: look it over and save again. |
 | A rule keeps showing as *Not followed* | Take the firmer wording it offers, or make it a red line. |
 | macOS says it *could not verify* JustLikeMe | The app isn't signed by Apple yet. Open System Settings → Privacy & Security and choose **Open Anyway** (once). |
 | A folder stays blocked after an update, though its switch is on | macOS ties folder access to the exact build of an app not signed by Apple. In the app's notice choose **Open System Settings**, then turn JustLikeMe off and on again under Files & Folders. |
@@ -450,5 +469,5 @@ jlm uninstall --keep-data  # the same, but keep your rules, playbooks and histor
 Quit the app first. In a terminal it asks before it removes anything; `--yes` skips that, and a script needs it.
 Uninstall takes out every section, rule file, skill link and ignore line an apply wrote, but only where JustLikeMe's
 marker is still there: a file you have since made your own is listed as left behind, not touched. A skill of yours that
-**Replace** set aside goes back in its place.
+**Replace** set aside goes back in its place; if it cannot, `~/.justlikeme` is kept and the skill's place in it is listed.
 Then move the app itself to the Trash.
