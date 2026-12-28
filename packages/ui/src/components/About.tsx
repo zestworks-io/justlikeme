@@ -2,16 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type UpdaterState } from '../api';
 import { t } from '../i18n';
 import { LicensesRow, REPO } from './Licenses';
-import { Row } from './settings';
+import type { Config } from '../types';
+import { Row, Switch, type Put } from './settings';
 
 /** This build's version (vite.config.ts). */
 export const VERSION = import.meta.env.JLM_VERSION;
 
 /** What About shows: the desktop updater's state, or what npm said (`available`: the browser, or a desktop build that cannot update itself). */
-type Check = UpdaterState | { state: 'idle' } | { state: 'available'; version: string };
+type Check = UpdaterState | { state: 'available'; version: string };
 
 /**
- * The version, and whether it is the newest. The desktop app shows what its updater found (it checks at launch) and
+ * The version, and whether it is the newest. The desktop app shows what its updater found (it checks at launch and once a day) and
  * installs from here; elsewhere Check for updates asks npm, only when clicked.
  */
 function VersionRow() {
@@ -64,8 +65,7 @@ function VersionRow() {
     : check.state === 'ready' ? t('Version {version} is downloaded and ready to install.', { version: check.version })
     : check.state === 'available' ? `${t('Version {version} is available.', { version: check.version })} ${how}`
     : check.state === 'failed' ? t("Couldn't check for updates: {error}", { error: check.error })
-    : check.state === 'unavailable' ? t('Check for updates to see whether a newer version is out.')
-    : desk ? t('New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.')
+    : desk ? t('Check for updates to see whether a newer version is out.')
     : t('To update, run jlm upgrade.');
 
   return (
@@ -84,10 +84,18 @@ function VersionRow() {
 }
 
 /** Settings → About. */
-export function About() {
+export function About({ cfg, put }: { cfg: Config; put: Put }) {
   return (
     <div className="set-card">
       <VersionRow />
+      {window.__JLM__?.desktop ? (
+        <Row id="set-update-check" label={t('Check for updates once a day')} help={t('A new version downloads by itself. You choose when to install it.')}>
+          <Switch id="set-update-check" checked={cfg.updateCheck ?? true} onChange={(e) => {
+            const updateCheck = e.target.checked;
+            void put({ updateCheck }, (c) => ({ ...c, updateCheck }));
+          }} />
+        </Row>
+      ) : null}
       <LicensesRow />
       <Row label={t('Source code')} help={t('JustLikeMe is open source.')}>
         <a href={REPO} target="_blank" rel="noreferrer">{t('Open on GitHub')}</a>

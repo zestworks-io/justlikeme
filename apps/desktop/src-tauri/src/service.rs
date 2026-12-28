@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 pub struct DaemonInfo {
@@ -79,6 +79,22 @@ pub fn learning_on(config: &str) -> Option<bool> {
     serde_json::from_str::<Config>(config).ok()?.learn
 }
 
+/// Whether to look for a new version by itself (config `updateCheck`); on when the file does not say or cannot be read.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub fn update_check_on() -> bool {
+    std::fs::read_to_string(jlm_home().join("config.json")).map_or(true, |text| update_check_in(&text))
+}
+
+fn update_check_in(config: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(config).ok().and_then(|c| c.get("updateCheck")?.as_bool()).unwrap_or(true)
+}
+
+/// Whether a day has passed since `last`; also when the clock was set back, or never.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub fn day_passed(last: Option<SystemTime>, now: SystemTime) -> bool {
+    last.is_none_or(|t| now.duration_since(t).map_or(true, |d| d >= Duration::from_secs(24 * 60 * 60 - 60)))
+}
+
 /// Why the service stopped, when this line of its stderr says so: its own last words ("jlm-core: …", sidecar.ts), or
 /// the error Node prints before a stack trace.
 pub fn reason_in(line: &str) -> Option<String> {
@@ -127,6 +143,16 @@ mod tests {
             String::from_utf8_lossy(&buf[..n]).into_owned()
         });
         (info, asked)
+    }
+
+    #[test]
+    fn looks_for_updates_once_a_day_unless_turned_off() {
+        assert!(update_check_in("{}") && update_check_in("not json") && update_check_in("{\"updateCheck\":true}"));
+        assert!(!update_check_in("{\"updateCheck\":false}"));
+        let now = SystemTime::now();
+        let ago = |h: u64| Some(now - Duration::from_secs(h * 3600));
+        assert!(day_passed(None, now) && day_passed(ago(24), now) && !day_passed(ago(23), now));
+        assert!(day_passed(Some(now + Duration::from_secs(3600)), now));
     }
 
     #[test]

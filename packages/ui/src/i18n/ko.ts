@@ -400,7 +400,6 @@ export const DICT: Record<string, string> = {
   "About": "정보",
   "Which version you have, its license, and where to get help.": "사용 중인 버전, 라이선스, 도움을 받을 수 있는 곳입니다.",
   "Version": "버전",
-  "New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.": "새 버전은 자동으로 다운로드됩니다. 설치하려면 JustLikeMe 메뉴에서 '업데이트 준비됨'을 선택하십시오.",
   "To update, run jlm upgrade.": "업데이트하려면 jlm upgrade를 실행하십시오.",
   "What's new": "새로운 기능",
   "Source code": "소스 코드",
@@ -1005,4 +1004,9 @@ export const DICT: Record<string, string> = {
   "Your agent took too long to answer. Try again later.": "에이전트의 응답이 너무 오래 걸렸습니다. 나중에 다시 시도하십시오.",
   "Your agent gave an answer that could not be read. Try again later.": "에이전트의 답변을 읽을 수 없습니다. 나중에 다시 시도하십시오.",
   "Your agent stopped with an error. Try again later.": "에이전트가 오류로 중단되었습니다. 나중에 다시 시도하십시오.",
+  "Apply accepted rules automatically": "수락한 규칙을 자동으로 적용",
+  "About 30 seconds after your last change. An apply you undo stays undone.": "마지막 변경 후 약 30초 뒤에 적용합니다. 취소한 적용은 취소된 상태로 유지됩니다.",
+  "Applied automatically in a moment": "잠시 후 자동으로 적용됩니다",
+  "Check for updates once a day": "하루에 한 번 업데이트 확인",
+  "A new version downloads by itself. You choose when to install it.": "새 버전은 자동으로 다운로드됩니다. 설치 시점은 직접 선택합니다.",
 };

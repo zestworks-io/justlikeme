@@ -155,13 +155,13 @@ describe.skipIf(!canRun)('interactive screens, in a terminal', { timeout: 60_000
   });
 
   it('jlm config: a number typed, a switch from a menu, a wrong value said and not saved', () => {
-    const minQuotes = DOWN.repeat(8);
+    const minQuotes = DOWN.repeat(9);
     const r = drive(['config'], [
       [['Settings', 'q back'], `${minQuotes}${ENTER}`],
       ['minQuotes: ', `${CLEAR}3${ENTER}`],
       [['✓ minQuotes = 3', 'Settings', 'q back'], ENTER],
       ['minQuotes: ', `${CLEAR}30${ENTER}`],
-      [['jlm: minQuotes: a whole number from 1 to 20', 'Settings', 'q back'], `${UP.repeat(5)}${ENTER}`],
+      [['jlm: minQuotes: a whole number from 1 to 20', 'Settings', 'q back'], `${UP.repeat(6)}${ENTER}`],
       [['catchUp', 'q back'], `${DOWN}${ENTER}`],
       [['✓ catchUp = false', 'Settings', 'q back'], 'q'],
     ]);

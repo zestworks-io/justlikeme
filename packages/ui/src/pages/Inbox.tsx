@@ -86,7 +86,9 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
   const [suggested, setSuggested] = useState<PlaybookSuggestionData[]>([]);
   const [health, setHealth] = useState<Awaited<ReturnType<typeof loadHealth>>>({ unfollowed: [], stale: [] });
   /** What the next apply changes, in rules: the reminder and the done screens open the Apply page. */
-  const { n: unapplied, words: unappliedWords, stuck } = waitingToApply(status?.counts);
+  const { n: toApply, words: unappliedWords, stuck } = waitingToApply(status?.counts);
+  /** Nothing to ask for while it is about to be applied by itself. */
+  const unapplied = status?.applySoon && !stuck ? 0 : toApply;
   const [loadError, setLoadError] = useState<string | null>(null);
   /** The selected row, and on a narrow window whether its detail has the screen. */
   const [sel, setSel] = useState<string | null>(null);

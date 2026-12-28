@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+#[cfg(not(debug_assertions))]
+use std::time::SystemTime;
 use tauri::menu::{Menu, MenuItem};
 #[cfg(not(debug_assertions))]
 use tauri_plugin_updater::Update;
@@ -68,6 +70,9 @@ enum UpdateState {
     /// This build cannot update itself (a debug build, or no updater key): About asks npm instead.
     #[default]
     Unavailable,
+    /// Not looked yet (config `updateCheck` is off, or the first check is about to start).
+    #[cfg_attr(debug_assertions, allow(dead_code))]
+    Idle,
     Checking,
     UpToDate,
     /// Downloaded and verified; installs when the user chooses Restart to install.
@@ -574,7 +579,7 @@ fn updater_pubkey(app: &AppHandle) -> Option<String> {
 
 /// Checks GitHub Releases for a newer version and downloads it (the plugin verifies it against the pubkey), then
 /// offers it in the tray, a notification and Settings → About. Nothing is installed until the user chooses it. Runs at
-/// launch and from About; a check already running, or an update already downloaded, is left as it is.
+/// launch, once a day (keep_updated) and from About; a check already running, or an update already downloaded, is left as it is.
 #[cfg(not(debug_assertions))]
 fn check_update(app: AppHandle) {
     use tauri_plugin_updater::UpdaterExt;
@@ -630,6 +635,28 @@ fn check_update(app: AppHandle) {
             }
         }
         notify(&app, "Update ready: restart to install", &format!("JustLikeMe {version} is downloaded. Choose \"Update ready\" in the JustLikeMe menu when you want to restart.{}", FOLDER_NOTE));
+    });
+}
+
+/// Checks at launch and once a day while the setting is on. The setting is read from the file, not asked of the service: a
+/// version whose service does not start must still find the one that fixes it. By the wall clock, as a computer asleep
+/// does not count as time for `Instant`; a check that failed (offline) is tried again an hour later.
+#[cfg(not(debug_assertions))]
+fn keep_updated(app: AppHandle) {
+    if updater_pubkey(&app).is_none() {
+        return; // About asks npm instead (UpdateState::Unavailable)
+    }
+    set_update_state(&app, UpdateState::Idle);
+    std::thread::spawn(move || {
+        let mut last: Option<SystemTime> = None;
+        loop {
+            let failed = matches!(*app.state::<Shell>().update_state.lock().unwrap(), UpdateState::Failed { .. });
+            if service::update_check_on() && (failed || service::day_passed(last, SystemTime::now())) {
+                last = Some(SystemTime::now());
+                check_update(app.clone());
+            }
+            std::thread::sleep(Duration::from_secs(60 * 60));
+        }
     });
 }
 
@@ -737,7 +764,7 @@ fn main() {
             keep_connected(handle.clone(), woken);
 
             #[cfg(not(debug_assertions))]
-            check_update(handle.clone());
+            keep_updated(handle.clone());
             Ok(())
         })
         .on_window_event(|window, event| {

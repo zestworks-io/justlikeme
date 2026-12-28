@@ -3,7 +3,7 @@
  * does the rest (it checks the download's signature, then restarts the app). One line each way: UPDATE_REQUEST on our
  * stdout, "update {state}" on our stdin (main.rs).
  */
-export type AppUpdateState = { state: 'unavailable' | 'checking' | 'up-to-date' } | { state: 'ready'; version: string } | { state: 'failed'; error: string };
+export type AppUpdateState = { state: 'unavailable' | 'idle' | 'checking' | 'up-to-date' } | { state: 'ready'; version: string } | { state: 'failed'; error: string };
 
 export const UPDATE_REQUEST = '{"request":"update"}';
 const STATE_LINE = 'update ';

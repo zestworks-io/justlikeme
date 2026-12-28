@@ -106,6 +106,8 @@ const ConfigSchema = z.object({
     .default({ skip: true, markers: [...DEFAULT_MARKERS] }),
   /** `auto` ("decide for me"): after each learning run JustLikeMe decides the Inbox itself and applies (core autoResolve). */
   review: z.enum(['manual', 'auto']).default('manual'),
+  /** Accepted rules go to the agents by themselves, shortly after the last change (Core.applySoon). */
+  autoApply: z.boolean().default(false),
   /**
    * Hours between learning runs (a run with nothing new calls no model). Replaced a daily run limit (dailyRunCap):
    * an old config is moved over by migrate() below.
@@ -115,6 +117,8 @@ const ConfigSchema = z.object({
   learn: z.boolean().default(true),
   /** A desktop reminder, at most once a day, when decisions or unapplied rules wait (Core.remind). */
   remind: z.boolean().default(true),
+  /** The desktop app looks for a new version at launch and once a day (read by the app itself: main.rs keep_updated). */
+  updateCheck: z.boolean().default(true),
   catchUp: z.boolean().default(true),
   writeTrackedFiles: z.boolean().default(false),
   minConfidence: z.number().min(0).max(1).default(0.5),

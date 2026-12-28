@@ -36,6 +36,7 @@ export const SETTINGS: readonly Setting[] = [
     kind: 'choice',
     choices: ['manual', 'auto'],
   },
+  { key: 'autoApply', about: 'Apply accepted rules by themselves, about 30 seconds after your last change (while the app or service runs)', kind: 'bool' },
   { key: 'minQuotes', about: 'Suggest a rule after you have said it this many times', kind: 'int', min: 1, max: 20 },
   { key: 'inboxExpiryDays', about: 'Clear undecided suggestions after N days (0: never)', kind: 'int', min: 0, max: 365 },
   { key: 'activityRetentionDays', about: 'Clear Activity after N days (0: never)', kind: 'int', min: 0, max: 3650 },
@@ -46,6 +47,7 @@ export const SETTINGS: readonly Setting[] = [
   { key: 'minConfidence', about: 'Rules less sure than this (0 to 1) are not written for your agents', kind: 'number', min: 0, max: 1 },
   { key: 'writeTrackedFiles', about: 'Write rules into project files tracked by git', kind: 'bool' },
   { key: 'remind', about: 'Remind me once a day when something waits for me (desktop app)', kind: 'bool' },
+  { key: 'updateCheck', about: 'Look for a new version at launch and once a day (desktop app)', kind: 'bool' },
   { key: 'ui.theme', about: 'Theme', kind: 'choice', choices: THEMES },
   { key: 'ui.language', about: 'Language', kind: 'choice', choices: LANGUAGES },
   ...AGENTS.flatMap((a): Setting[] => [

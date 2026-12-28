@@ -400,7 +400,6 @@ export const DICT: Record<string, string> = {
   "About": "關於",
   "Which version you have, its license, and where to get help.": "你使用的版本、授權條款，以及取得協助的地方。",
   "Version": "版本",
-  "New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.": "新版本會自動下載；在 JustLikeMe 選單中選擇「更新已就緒」即可安裝。",
   "To update, run jlm upgrade.": "若要更新，請執行 jlm upgrade。",
   "What's new": "新功能",
   "Source code": "原始碼",
@@ -1005,4 +1004,9 @@ export const DICT: Record<string, string> = {
   "Your agent took too long to answer. Try again later.": "你的 agent 太久沒有回應。請稍後再試。",
   "Your agent gave an answer that could not be read. Try again later.": "無法讀取你的 agent 給的回答。請稍後再試。",
   "Your agent stopped with an error. Try again later.": "你的 agent 發生錯誤而停止。請稍後再試。",
+  "Apply accepted rules automatically": "自動套用已接受的規則",
+  "About 30 seconds after your last change. An apply you undo stays undone.": "在你最後一次更改約 30 秒後套用。你復原的套用不會再自動套用。",
+  "Applied automatically in a moment": "稍後會自動套用",
+  "Check for updates once a day": "每天檢查一次更新",
+  "A new version downloads by itself. You choose when to install it.": "新版本會自動下載，何時安裝由你決定。",
 };

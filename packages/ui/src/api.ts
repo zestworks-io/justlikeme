@@ -6,7 +6,7 @@ interface Connection {
 }
 
 /** The desktop app's updater (apps/desktop main.rs, INIT_SCRIPT). */
-export type UpdaterState = { state: 'unavailable' | 'checking' | 'up-to-date' } | { state: 'ready'; version: string } | { state: 'failed'; error: string };
+export type UpdaterState = { state: 'unavailable' | 'idle' | 'checking' | 'up-to-date' } | { state: 'ready'; version: string } | { state: 'failed'; error: string };
 export interface DesktopUpdater {
   status: () => Promise<UpdaterState>;
   check: () => Promise<UpdaterState>;

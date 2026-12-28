@@ -400,7 +400,6 @@ export const DICT: Record<string, string> = {
   "About": "このアプリについて",
   "Which version you have, its license, and where to get help.": "お使いのバージョン、ライセンス、困ったときの連絡先。",
   "Version": "バージョン",
-  "New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.": "新しいバージョンは自動でダウンロードされます。インストールするには JustLikeMe メニューの「アップデートの準備完了」を選んでください。",
   "To update, run jlm upgrade.": "アップデートするには jlm upgrade を実行してください。",
   "What's new": "新機能",
   "Source code": "ソースコード",
@@ -1005,4 +1004,9 @@ export const DICT: Record<string, string> = {
   "Your agent took too long to answer. Try again later.": "エージェントの応答に時間がかかりすぎました。後でもう一度お試しください。",
   "Your agent gave an answer that could not be read. Try again later.": "エージェントの回答を読み取れませんでした。後でもう一度お試しください。",
   "Your agent stopped with an error. Try again later.": "エージェントがエラーで停止しました。後でもう一度お試しください。",
+  "Apply accepted rules automatically": "承認したルールを自動で適用",
+  "About 30 seconds after your last change. An apply you undo stays undone.": "最後の変更から約 30 秒後に適用します。取り消した適用は、取り消されたままになります。",
+  "Applied automatically in a moment": "まもなく自動で適用されます",
+  "Check for updates once a day": "1 日 1 回アップデートを確認",
+  "A new version downloads by itself. You choose when to install it.": "新しいバージョンは自動でダウンロードされます。インストールする時期は自分で選べます。",
 };

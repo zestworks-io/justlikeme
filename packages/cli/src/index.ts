@@ -313,7 +313,7 @@ async function main(argv: string[]): Promise<number> {
       const done = skipped.length
         ? `Reverted ${id}, except ${plural(skipped.length, 'file')} changed since, or that cannot be read or written now (undo any later apply first, or check the permissions, then undo again):\n${skipped.map((f) => `  ${f}`).join('\n')}`
         : `Reverted ${id}`;
-      const heldBack = held ? `\n${plural(held, 'rule')} ${held === 1 ? 'is' : 'are'} held back now, so Decide for me does not write ${held === 1 ? 'it' : 'them'} again. To give one back to your agents: jlm rules` : '';
+      const heldBack = held ? `\n${plural(held, 'rule')} ${held === 1 ? 'is' : 'are'} held back now, so ${held === 1 ? 'it is' : 'they are'} not written again by ${held === 1 ? 'itself' : 'themselves'}. To give one back to your agents: jlm rules` : '';
       print(json ? { ok: true, skipped, held } : done + heldBack, json);
       return skipped.length ? 1 : 0;
     }

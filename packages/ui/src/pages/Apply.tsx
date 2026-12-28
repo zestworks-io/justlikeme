@@ -176,7 +176,7 @@ const Head = ({ title, n }: { title: string; n: number }) => <h2 className="part
  * not-applied counts follow on their own; `waiting` is that count (`overlapping`, the overlaps to settle), and the page
  * asks again when either moves.
  */
-export function Apply({ waiting: counted, overlapping }: { waiting?: number; overlapping?: number } = {}) {
+export function Apply({ waiting: counted, overlapping, soon }: { waiting?: number; overlapping?: number; soon?: boolean } = {}) {
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [rules, setRules] = useState<ApplyRules>(NONE);
   const [overlaps, setOverlaps] = useState<Overlaps>(NO_OVERLAPS);
@@ -190,7 +190,7 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
   const [askUndo, setAskUndo] = useState<string | null>(null);
   /**
    * What the last undo did besides: files it left as they were (written by a later apply or edited since, or not
-   * readable or writable), and how many rules it held back, as "Decide for me" would have written them again.
+   * readable or writable), and how many rules it held back, as they would be written again by themselves.
    */
   const [undone, setUndone] = useState<{ skipped: string[]; held: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -285,6 +285,7 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
             going.length ? <button type="button" key="g" className="link" onClick={() => jump('apply-going')}>{t('Adding: {rules}', { rules: plural(going.length, 'rule') })}</button> : null,
             rules.removing.length ? <button type="button" key="r" className="link" onClick={() => jump('apply-removing')}>{t('Removing: {rules}', { rules: plural(rules.removing.length, 'rule') })}</button> : null,
             <button type="button" key="f" className="link" onClick={() => jump('apply-files')}>{plural(ok.length, 'file')}</button>,
+            soon ? <span key="s">{t('Applied automatically in a moment')}</span> : null,
           ].filter(Boolean).flatMap((x, i) => (i ? [<span key={`s${i}`} aria-hidden="true"> · </span>, x] : [x]))}
         </p>
       ) : null}

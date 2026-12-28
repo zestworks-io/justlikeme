@@ -49,6 +49,17 @@ describe('Inbox: the reminder to apply', () => {
     expect(screen.getAllByRole('button', { name: 'Review and apply' })).toHaveLength(1);
   });
 
+  it('no reminder while what waits is about to be applied by itself, unless its files cannot be written', async () => {
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    responses['/api/runs'] = [];
+    const s = { ...status(undefined, 2), applySoon: true };
+    const { rerender } = render(<Inbox status={s} refreshStatus={() => {}} />);
+    expect(await screen.findByText("You're all caught up")).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Review and apply' })).toBeNull();
+    rerender(<Inbox status={{ ...s, counts: { ...s.counts, unappliedFiles: 0 } }} refreshStatus={() => {}} />);
+    expect(await screen.findByRole('button', { name: 'See why' })).toBeTruthy();
+  });
+
   it('no reminder when everything is applied, or the count is unknown', async () => {
     inbox({ pending: [cand()], unapplied: 0 });
     await screen.findAllByText('Release notes are concise');

@@ -171,6 +171,15 @@ export function LearningSettings({ cfg, put, status, refreshStatus }: { cfg: Con
             <Segmented<'manual' | 'auto'> name={t('Review suggestions')} value={cfg.review ?? 'manual'} options={[['manual', t('I review them')], ['auto', t('Decide for me')]]} onChange={(review) => void put({ review }, (c) => ({ ...c, review }))} />
           </div>
         </div>
+        {/* "Decide for me" applies too. */}
+        {cfg.review === 'auto' ? null : (
+          <Row id="set-auto-apply" label={t('Apply accepted rules automatically')} help={t('About 30 seconds after your last change. An apply you undo stays undone.')}>
+            <Switch id="set-auto-apply" checked={cfg.autoApply ?? false} onChange={(e) => {
+              const autoApply = e.target.checked;
+              void put({ autoApply }, (c) => ({ ...c, autoApply }));
+            }} />
+          </Row>
+        )}
         <Row id="set-quotes" label={t('Suggest a rule after you have said it')} help={t('Fewer is sooner but noisier. Red lines are suggested the first time.')}>
           <Select id="set-quotes" value={String(cfg.minQuotes ?? 4)} onChange={(v) => {
             const minQuotes = Number(v);

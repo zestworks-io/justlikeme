@@ -84,7 +84,6 @@ export const zh: Record<string, string> = {
   "About": "关于",
   "Which version you have, its license, and where to get help.": "你使用的版本、许可证，以及获取帮助的地方。",
   "Version": "版本",
-  "New versions download by themselves; choose Update ready in the JustLikeMe menu to install one.": "新版本会自动下载；在 JustLikeMe 菜单中选择“更新已就绪”即可安装。",
   "To update, run jlm upgrade.": "如需更新，请运行 jlm upgrade。",
   "What's new": "新功能",
   "Source code": "源代码",
@@ -261,4 +260,9 @@ export const zh: Record<string, string> = {
   // Service, notices and live updates
   'Remind me when something waits for me': '有内容等我处理时提醒我',
   'A notification for suggestions to review and rules not applied yet, once a day at most.': '有待审阅的建议或尚未应用的规则时发送通知，每天最多一次。',
+  "Apply accepted rules automatically": "自动应用已接受的规则",
+  "About 30 seconds after your last change. An apply you undo stays undone.": "在你最后一次更改约 30 秒后应用。你撤销的应用不会再自动应用。",
+  "Applied automatically in a moment": "稍后会自动应用",
+  "Check for updates once a day": "每天检查一次更新",
+  "A new version downloads by itself. You choose when to install it.": "新版本会自动下载，何时安装由你决定。",
 };

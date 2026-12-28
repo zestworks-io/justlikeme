@@ -71,8 +71,10 @@ const DAY_MS = 24 * 3_600_000;
 /** Setting: the rules each of the last applies sent for the first time, by apply id (JSON). */
 const FIRST_SENT = 'apply:first-sent';
 const FIRST_SENT_KEPT = 50;
-/** Setting: what would be sent (Core.sentMark) right after an undo in "decide for me": it is not sent again by itself. */
+/** Setting: what would be sent (Core.sentMark) right after an undo while rules are applied by themselves: it is not sent again by itself. */
 const UNDONE = 'apply:undone';
+/** config `autoApply` waits this long after the last change: time to undo an accept, and one apply for a whole batch. */
+const AUTO_APPLY_AFTER_MS = 30_000;
 /** Files that are never written on purpose (a link in a project, a file of the user's own): nothing for them to put right. */
 const LEFT_ALONE: ReadonlySet<string> = new Set(['unknown-project', 'symlink', 'not-managed']);
 /** The kinds of file rules are written into, line by line (not skills, nor what keeps our files out of git). */
@@ -234,6 +236,11 @@ export class Core extends EventEmitter {
    * jobs due meanwhile run once it has an answer. Ticks while one waits join it.
    */
   tick(): Promise<void> {
+    // Only the service applies by itself, and its first tick picks up what changed while it was not running.
+    if (!this.serving) {
+      this.serving = true;
+      this.applySoon();
+    }
     this.ticking ??= (async () => {
       await foldersSettled(knownProjects(this.db));
       if (this.closed) return; // quit while macOS was asking
@@ -243,6 +250,7 @@ export class Core extends EventEmitter {
     return this.ticking;
   }
   private ticking: Promise<void> | undefined;
+  private serving = false;
   private offFolders: () => void;
 
   /**
@@ -308,6 +316,8 @@ export class Core extends EventEmitter {
       onboarded: this.getSetting('onboarded') === '1',
       /** The agent learning runs through (config `agent`). */
       learner: this.config.agent,
+      /** What waits is about to be applied by itself (config `autoApply`): nothing to ask the user for. */
+      applySoon: !!this.applyTimer && !this.undoStands(),
       learning: this.learning(),
       spending: this.spending(),
       folders: folderAccess(),
@@ -644,6 +654,7 @@ export class Core extends EventEmitter {
       (async () => {
         const run = await this.learnNow();
         this.noteSignIn(run);
+        this.applySoon(); // also what changed outside JustLikeMe: a playbook edited by hand, a new project
         if (o.scheduled) await this.remind();
         return run;
       })(),
@@ -850,6 +861,41 @@ export class Core extends EventEmitter {
     this.candidateCache = {};
     this.planCache = undefined;
     this.counts = {};
+    this.applySoon();
+  }
+
+  /**
+   * Config `autoApply`: applies what waits once nothing has changed for AUTO_APPLY_AFTER_MS. What the user undid is
+   * not sent again (undoStands). A failed apply is not repeated until something changes: what waits still shows.
+   */
+  private applySoon(): void {
+    if (this.applyingItself) return; // its own changes
+    clearTimeout(this.applyTimer);
+    this.applyTimer = undefined;
+    if (!this.config.autoApply || !this.serving || this.closed || this.getSetting('onboarded') !== '1') return;
+    this.applyTimer = setTimeout(() => void this.track(this.applyItself()), AUTO_APPLY_AFTER_MS);
+    this.applyTimer.unref();
+  }
+  private applyTimer: NodeJS.Timeout | undefined;
+  private applyingItself = false;
+
+  private async applyItself(): Promise<void> {
+    this.applyTimer = undefined;
+    try {
+      await foldersSettled(knownProjects(this.db)); // never while macOS is asking about a folder
+      const plan = await this.applyPlan({ fresh: true });
+      // Changed, switched off or quit meanwhile: the change set its own timer.
+      if (this.applyTimer || !this.config.autoApply || this.closed) return;
+      if (!plan.some((c) => !c.error) || this.undoStands()) return;
+      this.applyingItself = true;
+      await this.apply(undefined, plan);
+    } catch (e) {
+      if (this.closed) return;
+      console.warn(`applying rules by itself failed: ${(e as Error).message}`);
+      this.emit('event', { type: 'counts' }); // what waits is the user's to apply again
+    } finally {
+      this.applyingItself = false;
+    }
   }
 
   /** The ids of the quotes behind a pending suggestion (the Inbox list carries only how many). */
@@ -1384,14 +1430,14 @@ export class Core extends EventEmitter {
     const { skipped } = undo(applyId);
     // Rules count as no longer applied only if every file went back: a newer apply that kept a target still has them.
     if (!skipped.length) health.forgetApply(this.db, applyId, this.firstSent()[applyId]);
-    const held = this.config.review === 'auto' ? this.keepUndone(applyId, skipped.length < files) : 0;
+    const held = this.config.review === 'auto' || this.config.autoApply ? this.keepUndone(applyId, skipped.length < files) : 0;
     this.changed();
     this.emit('event', { type: 'candidates' });
     return { skipped, held };
   }
 
   /**
-   * "Decide for me" applies by itself after every learning run, so an undo there would not last. The rules the apply
+   * "Decide for me" and `autoApply` apply by themselves, so an undo there would not last. The rules the apply
    * sent for the first time are held back, where the user sees them and can send them again; what else it changed (a
    * rule reworded or taken out) has no such place, so nothing is applied by itself until there is something else to send.
    * Returns how many rules are held back now.
@@ -1426,7 +1472,7 @@ export class Core extends EventEmitter {
     return createHash('sha1').update(JSON.stringify([rules, defs, AGENT_KEYS.map((k) => [agents[k].rules, agents[k].claudeFallback]), writeTrackedFiles])).digest('hex');
   }
 
-  /** The last apply was undone in "decide for me", and there is nothing else to send since. */
+  /** The last apply was undone while rules are applied by themselves, and there is nothing else to send since. */
   private undoStands(): boolean {
     const mark = this.getSetting(UNDONE);
     return mark !== undefined && mark === this.sentMark();
@@ -1889,6 +1935,7 @@ export class Core extends EventEmitter {
     const planOf = (c: Config) => JSON.stringify([c.agents, c.minConfidence, c.writeTrackedFiles]);
     const plan = planOf(next) !== planOf(this.config);
     const learn = next.learn !== this.config.learn;
+    const itself = next.autoApply !== this.config.autoApply;
     this.config = next;
     // Set by the user now: it is no longer one that went back to its default.
     const set = Object.keys((patch ?? {}) as object);
@@ -1904,7 +1951,7 @@ export class Core extends EventEmitter {
     if (this.persist) saveConfig(next);
     this.scheduler.setOptions({ catchUp: next.catchUp });
     this.registerJobs();
-    if (learn) this.emit('event', { type: 'counts' });
+    if (learn || itself) this.emit('event', { type: 'counts' });
     return next;
   }
 
@@ -2125,6 +2172,7 @@ export class Core extends EventEmitter {
   /** Before the daemon closes the database: aborts every model run and stops scheduled ticks (then settled). */
   shutdown(): void {
     this.closed = true;
+    clearTimeout(this.applyTimer);
     this.offFolders();
     this.closing.abort();
   }

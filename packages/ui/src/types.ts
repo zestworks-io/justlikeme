@@ -223,6 +223,10 @@ export interface Config {
   learn?: boolean;
   /** A desktop notification, once a day at most, when something waits. */
   remind?: boolean;
+  /** Accepted rules are applied by themselves, shortly after the last change (core applySoon). */
+  autoApply?: boolean;
+  /** The desktop app looks for a new version at launch and once a day. */
+  updateCheck?: boolean;
   catchUp: boolean;
   writeTrackedFiles: boolean;
   ui?: { theme?: 'system' | 'light' | 'dark'; language?: LangSetting };
@@ -275,6 +279,8 @@ export interface Status {
   onboarded: boolean;
   /** The agent learning runs through (config `agent`). */
   learner?: Learner;
+  /** What waits to be applied is about to be, by itself (config `autoApply`). */
+  applySoon?: boolean;
   /** Learning progress in messages, from what is saved (survives a quit). */
   learning?: Learning;
   /** macOS folders (Documents, Desktop…) it is still asking about or that were refused; projects there are left out. */

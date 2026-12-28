@@ -111,7 +111,7 @@ export function Settings({ section: initial = 'general', status = null, refreshS
             </div>
           ) : null}
 
-          {section === 'about' ? <About /> : null}
+          {section === 'about' ? <About cfg={cfg} put={put} /> : null}
 
           {section === 'prompts' ? <PromptSettings onDone={refreshStatus} /> : null}
 
