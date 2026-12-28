@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { t } from './i18n';
 interface Connection {
   base: string;
@@ -28,6 +29,8 @@ let conn: Connection | null = null;
 
 export function setConnection(c: Connection): void {
   conn = c;
+  forgetDrop();
+  setLost(false);
   // A live stream belongs to the old connection; reopen it for the current listeners.
   if (source) {
     closeSource();
@@ -51,6 +54,7 @@ export function initConnection(): Connection | null {
   return conn;
 }
 
+/** `status`: the service's HTTP status, or 0 when it did not answer at all. */
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -63,40 +67,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     method,
     headers: { 'content-type': 'application/json', 'x-jlm-token': conn.token },
     body: body === undefined ? undefined : JSON.stringify(body),
+  }).catch(() => {
+    checkService();
+    throw new ApiError(0, t("JustLikeMe's service is not answering."));
   });
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new ApiError(r.status, (data as { error?: string })?.error ?? t('Request failed ({status})', { status: r.status }));
   return data as T;
 }
 
-/** A plain-text response (e.g. a patch as text/x-diff). */
-async function text(path: string): Promise<string> {
-  if (!conn) throw new ApiError(401, t('Not connected to the JustLikeMe service'));
-  const r = await fetch(conn.base + path, { headers: { 'x-jlm-token': conn.token } });
-  const body = await r.text();
-  if (!r.ok) {
-    let msg = t('Request failed ({status})', { status: r.status });
-    try {
-      msg = (JSON.parse(body) as { error?: string }).error ?? msg;
-    } catch {
-      /* not JSON */
-    }
-    throw new ApiError(r.status, msg);
-  }
-  return body;
-}
-
-/** A binary response (screenshots), fetched with the token header so no token ever lands in a URL. */
-async function blob(path: string): Promise<Blob> {
-  if (!conn) throw new ApiError(401, t('Not connected to the JustLikeMe service'));
-  const r = await fetch(conn.base + path, { headers: { 'x-jlm-token': conn.token } });
-  if (!r.ok) throw new ApiError(r.status, t('Request failed ({status})', { status: r.status }));
-  return r.blob();
-}
-
 export const api = {
-  text,
-  blob,
   get: <T>(p: string) => call<T>('GET', p),
   post: <T>(p: string, b: unknown = {}) => call<T>('POST', p, b),
   put: <T>(p: string, b: unknown) => call<T>('PUT', p, b),
@@ -115,32 +95,85 @@ const RETRY_MAX_MS = 30_000;
 let retryMs = RETRY_MIN_MS;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** How long the service may be away before the app says so: a stream that drops (after sleep, say) is often back sooner. */
+const LOST_AFTER_MS = 3000;
+let lost = false;
+const lostSubs = new Set<() => void>();
+let lostTimer: ReturnType<typeof setTimeout> | null = null;
+/** The stream dropped since it last answered: what the service sent meanwhile was missed. */
+let dropped = false;
+
+function setLost(on: boolean): void {
+  if (on === lost) return;
+  lost = on;
+  for (const f of lostSubs) f();
+}
+
+function forgetDrop(): void {
+  if (lostTimer) clearTimeout(lostTimer);
+  lostTimer = null;
+  dropped = false;
+}
+
+/**
+ * Something went unanswered: a little later the service is asked once more, and only if that fails too it is lost. Not
+ * while its stream is open: then it is only slow, and no reopening would ever say it is back.
+ */
+function checkService(): void {
+  if (lost || lostTimer) return;
+  const timer = setTimeout(async () => {
+    const ok = !!conn && (await fetch(`${conn.base}/api/config`, { headers: { 'x-jlm-token': conn.token }, signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false));
+    // The stream answered while this was asked (answered() cleared the timer).
+    if (lostTimer !== timer) return;
+    lostTimer = null;
+    if (!ok && source?.readyState !== EventSource.OPEN) setLost(true);
+  }, LOST_AFTER_MS);
+  lostTimer = timer;
+}
+
+/** Whether the service stopped answering; false again as soon as its stream is back. */
+export const useServiceLost = (): boolean => useSyncExternalStore((f) => (lostSubs.add(f), () => void lostSubs.delete(f)), () => lost);
+
+function deliver(e: CoreEvent): void {
+  // A copy, so a listener that unsubscribes (or subscribes) while handling does not disturb this delivery.
+  for (const l of [...listeners]) {
+    try {
+      l.fn(e);
+    } catch {
+      /* one listener's failure does not stop the others */
+    }
+  }
+}
+
+/** The stream answers. After a drop the listeners get a `reconnected` event of the app's own, to ask for what they missed. */
+function answered(): void {
+  retryMs = RETRY_MIN_MS;
+  const missed = dropped;
+  forgetDrop();
+  setLost(false);
+  if (missed) deliver({ type: 'reconnected' });
+}
+
 function openSource(): void {
   if (source || !conn || typeof EventSource === 'undefined') return;
   const es = new EventSource(`${conn.base}/api/events?token=${conn.token}`);
-  es.onopen = () => {
-    retryMs = RETRY_MIN_MS;
-  };
+  es.onopen = answered;
   es.onmessage = (m) => {
-    retryMs = RETRY_MIN_MS;
+    answered();
     let e: CoreEvent;
     try {
       e = JSON.parse(m.data);
     } catch {
       return;
     }
-    // A copy, so a listener that unsubscribes (or subscribes) while handling does not disturb this delivery.
-    for (const l of [...listeners]) {
-      try {
-        l.fn(e);
-      } catch {
-        /* one listener's failure does not stop the others */
-      }
-    }
+    deliver(e);
   };
   // The browser retries a dropped stream by itself; once it gives up (CLOSED), reopen with backoff while anyone listens.
   es.onerror = () => {
-    if (source !== es || es.readyState !== EventSource.CLOSED) return;
+    if (source !== es) return;
+    dropped = true;
+    checkService();
+    if (es.readyState !== EventSource.CLOSED) return;
     closeSource();
     if (!listeners.size || retryTimer) return;
     const wait = retryMs;
@@ -167,6 +200,7 @@ export function events(onEvent: Listener): () => void {
     listeners.delete(entry);
     if (!listeners.size) {
       closeSource();
+      forgetDrop();
       if (retryTimer) clearTimeout(retryTimer);
       retryTimer = null;
       retryMs = RETRY_MIN_MS;

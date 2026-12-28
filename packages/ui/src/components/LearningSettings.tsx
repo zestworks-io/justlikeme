@@ -6,16 +6,20 @@ import { Select } from './Select';
 import { AGENT_NAMES, LEARNERS, type Config, type Spending, type Status } from '../types';
 import { LearningExtras } from './LearningExtras';
 import { money } from '../format';
-import { JobLine, Row, Switch, TextSetting, learnNow } from './settings';
+import { JobLine, Row, Switch, TextSetting, learnNow, learnOn, scanFailed, type Put } from './settings';
+import { Segmented } from './ui';
 
-type Put = (patch: Record<string, unknown>, optimistic?: (c: Config) => Config) => Promise<unknown>;
 
-/** The rule threshold, saved once the slider settles rather than on every step of a drag. */
+/** The rule threshold, saved once the slider settles rather than on every step of a drag, or as the page is left. */
 function ConfidenceSlider({ value, onSave }: { value: number; onSave: (v: number) => void }) {
   const [v, setV] = useState(value);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The change not saved yet. */
+  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; save: () => void } | null>(null);
   useEffect(() => setV(value), [value]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    clearTimeout(pending.current?.timer);
+    pending.current?.save();
+  }, []);
   return (
     <span className="confidence-setting">
       <input
@@ -29,8 +33,12 @@ function ConfidenceSlider({ value, onSave }: { value: number; onSave: (v: number
         onChange={(e) => {
           const n = Number(e.target.value);
           setV(n);
-          clearTimeout(timer.current);
-          timer.current = setTimeout(() => onSave(n), 400);
+          clearTimeout(pending.current?.timer);
+          const save = () => {
+            pending.current = null;
+            onSave(n);
+          };
+          pending.current = { timer: setTimeout(save, 400), save };
         }}
       />
       <span className="num">{Math.round(v * 100)}%</span>
@@ -75,7 +83,8 @@ function ghHelp(gh?: Status['agents']['gh']): string {
 
 export function LearningSettings({ cfg, put, status, refreshStatus }: { cfg: Config; put: Put; status: Status | null; refreshStatus: () => void }) {
   const learn = status?.jobs.find((j) => j.name === 'learn');
-  const on = !learn?.paused;
+  // Until the status answers, as it was saved.
+  const on = learn ? learnOn(learn) : cfg.learn !== false;
   const [tick, setTick] = useState(0);
   const [toggleError, setToggleError] = useState<string | null>(null);
   const aw = cfg.agentWritten ?? { skip: true, markers: [] };
@@ -92,12 +101,12 @@ export function LearningSettings({ cfg, put, status, refreshStatus }: { cfg: Con
                 cfg.review === 'auto' ? t('What it finds is decided for you.') : t('What it finds waits in your inbox.'),
                 t('Off, sessions are still read every 10 minutes, but nothing calls the model.'),
               )}{' '}
-              <JobLine job={learn} on={on} onRun={async () => {
-                const note = await learnNow();
-                refreshStatus();
+              <JobLine job={learn} onRun={async () => {
+                const note = await learnNow(learn, refreshStatus);
                 setTick((n) => n + 1);
                 return note;
               }} />
+              {status?.lastScanError ? <span className="error" role="status">{scanFailed(status.lastScanError)}</span> : null}
               {toggleError ? <span className="error" role="alert">{toggleError}</span> : null}
             </>
           }
@@ -151,7 +160,7 @@ export function LearningSettings({ cfg, put, status, refreshStatus }: { cfg: Con
         ) : null}
         <div className="set-row">
           <div className="set-text">
-            <span className="set-label" id="review-label">{t('Review suggestions')}</span>
+            <span className="set-label">{t('Review suggestions')}</span>
             <span className="help">
               {cfg.review === 'auto'
                 ? t("After each learning run JustLikeMe accepts what it learned, merges repeats into your rules, creates suggested playbooks, gives firmer wording to rules your agents don't follow, and applies them. Contradictions and stale rules still wait for you.")
@@ -159,14 +168,7 @@ export function LearningSettings({ cfg, put, status, refreshStatus }: { cfg: Con
             </span>
           </div>
           <div className="set-control">
-            <div className="segmented" role="radiogroup" aria-labelledby="review-label">
-              {(['manual', 'auto'] as const).map((v) => (
-                <label key={v} className={(cfg.review ?? 'manual') === v ? 'on' : ''}>
-                  <input type="radio" name="review" checked={(cfg.review ?? 'manual') === v} onChange={() => void put({ review: v }, (c) => ({ ...c, review: v }))} />
-                  {v === 'manual' ? t('I review them') : t('Decide for me')}
-                </label>
-              ))}
-            </div>
+            <Segmented<'manual' | 'auto'> name={t('Review suggestions')} value={cfg.review ?? 'manual'} options={[['manual', t('I review them')], ['auto', t('Decide for me')]]} onChange={(review) => void put({ review }, (c) => ({ ...c, review }))} />
           </div>
         </div>
         <Row id="set-quotes" label={t('Suggest a rule after you have said it')} help={t('Fewer is sooner but noisier. Red lines are suggested the first time.')}>

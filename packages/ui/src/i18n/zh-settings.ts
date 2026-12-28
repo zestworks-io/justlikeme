@@ -14,8 +14,7 @@ export const zh: Record<string, string> = {
   'Your agents': '你的 agent',
   'Looking for your agents…': '正在查找你的 agent…',
   'Signed out': '未登录',
-  'Found · {version}': '已找到 · {version}',
-  Found: '已找到',
+  'Version {version}': '版本 {version}',
   '{sessions} read, the last {when}': '已读取 {sessions}，最近一次：{when}',
   'No sessions read yet': '还没有读取会话',
   'Learn from its sessions': '从它的会话中学习',
@@ -235,7 +234,6 @@ export const zh: Record<string, string> = {
   "The rest is fixed, because JustLikeMe depends on it to read the answer. [Brackets] stand for your data.": "其余部分是固定的，因为 JustLikeMe 要靠它读懂回答。[方括号] 代表你的数据。",
   "This month's learning budget is used up.": "这个月的学习预算已用完。",
   "There are no messages to read yet.": "还没有可读取的消息。",
-  "It didn't work: {error}": "没有成功：{error}",
   "Try on recent messages": "用最近的消息试试",
   "Reads up to 40 of your newest messages with the text above, saved or not. One model call on your plan; nothing is added to your inbox.": "用上面的内容（不必先保存）读取最多 40 条最新消息。会用你的套餐调用一次模型；不会在收件箱里添加任何内容。",
   "Try it": "试一试",
@@ -259,4 +257,8 @@ export const zh: Record<string, string> = {
   "Look again on the next run": "下次学习时重新检查",
   "Save or discard your changes first.": "请先保存或放弃你的修改。",
   "Save or discard your changes first: this uses the saved prompt.": "请先保存或放弃你的修改：这里用的是已保存的提示词。",
+
+  // Service, notices and live updates
+  'Remind me when something waits for me': '有内容等我处理时提醒我',
+  'A notification for suggestions to review and rules not applied yet, once a day at most.': '有待审阅的建议或尚未应用的规则时发送通知，每天最多一次。',
 };

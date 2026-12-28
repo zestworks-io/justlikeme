@@ -45,6 +45,20 @@ describe('CandidateCard', () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it('while editing, ⌘↵ saves and Escape gives up the edit, but not an Escape that ends a word being composed', async () => {
+    responses['POST /api/candidates/c1'] = { ok: true };
+    render(<CandidateCard c={{ ...cand, id: 'c1' } as never} onChanged={() => {}} />);
+    const edit = () => (fireEvent.click(screen.getByRole('button', { name: 'Edit' })), screen.getByRole('textbox', { name: 'Rule text' }));
+    fireEvent.change(edit(), { target: { value: 'ルール' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rule text' }), { key: 'Escape', isComposing: true });
+    expect((screen.getByRole('textbox', { name: 'Rule text' }) as HTMLTextAreaElement).value).toBe('ルール');
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rule text' }), { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Rule text' })).toBeNull();
+    fireEvent.change(edit(), { target: { value: 'New wording' } });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Rule text' }), { key: 'Enter', metaKey: true });
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ kind: 'edit', text: 'New wording' }]));
+  });
+
   it('offers an accepted rule it looks like: merge into it (editing the wording), or not the same', async () => {
     const similar = { id: 'r9', domain: 'testing-mobile', type: 'rule', text: 'Verify features end to end in the iOS simulator' };
     render(<CandidateCard c={{ ...cand, similar } as never} onChanged={() => {}} />);
@@ -155,8 +169,9 @@ describe('Settings', () => {
     expect(rows.map((b) => b.title)).toEqual(['Changes waiting', 'Ready', 'Ready', 'Needs you', 'Needs you', 'Not installed']);
     expect(within(list).getByText('Not installed').nextElementSibling).toBe(rows[5]);
     const claude = screen.getByRole('region', { name: 'Claude Code' });
-    expect(within(claude).getByText('Found · 2.1.332')).toBeTruthy();
+    expect(within(claude).getByText(/^Version 2\.1\.332 · /)).toBeTruthy();
     expect(within(claude).getByText(/175 sessions read/)).toBeTruthy();
+    expect(within(claude).getByText('Changes waiting')).toBeTruthy();
     expect(within(claude).queryByLabelText('Learning runs on')).toBeNull();
     // Writing into the files git tracks: on the two agents whose project file it writes, one switch for both.
     responses['PUT /api/config'] = { ...cfg, writeTrackedFiles: true };
@@ -490,11 +505,11 @@ describe('Onboarding setup step', () => {
 
   it('learning that stops early stays there, to try again or go on', async () => {
     found();
-    responses['POST /api/distill'] = { error: 'quota: usage limit reached' };
+    responses['POST /api/distill'] = { error: 'quota: usage limit reached', problem: { kind: 'quota', message: 'usage limit reached', next: 'Your agent is out of usage. Try again after it resets, or add credits.' } };
     render(<Onboarding agents={{ claude: ok, codex: no }} onDone={() => {}} recheck={() => {}} />);
     await screen.findByText(/Found 120/);
     fireEvent.click(screen.getByRole('button', { name: 'Start learning' }));
-    expect(await screen.findByText(/Stopped early: quota: usage limit reached/)).toBeTruthy();
+    expect(await screen.findByText(/Stopped early: usage limit reached\. .* Your agent is out of usage\. Try again after it resets/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByText('Step 3 of 3')).toBeTruthy();
@@ -547,7 +562,6 @@ describe('API key warning', () => {
 });
 
 import { resumeStep } from '../src/pages/Onboarding';
-import { byPriority, type Candidate } from '../src/types';
 
 describe('Onboarding resumes from saved learning progress', () => {
   it('starts at the beginning when nothing was read or learned yet', () => {
@@ -561,14 +575,6 @@ describe('Onboarding resumes from saved learning progress', () => {
   });
   it('goes to choosing playbooks once everything is learned', () => {
     expect(resumeStep({ done: 120, total: 120, running: false })).toBe('playbooks');
-  });
-});
-
-describe('byPriority', () => {
-  it('puts red lines first, then higher confidence', () => {
-    const c = (id: string, type: Candidate['type'], confidence: number) => ({ id, type, confidence }) as Candidate;
-    const out = [c('low', 'rule', 0.3), c('red', 'redline', 0.2), c('high', 'rule', 0.9)].sort(byPriority);
-    expect(out.map((x) => x.id)).toEqual(['red', 'high', 'low']);
   });
 });
 
@@ -670,30 +676,6 @@ describe('ScopePicker', () => {
   });
 });
 
-describe('reviewOrder', () => {
-  const mk = (id: string, type: string, confidence: number) =>
-    ({ id, domain: 'release', type, scope: 'global', text: id, evidenceIds: [], confidence }) as never;
-  const ids = (xs: { id: string }[]) => xs.map((c) => c.id);
-  it('puts at most 3 red lines in each batch of 10, red lines first within it', async () => {
-    const { reviewOrder } = await import('../src/types');
-    const pending = [
-      ...Array.from({ length: 9 }, (_, i) => mk(`r${i}`, 'redline', 0.9 - i * 0.01)),
-      ...Array.from({ length: 12 }, (_, i) => mk(`n${i}`, 'rule', 0.5 - i * 0.01)),
-    ];
-    const order = reviewOrder(pending);
-    expect(order).toHaveLength(21);
-    expect(ids(order.slice(0, 4))).toEqual(['r0', 'r1', 'r2', 'n0']);
-    // Batch 2 has 6 red lines and 5 others left: 3 red lines, the 5 others, then 2 more red lines to fill it.
-    expect(ids(order.slice(10, 20))).toEqual(['r3', 'r4', 'r5', 'r6', 'r7', 'n7', 'n8', 'n9', 'n10', 'n11']);
-    expect(ids(order.slice(20))).toEqual(['r8']);
-  });
-  it('fills a batch with more red lines when there is little else', async () => {
-    const { reviewOrder } = await import('../src/types');
-    const order = reviewOrder([mk('r0', 'redline', 0.5), mk('r1', 'redline', 0.4), mk('r2', 'redline', 0.3), mk('r3', 'redline', 0.2), mk('n0', 'rule', 0.9)]);
-    expect(ids(order)).toEqual(['r0', 'r1', 'r2', 'r3', 'n0']);
-  });
-});
-
 import { FolderNotice } from '../src/components/FolderNotice';
 
 describe('FolderNotice', () => {
@@ -706,6 +688,17 @@ describe('FolderNotice', () => {
     expect(screen.getByText(/Already on\? Turn it off and on again/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open System Settings' }));
     expect(calls.some((c) => c.url === '/api/folders/open-settings' && c.method === 'POST')).toBe(true);
+  });
+
+  it('a refused folder is one notice; closed, it comes back only for another folder', () => {
+    const refused = (...paths: string[]) => <FolderNotice folders={paths.map((folder) => ({ folder, state: 'denied' as const }))} recheck={() => {}} />;
+    const { container, rerender } = render(refused('/Users/me/Desktop'));
+    expect(container.children).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    rerender(refused('/Users/me/Desktop'));
+    expect(container.textContent).toBe('');
+    rerender(refused('/Users/me/Desktop', '/Volumes/Work'));
+    expect(screen.getByText(/can't open: Desktop, Work\./)).toBeTruthy();
   });
 
   it('offers System Settings only for a refused folder', () => {

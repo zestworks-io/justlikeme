@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api';
+import { useReload } from '../hooks/useReload';
 import { SearchBox } from '../components/SearchBox';
-import { Drawer, Empty, Icon, InlineError, PageHead, Segmented, Skeleton } from '../components/ui';
+import { Drawer, Empty, Icon, InlineError, LoadError, PageHead, ProblemText, Segmented, Skeleton } from '../components/ui';
 import { UsageSummary, tokens } from '../components/Usage';
 import { byDay, dayLabel, decidedSummary, plural, soon } from '../format';
-import { list, locale, t } from '../i18n';
-import { AGENT_NAMES, noteProjectScopes, playbookTitle, type DomainId, type Learned, type LearnedNow, type LearnedRule, type Learner, type RunRecord, type Status } from '../types';
-import { JobLine, describeCron, learnNow } from '../components/settings';
+import { locale, t } from '../i18n';
+import { AGENT_NAMES, noteProjectScopes, type DomainId, type Learned, type LearnedNow, type LearnedRule, type Learner, type RunRecord, type Status } from '../types';
+import { JobLine, describeCron, learnNow, learnOn, limitNote } from '../components/settings';
 import { RuleHead } from '../components/RuleHealthCard';
 import { Marked } from './Sessions';
 
@@ -41,7 +42,8 @@ function learned(r: RunRecord): string | null {
 
 /**
  * What did not go well in a learning run that still finished, from its log (core learnedRecord and learn): each step
- * that stopped is tried again by the next run, and why it stopped is in the log.
+ * that stopped is tried again: messages and comments by the next run, the rest by a later one, as after two failures it
+ * rests up to a day. Why it stopped is in the log.
  */
 function problems(r: RunRecord): string[] {
   const o = r.task === LEARN ? (r.output ?? '') : '';
@@ -51,10 +53,10 @@ function problems(r: RunRecord): string[] {
     /^scan: .*review comments.* \(.+\)$/m.test(o) ? t("Couldn't read GitHub review comments. The next run tries again.") : '',
     /^batches skipped:/m.test(o) ? t("Some messages couldn't be read. The next run tries again.") : '',
     aside ? t('{messages} set aside after failing twice.', { messages: plural(aside, 'message') }) : '',
-    /^dedupe skipped:/m.test(o) ? t("Combining similar rules didn't finish. The next run tries again.") : '',
-    /^playbook suggestions skipped:/m.test(o) ? t("Looking for new playbooks didn't finish. The next run tries again.") : '',
-    /^firmer wording skipped:/m.test(o) ? t("Firmer wording for rules not followed didn't finish. The next run tries again.") : '',
-    /^comparing rules skipped:/m.test(o) ? t("Comparing your rules didn't finish. The next run tries again.") : '',
+    /^dedupe skipped:/m.test(o) ? t("Combining similar rules didn't finish. A later run tries again.") : '',
+    /^playbook suggestions skipped:/m.test(o) ? t("Looking for new playbooks didn't finish. A later run tries again.") : '',
+    /^firmer wording skipped:/m.test(o) ? t("Firmer wording for rules not followed didn't finish. A later run tries again.") : '',
+    /^comparing rules skipped:/m.test(o) ? t("Comparing your rules didn't finish. A later run tries again.") : '',
   ].filter(Boolean);
 }
 
@@ -91,12 +93,12 @@ const COMPARE = 'compare-rules';
  * When learning runs next, in one line. The schedule opens with its next and last run and Run now; when it runs is in
  * Settings → Learning.
  */
-function ComingUp({ status, refreshStatus, onOpenSettings }: { status: Status | null; refreshStatus?: () => void; onOpenSettings?: () => void }) {
+function ComingUp({ job, refreshStatus, onOpenSettings }: { job?: Status['jobs'][number]; refreshStatus: () => void; onOpenSettings?: () => void }) {
   const [open, setOpen] = useState(false);
   const name = t('Learning');
-  const job = status?.jobs.find((j) => j.name === LEARN);
-  const on = !!job && !job.paused;
-  const line = job?.running ? t('{name} is running', { name }) : on && job.next ? t('Next: {name} {when}', { name, when: soon(job.next) }) : null;
+  const on = !!job && learnOn(job);
+  const limit = limitNote(job);
+  const line = job?.running ? t('{name} is running', { name }) : limit ?? (on && job.next ? t('Next: {name} {when}', { name, when: soon(job.next) }) : null);
   return (
     <section className="coming-up" aria-label={t('Coming up')}>
       <div className="coming-head">
@@ -112,13 +114,9 @@ function ComingUp({ status, refreshStatus, onOpenSettings }: { status: Status | 
         <div className="list" id="all-schedules">
           <div className="coming-row" role="group" aria-label={name}>
             <span className="coming-name">
-              <strong>{name}</strong> {!job ? <span className="pill">{t('Off')}</span> : job.paused ? <span className="pill amber">{t('Paused')}</span> : <span className="faint">{describeCron(job.cron)}</span>}
+              <strong>{name}</strong> {!on ? <span className="pill">{t('Off')}</span> : limit ? <span className="pill amber">{t('Paused')}</span> : <span className="faint">{describeCron(job.cron)}</span>}
             </span>
-            <JobLine job={job} on={on} onRun={async () => {
-              const note = await learnNow();
-              refreshStatus?.();
-              return note;
-            }} />
+            <JobLine job={job} onRun={() => learnNow(job, refreshStatus)} />
             <button className="quiet sm" onClick={onOpenSettings}>{t('Settings')}</button>
           </div>
         </div>
@@ -186,7 +184,6 @@ function LearnedParts({ learned: l, now, ...open }: { learned: Learned; now?: Re
 
 /** A run opened: what it worked on, with which agent and rules, and what went wrong. */
 function RunDetail({ r, ...open }: { r: RunRecord } & Openers) {
-  const areas = Object.keys(r.playbookVersions ?? {}).map((d) => playbookTitle(d));
   const result = r.task === LEARN ? learned(r) : null;
   const wrong = problems(r);
   // Decisions made since the run are looked up as it opens; without them (a failed request) the rules still show.
@@ -215,14 +212,8 @@ function RunDetail({ r, ...open }: { r: RunRecord } & Openers) {
             <dd>{r.manual ? t('You') : t('On schedule')}</dd>
           </>
         ) : null}
-        {areas.length ? (
-          <>
-            <dt>{t('Rules it followed')}</dt>
-            <dd>{list(areas)}</dd>
-          </>
-        ) : null}
       </dl>
-      {r.status === 'failed' && r.error ? <InlineError>{r.error}</InlineError> : null}
+      {r.status === 'failed' && r.error ? <InlineError><ProblemText problem={r.problem} error={r.error} /></InlineError> : null}
       {r.modelUsage?.calls ? <UsageSummary usage={r.modelUsage} open cost={false} /> : null}
       {result && r.output ? (
         <>
@@ -266,7 +257,7 @@ function FoundByDay({ found }: { found: Record<string, number> }) {
   if (!max) return null;
   return (
     <figure className="found-days" aria-labelledby="found-days">
-      <figcaption id="found-days">{t('New rules found, last 7 days')}</figcaption>
+      <figcaption id="found-days">{t('New rules found')}</figcaption>
       <ol className="plain">
         {days.map((d) => (
           <li key={d.key} title={`${d.full}: ${plural(d.n, 'new rule')}`}>
@@ -333,7 +324,7 @@ function RunRow({ r, icon, terms, onOpen }: { r: RunRecord; icon: string; terms:
       <time className="arow-time" dateTime={r.startedAt} title={new Date(r.startedAt).toLocaleString(locale())}>{time}</time>
       <button className="arow-open" onClick={onOpen}>
         <span className="arow-name"><span className="arow-icon"><Icon name={icon} size={14} /></span><Marked text={runName(r)} terms={terms} /> <StatusPill r={r} /></span>
-        {r.status === 'failed' && r.error ? <span className="arow-error"><Marked text={r.error} terms={terms} /></span> : what ? <span className="arow-subject"><Marked text={what} terms={terms} /></span> : null}
+        {r.status === 'failed' && r.error ? <span className="arow-error"><ProblemText problem={r.problem} error={r.error} mark={(x) => <Marked text={x} terms={terms} />} /></span> : what ? <span className="arow-subject"><Marked text={what} terms={terms} /></span> : null}
         {wrong.map((x) => <span key={x} className="arow-subject arow-problem">{x}</span>)}
         {rules.slice(0, ROW_RULES).map((x) => <span key={x.id} className="arow-rule"><Marked text={x.text} terms={terms} /></span>)}
         {rules.length > ROW_RULES ? <span className="arow-rule more">{t('{n} more', { n: rules.length - ROW_RULES })}</span> : null}
@@ -346,29 +337,34 @@ function RunRow({ r, icon, terms, onOpen }: { r: RunRecord; icon: string; terms:
   );
 }
 
-export function Runs({ onOpenSettings, status = null, refreshStatus, ...open }: { onOpenSettings?: () => void; status?: Status | null; refreshStatus?: () => void } & Openers = {}) {
+const noop = () => {};
+
+export function Runs({ onOpenSettings, status = null, refreshStatus = noop, ...open }: { onOpenSettings?: () => void; status?: Status | null; refreshStatus?: () => void } & Openers = {}) {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [runs, setRuns] = useState<RunRecord[] | null>(null);
   const [more, setMore] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [openId, setOpen] = useState<string | null>(null);
+  /** The run opened, kept as it was: a reload may no longer list it. */
+  const [openRun, setOpen] = useState<RunRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
+  const shown = useRef(runs);
+  shown.current = runs;
 
-  const load = useCallback(async (f: Filters) => {
+  /** `keep`: looking again at the same list, so older pages loaded under the newest one stay. */
+  const load = useCallback(async (f: Filters, keep = false) => {
     const n = ++seq.current;
     try {
       const [list, sum] = await Promise.all([api.get<RunRecord[]>(runsQuery(f)), api.get<Summary>('/api/activity')]);
       if (n !== seq.current) return;
-      setRuns(list);
-      setMore(list.length === PAGE);
+      const last = list.at(-1);
+      const older = keep && last && list.length === PAGE ? (shown.current ?? []).filter((r) => r.startedAt < last.startedAt && !list.some((x) => x.id === r.id)) : [];
+      setRuns([...list, ...older]);
+      if (!older.length) setMore(list.length === PAGE);
       setSummary(sum);
       setError(null);
     } catch (e) {
-      if (n === seq.current) {
-        setRuns((r) => r ?? []);
-        setError((e as Error).message);
-      }
+      if (n === seq.current) setError((e as Error).message);
     }
   }, []);
   useEffect(() => {
@@ -379,9 +375,22 @@ export function Runs({ onOpenSettings, status = null, refreshStatus, ...open }: 
   const running = runs?.some((r) => r.status === 'running') ?? false;
   useEffect(() => {
     if (!running) return;
-    const h = setInterval(() => void load(filters), 5000);
+    const h = setInterval(() => void load(filters, true), 5000);
     return () => clearInterval(h);
   }, [running, filters, load]);
+
+  // A run that starts or ends elsewhere (the schedule, another window) shows in the status first.
+  const job = status?.jobs.find((j) => j.name === LEARN);
+  const jobAt = job ? `${job.running} ${job.lastRunAt}` : null;
+  const seenAt = useRef(jobAt);
+  useEffect(() => {
+    if (jobAt === null || jobAt === seenAt.current) return;
+    // The first status to arrive says nothing new.
+    const first = seenAt.current === null;
+    seenAt.current = jobAt;
+    if (!first) void load(filters, true);
+  }, [jobAt, filters, load]);
+  useReload('', () => load(filters, true));
 
   const older = async () => {
     if (!runs?.length) return;
@@ -401,77 +410,73 @@ export function Runs({ onOpenSettings, status = null, refreshStatus, ...open }: 
   const groups = useMemo(() => byDay(runs ?? [], (r) => r.startedAt), [runs]);
   const terms = useMemo(() => filters.q.trim().split(/\s+/).filter(Boolean), [filters.q]);
   noteProjectScopes(runs?.flatMap((r) => [...(r.learned?.new ?? []), ...(r.learned?.more ?? [])].map((x) => x.scope)) ?? []);
-  const opened = runs?.find((r) => r.id === openId);
+  const opened = openRun && (runs?.find((r) => r.id === openRun.id) ?? openRun);
   const filtered = filters.failed || filters.q.trim() !== '';
 
   return (
     <main className="page wide">
       <PageHead title={t('Activity')} sub={t('Everything JustLikeMe did with your agent, and what runs next.')} />
-      <ComingUp status={status} refreshStatus={refreshStatus} onOpenSettings={onOpenSettings} />
+      <ComingUp job={job} refreshStatus={refreshStatus} onOpenSettings={onOpenSettings} />
 
-      {summary?.found ? <FoundByDay found={summary.found} /> : null}
-
-      <section aria-label={t('Past runs')}>
-        <div className="activity-head">
-          <h2 className="runs-title">{t('Past runs')}</h2>
-          {summary ? (
-            <p className="activity-week muted">
-              {t('Last 7 days')}: {plural(summary.runs - summary.quiet, 'run')}
-              {summary.tokens ? ` · ${t('{n} tokens', { n: tokens(summary.tokens) })}` : ''}
-              {summary.failed ? (
-                <>
-                  {' · '}
-                  <button className="link activity-failed" onClick={() => set({ failed: true })}>{plural(summary.failed, 'failure')}</button>
-                </>
-              ) : null}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="activity-tools">
-          <SearchBox className="activity-search" q={filters.q} onSearch={(q) => set({ q })} placeholder={t('Search runs: what it worked on, or an error')} label={t('Search runs')} paused={!!openId} />
-          <Segmented<'all' | 'failed'> name={t('Result')} value={filters.failed ? 'failed' : 'all'} options={[['all', t('All')], ['failed', t('Failed')]]} onChange={(v) => set({ failed: v === 'failed' })} />
-        </div>
-        <div className="activity-found" aria-live="polite">
-          {runs && filtered ? (
-            <span className="muted">
-              {filters.q.trim()
-                ? t('{runs} with “{q}”', { runs: `${plural(runs.length, 'run')}${more ? '+' : ''}`, q: filters.q.trim() })
-                : `${plural(runs.length, 'run')}${more ? '+' : ''}`}
-            </span>
-          ) : null}
-          {filtered ? <button className="link sm activity-clear" onClick={clearAll}>{t('Clear filters')}</button> : null}
-        </div>
-
-        {error ? <InlineError>{error}</InlineError> : null}
-        {!runs ? (
-          <Skeleton rows={5} />
-        ) : runs.length === 0 ? (
-          filtered ? (
-            <Empty title={filters.q.trim() ? t('No runs match “{q}”', { q: filters.q.trim() }) : t('No failed runs')}>
-              <button className="ghost sm" onClick={clearAll}>{t('Clear filters')}</button>
-            </Empty>
-          ) : (
-            <Empty title={t('Nothing has run yet')}>{t('Learning runs show up here once they run.')}</Empty>
-          )
-        ) : (
-          <div className="timeline">
-            {groups.map((g) => (
-              <section key={g.day} className="timeline-day" aria-label={g.day}>
-                <h3 className="timeline-head"><span>{g.day}</span><span className="faint">{g.rows.length}</span></h3>
-                <ul className="plain list">
-                  {g.rows.map((r) => <RunRow key={r.id} r={r} icon={iconFor(r.task)} terms={terms} onOpen={() => setOpen(r.id)} />)}
-                </ul>
-              </section>
-            ))}
-            {more ? (
-              <div className="timeline-more">
-                <button className="ghost" onClick={() => void older()}>{t('Show older runs')}</button>
-              </div>
-            ) : null}
+      {summary && (summary.runs > summary.quiet || summary.found) ? (
+        <section className="week-part" aria-label={t('Last 7 days')}>
+          <h2 className="part-title">{t('Last 7 days')}</h2>
+          <div className="week">
+            {summary.found ? <FoundByDay found={summary.found} /> : null}
+            <dl className="week-figures">
+              <div><dt>{t('Runs')}</dt><dd>{summary.runs - summary.quiet}</dd></div>
+              <div><dt>{t('Tokens')}</dt><dd>{tokens(summary.tokens)}</dd></div>
+              <div><dt>{t('Failures')}</dt><dd>{summary.failed ? <button className="link activity-failed" title={t('Show the failed runs')} onClick={() => set({ failed: true })}>{summary.failed}</button> : 0}</dd></div>
+            </dl>
           </div>
-        )}
-      </section>
+        </section>
+      ) : null}
+
+      {/* The figures and the list come together: drawn one after the other, the list would jump down. */}
+      {!runs && !error ? <Skeleton rows={6} /> : (
+        <section aria-label={t('Past runs')}>
+          <h2 className="part-title">{t('Past runs')}</h2>
+          <div className="sessions-tools">
+            <SearchBox q={filters.q} onSearch={(q) => set({ q })} placeholder={t('Search runs: what it worked on, or an error')} label={t('Search runs')} paused={!!openRun} />
+            <Segmented<'all' | 'failed'> name={t('Result')} value={filters.failed ? 'failed' : 'all'} options={[['all', t('All')], ['failed', t('Failed')]]} onChange={(v) => set({ failed: v === 'failed' })} />
+          </div>
+          <div className="sessions-summary activity-found" aria-live="polite">
+            {runs && filtered ? (
+              <span className="muted">
+                {filters.q.trim()
+                  ? t('{runs} with “{q}”', { runs: `${plural(runs.length, 'run')}${more ? '+' : ''}`, q: filters.q.trim() })
+                  : `${plural(runs.length, 'run')}${more ? '+' : ''}`}
+              </span>
+            ) : null}
+            {filtered ? <button className="link" onClick={clearAll}>{t('Clear filters')}</button> : null}
+          </div>
+
+          {error ? <LoadError onRetry={() => load(filters, true)}>{error}</LoadError> : null}
+          {!runs ? null : runs.length === 0 ? (
+            filtered ? (
+              <Empty title={filters.q.trim() ? t('No runs match “{q}”', { q: filters.q.trim() }) : t('No failed runs')} />
+            ) : (
+              <Empty title={t('Nothing has run yet')}>{t('Learning runs show up here once they run.')}</Empty>
+            )
+          ) : (
+            <div className="timeline">
+              {groups.map((g) => (
+                <section key={g.day} className="timeline-day" aria-label={g.day}>
+                  <h3 className="timeline-head"><span>{g.day}</span><span className="faint">{g.rows.length}</span></h3>
+                  <ul className="plain list">
+                    {g.rows.map((r) => <RunRow key={r.id} r={r} icon={iconFor(r.task)} terms={terms} onOpen={() => setOpen(r)} />)}
+                  </ul>
+                </section>
+              ))}
+              {more ? (
+                <div className="timeline-more">
+                  <button className="ghost" onClick={() => void older()}>{t('Show older runs')}</button>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </section>
+      )}
 
       {opened ? (
         <Drawer

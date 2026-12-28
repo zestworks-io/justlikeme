@@ -1,12 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { useAction } from '../hooks/useAction';
 import { list, t } from '../i18n';
-import type { FolderAccess } from '../types';
+import { baseName, type FolderAccess } from '../types';
+import { NoticeBox } from './Notice';
 
 /** The folder's name as Finder shows it: Documents, Desktop, Downloads, iCloud Drive, or a volume's name. */
 function folderName(path: string): string {
   if (path.endsWith('/Library/Mobile Documents')) return t('iCloud Drive');
-  const base = path.split('/').filter(Boolean).pop() ?? path;
+  const base = baseName(path);
   return base === 'Documents' || base === 'Desktop' || base === 'Downloads' ? t(base) : base;
 }
 
@@ -18,6 +20,9 @@ function folderName(path: string): string {
  * work until it is turned off and on again, which the hint under a refused folder says.
  */
 export function FolderNotice({ folders, recheck }: { folders?: FolderAccess[]; recheck: () => void }) {
+  const { busy, error, run } = useAction();
+  /** The refused folders named in the notice that was closed: it comes back only for others. */
+  const [closed, setClosed] = useState('');
   const denied = !!folders?.some((f) => f.state === 'denied');
   useEffect(() => {
     if (!denied) return;
@@ -29,17 +34,18 @@ export function FolderNotice({ folders, recheck }: { folders?: FolderAccess[]; r
   const asking = named('asking');
   const refused = named('denied');
   return (
-    <div className="folder-notice" role="status">
-      {asking ? <p className="callout">{t('macOS is asking whether JustLikeMe may open: {folders}. Click Allow; until then, projects there are left out.', { folders: asking })}</p> : null}
-      {refused ? <p className="callout red">{t("JustLikeMe can't open: {folders}. Projects there are left out. Turn it on in System Settings → Privacy & Security → Files & Folders.", { folders: refused })}</p> : null}
-      {denied ? (
-        <p className="callout red">
-          {t('Already on? Turn it off and on again: after an update, macOS may not recognize the new version.')}{' '}
-          <button type="button" className="link" onClick={() => void api.post('/api/folders/open-settings').catch(() => undefined)}>
-            {t('Open System Settings')}
-          </button>
-        </p>
+    <>
+      {asking ? <NoticeBox>{t('macOS is asking whether JustLikeMe may open: {folders}. Click Allow; until then, projects there are left out.', { folders: asking })}</NoticeBox> : null}
+      {refused && refused !== closed ? (
+        <NoticeBox red onClose={() => setClosed(refused)}>
+          {t("JustLikeMe can't open: {folders}. Projects there are left out. Turn it on in System Settings → Privacy & Security → Files & Folders.", { folders: refused })}{' '}
+          <span className="muted">{t('Already on? Turn it off and on again: after an update, macOS may not recognize the new version.')}</span>
+          <span className="actions">
+            <button type="button" className="ghost sm" disabled={busy} onClick={() => void run(() => api.post('/api/folders/open-settings'))}>{t('Open System Settings')}</button>
+            {error ? <span className="error">{error}</span> : null}
+          </span>
+        </NoticeBox>
       ) : null}
-    </div>
+    </>
   );
 }

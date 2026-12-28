@@ -3,9 +3,9 @@ import { api } from '../api';
 import { plural } from '../format';
 import { useAction } from '../hooks/useAction';
 import { t } from '../i18n';
-import { playbookTitle, scopeLabel, TYPE_LABEL, type Rule } from '../types';
+import { playbookTitle, scopeLabel, TYPE_LABEL, type Rule, type RunProblem } from '../types';
 import { RuleItem } from './RuleItem';
-import { GrowingText, InlineError } from './ui';
+import { GrowingText, InlineError, ProblemText } from './ui';
 
 /** GET /api/overlaps (core distill/overlaps.ts): accepted rules that repeat or contradict each other. */
 interface Merge { id: string; rules: Rule[]; text: string; type: Rule['type']; scope: string }
@@ -64,23 +64,26 @@ function ClashCard({ c, onChanged }: { c: Clash; onChanged: () => unknown }) {
   );
 }
 
-type Compared = { ok: true } | { ok: false; reason: 'running' | 'budget' | 'failed'; error?: string };
+type Compared = { ok: true } | { ok: false; reason: 'running' | 'budget' } | { ok: false; reason: 'failed'; error: string; problem?: RunProblem };
 
 /** Rules accepted or reworded since the last look are compared after the next learning run, or here, before applying. */
 function CompareNow({ n, onChanged }: { n: number; onChanged: () => unknown }) {
   const { busy, error, setError, run } = useAction();
+  const [failed, setFailed] = useState<Extract<Compared, { reason: 'failed' }> | null>(null);
   const compare = () => run(async () => {
+    setFailed(null);
     const r = await api.post<Compared>('/api/overlaps/compare');
     if (r.ok) return void (await onChanged());
+    if (r.reason === 'failed') return setFailed(r);
     setError(r.reason === 'running' ? t('Learning is already running. Try again when it finishes.')
-      : r.reason === 'budget' ? t("This month's learning budget is used up.")
-      : t("It didn't work: {error}", { error: r.error ?? '' }));
+      : t("This month's learning budget is used up."));
   });
   return (
     <div className="overlap-compare">
       <span className="muted" role="status">{busy ? t('Comparing your rules… this can take a minute.') : t('{rules} not checked yet for repeats and contradictions.', { rules: plural(n, 'rule') })}</span>
       <button type="button" className="ghost sm" disabled={busy} onClick={() => void compare()}>{t('Check now')}</button>
       {error ? <InlineError>{error}</InlineError> : null}
+      {failed ? <InlineError><ProblemText {...failed} /></InlineError> : null}
     </div>
   );
 }
@@ -93,7 +96,7 @@ export function OverlapList({ o, onChanged }: { o: Overlaps; onChanged: () => un
     <section aria-label={t('Repeats and contradictions')}>
       {n ? (
         <>
-          <h2 className="apply-sub">{t('Repeats and contradictions')} <span className="count">{n}</span></h2>
+          <h2 className="part-title">{t('Repeats and contradictions')} <span className="count">{n}</span></h2>
           <ul className="plain overlap-list">
             {o.clashes.map((c) => <ClashCard key={c.id} c={c} onChanged={onChanged} />)}
             {o.merges.map((m) => <MergeCard key={m.id} m={m} onChanged={onChanged} />)}

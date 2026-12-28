@@ -144,7 +144,7 @@ describe('Inbox: a list in groups beside the selected item', () => {
     responses['POST /api/candidates/d1'] = { __status: 500, error: 'database is locked' };
     await screen.findByRole('region', { name: 'Inbox items' });
     fireEvent.click(within(list()).getByRole('button', { name: 'Accept: Rule d1' }));
-    expect((await within(list()).findByRole('alert')).textContent).toBe('database is locked');
+    expect((await screen.findByRole('alert')).textContent).toBe('database is locked');
     await waitFor(() => expect((within(list()).getByRole('button', { name: 'Accept: Rule d1' }) as HTMLButtonElement).disabled).toBe(false));
   });
 
@@ -153,7 +153,7 @@ describe('Inbox: a list in groups beside the selected item', () => {
     await screen.findByRole('region', { name: 'Inbox items' });
     responses['/api/candidates'] = { __status: 500, error: 'service went away' };
     fireEvent.click(within(list()).getByRole('button', { name: 'Accept: Rule d1' }));
-    expect((await within(list()).findByRole('alert')).textContent).toBe('service went away');
+    expect((await screen.findByRole('alert')).textContent).toBe('service went away');
     expect((within(list()).getByRole('button', { name: 'Accept: Rule d2' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -165,7 +165,7 @@ describe('Inbox: a list in groups beside the selected item', () => {
   it('selecting a row shows it in full; J / K move, A accepts and R rejects the selected new rule', async () => {
     setup({ pending: [c('d1', 'design', { evidenceIds: ['a', 'b', 'c'] }), c('d2', 'design')] });
     await screen.findByRole('region', { name: 'Inbox items' });
-    expect(within(detail()).getByText('New rule · Design & UX')).toBeTruthy();
+    expect(within(detail()).getByText('New rule')).toBeTruthy();
     expect(within(detail()).getByTestId('rule-text').textContent).toBe('Rule d1');
     fireEvent.click(within(list()).getByRole('button', { name: 'Rule d2' }));
     expect(within(detail()).getByTestId('rule-text').textContent).toBe('Rule d2');

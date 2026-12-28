@@ -1,23 +1,24 @@
 import { Fragment, useEffect, useState, type KeyboardEvent } from 'react';
-import { api, events } from '../api';
+import { api } from '../api';
+import { useReload } from '../hooks/useReload';
 import { ago, plural, tildify } from '../format';
 import { list, t } from '../i18n';
-import { AGENT_NAMES, type AgentInfo, type AgentProblem, type AgentTarget, type ApplyAgent, type Config } from '../types';
+import { AGENT_NAMES, baseName, type AgentInfo, type AgentProblem, type AgentTarget, type ApplyAgent, type Config } from '../types';
 import { skipReason } from './ChangeList';
 import { DiffView } from './DiffView';
 import { Select } from './Select';
-import { Row, Switch } from './settings';
-import { Skeleton } from './ui';
+import { Row, Switch, type Put } from './settings';
+import { LoadError, Skeleton } from './ui';
 
-type Put = (patch: Record<string, unknown>, local: (c: Config) => Config) => Promise<unknown>;
 type Status = 'ok' | 'warn' | 'off';
 
 const statusOf = (a: AgentInfo): Status => (!a.installed ? 'off' : a.problems.length ? 'warn' : 'ok');
 const nameOf = (a: AgentInfo) => a.name ?? AGENT_NAMES[a.key];
-/** What the dot means, for its tooltip and for screen readers. */
+/** What the dot means: its tooltip, and the pill beside the agent's name. */
 function dotLabel(a: AgentInfo): string {
   if (!a.installed) return t('Not installed');
   if (!a.problems.length) return t('Ready');
+  if (a.problems.some((p) => p.id === 'signed-out')) return t('Signed out');
   return a.problems.every((p) => p.id === 'changes-waiting') ? t('Changes waiting') : t('Needs you');
 }
 /** "A", "A and B", "A, B and C". */
@@ -49,17 +50,16 @@ function PathText({ path }: { path: string }) {
 
 /** The same file in more than this many projects is folded into one row. */
 const FOLD_AT = 3;
-const fileName = (p: string) => p.split(/[/\\]/).pop() ?? p;
 
 /** Rows to show: each file on its own, except a file name repeated across many projects, folded into one group. */
 function groupTargets(xs: readonly AgentTarget[]): (AgentTarget | { name: string; rows: AgentTarget[] })[] {
   const files = xs.filter((x) => x.kind !== 'skills');
   const counts = new Map<string, number>();
-  for (const x of files) counts.set(fileName(x.path), (counts.get(fileName(x.path)) ?? 0) + 1);
+  for (const x of files) counts.set(baseName(x.path), (counts.get(baseName(x.path)) ?? 0) + 1);
   const out: (AgentTarget | { name: string; rows: AgentTarget[] })[] = [];
   const groups = new Map<string, { name: string; rows: AgentTarget[] }>();
   for (const x of xs) {
-    const name = fileName(x.path);
+    const name = baseName(x.path);
     if (x.kind === 'skills' || (counts.get(name) ?? 0) <= FOLD_AT) {
       out.push(x);
       continue;
@@ -94,13 +94,6 @@ function TargetGroup({ agent, name, rows }: { agent: ApplyAgent; name: string; r
       {open ? <ul className="agent-targets agent-target-sub">{rows.map((x) => <TargetRow key={`${x.path}:${x.pending}:${x.rules}`} agent={agent} x={x} />)}</ul> : null}
     </li>
   );
-}
-
-/** Found (with its version), or signed out. */
-function StatusPill({ a }: { a: AgentInfo }) {
-  if (!a.installed) return <span className="pill">{t('Not installed')}</span>;
-  if (a.runsLearning && a.loggedIn === false) return <span className="pill amber">{t('Signed out')}</span>;
-  return <span className="pill green">{a.version ? t('Found · {version}', { version: a.version }) : t('Found')}</span>;
 }
 
 /** How to get an agent: a download page as a link, a command to copy as code. */
@@ -159,19 +152,19 @@ function Problem({ a, p, onFix, busy }: { a: AgentInfo; p: AgentProblem; onFix: 
     <button key={fix} type="button" className={primary ? 'sm' : 'ghost sm'} disabled={busy} onClick={() => onFix(fix)}>{label}</button>
   );
   if (p.id === 'no-cli')
-    return <div className="callout amber agent-problem"><span>{t('{agent} runs your learning, but its command is not found, so learning cannot run. Install it with:', { agent: name })} <code>{p.detail}</code></span></div>;
+    return <div className="callout agent-problem"><span>{t('{agent} runs your learning, but its command is not found, so learning cannot run. Install it with:', { agent: name })} <code>{p.detail}</code></span></div>;
   if (p.id === 'signed-out')
-    return <div className="callout amber agent-problem"><span>{t('{agent} is signed out, so learning cannot run. Sign in with:', { agent: name })} <code>{p.detail}</code></span></div>;
+    return <div className="callout agent-problem"><span>{t('{agent} is signed out, so learning cannot run. Sign in with:', { agent: name })} <code>{p.detail}</code></span></div>;
   if (p.id === 'opencode-fallback')
     return (
-      <div className="callout amber agent-problem">
+      <div className="callout agent-problem">
         <span>{t('OpenCode has no AGENTS.md of its own, so it reads your CLAUDE.md. Giving it one would stop reading your CLAUDE.md there, unless what you wrote is copied over.')}</span>
         <span className="agent-fixes">{button('keep', t('Keep using CLAUDE.md'))}{button('own', t('Give OpenCode its own file'), true)}</span>
       </div>
     );
   if (p.id === 'skills-twice')
     return (
-      <div className="callout amber agent-problem">
+      <div className="callout agent-problem">
         <span>{t('{agent} also reads Claude Code’s skills, so it would see each playbook twice.', { agent: name })}</span>
         <span className="agent-fixes">{button('claude-only', t("Use Claude Code's skills only"), true)}</span>
       </div>
@@ -237,9 +230,10 @@ function AgentDetail({ a, tracked, onTracked, onChange, onFix, onFallback, busy,
     <section className="agents-detail" aria-labelledby={`agent-${a.key}`}>
       <button type="button" className="quiet sm agents-back" onClick={onBack}><span aria-hidden="true">← </span>{t('All agents')}</button>
       <header className="agent-head">
-        <h3 id={`agent-${a.key}`}>{name}</h3>
-        <StatusPill a={a} />
+        <h2 id={`agent-${a.key}`}>{name}</h2>
+        <span className={`pill${{ ok: ' green', warn: ' amber', off: '' }[statusOf(a)]}`}>{dotLabel(a)}</span>
         <span className="help agent-read">
+          {a.installed && a.version ? <>{t('Version {version}', { version: a.version })} · </> : null}
           {a.sessions ? t('{sessions} read, the last {when}', { sessions: plural(a.sessions, 'session'), when: ago(a.lastSessionAt ?? undefined) }) : t('No sessions read yet')}
           {a.lastAppliedAt ? <> · {t('rules applied {when}', { when: ago(a.lastAppliedAt) })}</> : null}
         </span>
@@ -299,7 +293,7 @@ function AgentDetail({ a, tracked, onTracked, onChange, onFix, onFallback, busy,
             ) : null}
           </div>
           <div className="set-head set-subhead">
-            <h4>{t('What it gets')}</h4>
+            <h3>{t('What it gets')}</h3>
             <p className="help">{t('The files {agent} reads your rules from. Preview shows the exact text it sees.', { agent: name })}</p>
           </div>
           {a.targets.length ? (
@@ -336,20 +330,14 @@ export function AgentsSettings({ cfg, put, onOpenApply }: { cfg: Config | null; 
   const [selected, setSelected] = useState<string | null>(agentInUrl());
   const [showList, setShowList] = useState(false);
   const [busy, setBusy] = useState(false);
-  const load = (fresh = false) => api.get<AgentInfo[]>(`/api/agents${fresh ? '?fresh=1' : ''}`).then((xs) => (setAgents(xs), setError(null)), (e) => setError((e as Error).message));
+  const load = () => api.get<AgentInfo[]>('/api/agents').then((xs) => (setAgents(xs), setError(null)), (e) => setError((e as Error).message));
   useEffect(() => {
     // The service answers from what it found last and looks again in the background; an "agents" event says when
     // something changed (signed in, installed), and the list is asked again then.
     void load();
-    // Rules applied, accepted or edited elsewhere change what each agent gets.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const off = events((e) => {
-      if (e.type !== 'agents' && e.type !== 'candidates' && e.type !== 'playbooks') return;
-      clearTimeout(timer);
-      timer = setTimeout(() => void load(), 300);
-    });
-    return () => (off(), clearTimeout(timer));
   }, []);
+  // Rules applied, accepted or edited elsewhere change what each agent gets.
+  useReload('agents candidates playbooks', load);
   const current = agents?.find((a) => a.key === selected) ?? agents?.find((a) => a.key === cfg?.agent) ?? agents?.[0];
   /** On a narrow window list and agent take turns: the one shown starts at its top. */
   const toTop = () => {
@@ -400,12 +388,12 @@ export function AgentsSettings({ cfg, put, onOpenApply }: { cfg: Config | null; 
     const i = ordered.findIndex((a) => a.key === current.key);
     select(ordered[Math.max(0, Math.min(ordered.length - 1, i + step))].key);
   };
-  if (error && !agents) return <p className="callout red" role="alert"><span>{error}</span></p>;
+  if (error && !agents) return <LoadError onRetry={load}>{error}</LoadError>;
   if (!agents || !current || !cfg) return <Skeleton rows={4} label={t('Looking for your agents…')} />;
   return (
-    <div className={`agents ${showList ? 'show-list' : 'show-detail'}`}>
-      {error ? <p className="callout red agents-error" role="alert"><span>{error}</span></p> : null}
-      <nav className="agents-list" aria-label={t('Your agents')} onKeyDown={onKey}>
+    <div className={`split agents ${showList ? 'show-list' : 'show-detail'}`}>
+      {error ? <div className="agents-error"><LoadError onRetry={load}>{error}</LoadError></div> : null}
+      <nav className="side-list agents-list" aria-label={t('Your agents')} onKeyDown={onKey}>
         {ordered.map((a, i) => (
           <Fragment key={a.key}>
             {!a.installed && (i === 0 || ordered[i - 1].installed) ? <span className="agents-group">{t('Not installed')}</span> : null}
@@ -417,7 +405,7 @@ export function AgentsSettings({ cfg, put, onOpenApply }: { cfg: Config | null; 
           </Fragment>
         ))}
       </nav>
-      <AgentDetail onOpenApply={onOpenApply} a={current} tracked={cfg.writeTrackedFiles} onTracked={(on) => void put({ writeTrackedFiles: on }, (c) => ({ ...c, writeTrackedFiles: on })).then(() => load())} busy={busy} onChange={(k, p) => void change(k, p)} onFix={(p, f) => void fix(current.key, p, f)} onFallback={(v) => void fallback(v)} onBack={() => (setShowList(true), toTop())} />
+      <AgentDetail key={current.key} onOpenApply={onOpenApply} a={current} tracked={cfg.writeTrackedFiles} onTracked={(on) => void put({ writeTrackedFiles: on }, (c) => ({ ...c, writeTrackedFiles: on })).then(() => load())} busy={busy} onChange={(k, p) => void change(k, p)} onFix={(p, f) => void fix(current.key, p, f)} onFallback={(v) => void fallback(v)} onBack={() => (setShowList(true), toTop())} />
     </div>
   );
 }

@@ -2,12 +2,14 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '../api';
 import { Pasted } from '../components/EvidenceDrawer';
 import { useCopy } from '../hooks/useAction';
+import { useReload } from '../hooks/useReload';
+import { scanFailed } from '../components/settings';
 import { SearchBox } from '../components/SearchBox';
-import { ConfirmBox, Drawer, Empty, Icon, InlineError, PageHead, Segmented, Skeleton } from '../components/ui';
+import { ConfirmBox, Drawer, Empty, Icon, InlineError, LoadError, PageHead, Segmented, Skeleton } from '../components/ui';
 import { MultiSelect } from '../components/MultiSelect';
 import { byDay, plainLine, plural, splitPasted, tildify } from '../format';
 import { list, locale, t } from '../i18n';
-import { parseScope, pathWithin } from '../types';
+import { baseName, parseScope, pathWithin } from '../types';
 
 type LeftOut = 'session' | 'project' | null;
 type Status = 'all' | 'learning' | 'left-out';
@@ -82,7 +84,6 @@ const AGENTS: Record<string, { name: string; resume?: (id: string) => string }> 
   antigravity: { name: 'Antigravity', resume: (id) => `agy --conversation ${id}` },
 };
 const agentName = (a: string) => AGENTS[a]?.name ?? a;
-const projectName = (p: string) => p.split(/[/\\]/).filter(Boolean).pop() ?? p;
 const rowTime = (s: { endedAt: string; startedAt: string }) => s.endedAt || s.startedAt;
 
 /** The search split into words, as the server splits it: quotes keep a phrase together. */
@@ -198,7 +199,7 @@ function SessionDrawer({ id, repo, leftOut, busy, terms, onAddBack, onClose }: {
           {s ? (
             <>
               <p className="session-where">
-                <strong>{projectName(repo ?? s.project)}</strong> <span className="faint mono" title={s.project}>{tildify(s.project)}</span>
+                <strong>{baseName(repo ?? s.project)}</strong> <span className="faint mono" title={s.project}>{tildify(s.project)}</span>
               </p>
               <p className="muted session-when">
                 {t('{agent}, {when}', { agent: agentName(s.agent), when: new Date(s.startedAt || end).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' }) })}
@@ -273,7 +274,7 @@ function SessionRow({ s, repo, terms, showProject, busy, onOpen, onProject, onLe
         </button>
         <div className="srow-meta">
           {showProject ? (
-            <button className="srow-project" onClick={onProject} title={t('Show only {project}', { project: tildify(s.project) })}>{projectName(repo)}</button>
+            <button className="srow-project" onClick={onProject} title={t('Show only {project}', { project: tildify(s.project) })}>{baseName(repo)}</button>
           ) : null}
           <span>{agentName(s.agent)}</span>
           {s.prompts ? <span>{plural(s.prompts, 'thing you said', 'things you said')}</span> : null}
@@ -284,7 +285,7 @@ function SessionRow({ s, repo, terms, showProject, busy, onOpen, onProject, onLe
         {s.leftOut === 'project' ? (
           <>
             <span className="pill">{t('Project left out')}</span>
-            <button className="ghost sm" disabled={busy} onClick={onProjectBack} title={t('Add {project} back', { project: projectName(repo) })}>{busy ? t('Adding back…') : t('Add project back')}</button>
+            <button className="ghost sm" disabled={busy} onClick={onProjectBack} title={t('Add {project} back', { project: baseName(repo) })}>{busy ? t('Adding back…') : t('Add project back')}</button>
           </>
         ) : s.leftOut === 'session' ? (
           <>
@@ -329,7 +330,7 @@ function ProjectBar({ p, all, busy, onLeaveOut, onClear }: { p: Project; all: re
     <>
       <div className={`project-bar ${p.leftOut ? 'off' : ''}`}>
         <div className="project-bar-name">
-          <strong>{projectName(p.project)}</strong>
+          <strong>{baseName(p.project)}</strong>
           <span className="mono faint" title={pathsOf(p).join("\n")}>{tildify(p.project)}</span>
         </div>
         <span className="muted">
@@ -351,19 +352,20 @@ function ProjectBar({ p, all, busy, onLeaveOut, onClear }: { p: Project; all: re
           label={t('Leave this project out')}
           actions={<>
             <button className="sm" disabled={busy || asking === 'loading'} onClick={() => (cancel(), onLeaveOut(true))}>{t('Leave it out')}</button>
-            <button className="ghost sm" onClick={cancel}>{t('Cancel')}</button>
+            {/* The one that can take focus now: the other waits for the count. */}
+            <button className="ghost sm" autoFocus onClick={cancel}>{t('Cancel')}</button>
           </>}
         >
-          <p><strong>{t('Leave {name} out?', { name: projectName(p.project) })}</strong></p>
+          <p><strong>{t('Leave {name} out?', { name: baseName(p.project) })}</strong></p>
           {inside.length ? (
-            <p className="warning leave-out-inside" role="alert">
+            <p className="callout" role="alert">
               <span>
                 <strong>
                   {inside.length === 1
-                    ? t('{name}, a project inside this folder, is left out with it.', { name: projectName(inside[0].project) })
+                    ? t('{name}, a project inside this folder, is left out with it.', { name: baseName(inside[0].project) })
                     : t('{n} projects inside this folder are left out with it: {names}.', {
                       n: inside.length,
-                      names: list(inside.slice(0, 5).map((o) => projectName(o.project))) + (inside.length > 5 ? t(', and {n} more', { n: inside.length - 5 }) : ''),
+                      names: list(inside.slice(0, 5).map((o) => baseName(o.project))) + (inside.length > 5 ? t(', and {n} more', { n: inside.length - 5 }) : ''),
                     })}
                 </strong>{' '}
                 {t('To keep learning from them, leave out only the folders you mean instead.')}
@@ -385,8 +387,12 @@ function ProjectBar({ p, all, busy, onLeaveOut, onClear }: { p: Project; all: re
   );
 }
 
-export function Sessions() {
+/** `scanError`: the last look for new sessions failed (status.lastScanError). */
+export function Sessions({ scanError }: { scanError?: string } = {}) {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  /** The filters now, for a reload after a slow answer: they may have changed meanwhile. */
+  const latest = useRef(filters);
+  latest.current = filters;
   /** The sessions on screen, with the filters they were loaded for (the filters may already be newer). */
   const [page, setPage] = useState<(Page & { for: Filters }) | null>(null);
   const [loading, setLoading] = useState(false);
@@ -417,6 +423,10 @@ export function Sessions() {
     void load(filters);
   }, [filters, load]);
 
+  /** The same list again, as long as it is now. */
+  const again = () => load(latest.current, Math.min(Math.max(page?.sessions.length ?? 0, PAGE), 200));
+  useReload('', again);
+
   const more = async () => {
     if (!page) return;
     const n = seq.current;
@@ -431,31 +441,38 @@ export function Sessions() {
     }
   };
 
-  /** Leaves a session or project out, or adds it back (the server re-reads its files before answering). */
-  /** Leaves a repository out (or adds it back): every folder its sessions ran in. */
-  const toggleProject = async (folders: string[], on: boolean) => {
-    for (const f of folders) await toggle('project', f, on, f !== folders[folders.length - 1]);
-  };
-  const toggle = async (kind: 'project' | 'session', value: string, on: boolean, more = false) => {
-    setBusy(value);
-    try {
-      await api.post('/api/exclusions', { kind, value, on });
-      if (kind === 'session') {
-        // Keep the row where it is (even under "Learned from"), so it can be undone right there; added back, it gets
-        // its words again.
-        const back = on ? null : await api.get<Opened>(`/api/sessions/${encodeURIComponent(value)}`).catch(() => null);
-        setPage((pg) => pg && {
-          ...pg,
-          sessions: pg.sessions.map((s) =>
-            s.id !== value ? s : { ...s, leftOut: on ? ('session' as const) : null, ...(Array.isArray(back?.prompts) ? { prompts: back.prompts.length, firstPrompt: back.prompts[0]?.text ?? null } : {}) },
-          ),
-        });
-      } else if (!more) await load(filters, Math.min(Math.max(page?.sessions.length ?? 0, PAGE), 200));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(null);
+  /**
+   * Leaves a session out, or a repository (every folder its sessions ran in), or adds it back; the server re-reads the
+   * files before answering. Stops at the first folder that fails, and says so: the rest is not left out.
+   */
+  const toggle = async (kind: 'project' | 'session', values: string[], on: boolean) => {
+    let failed: string | null = null;
+    setError(null);
+    for (const value of values) {
+      setBusy(value);
+      try {
+        await api.post('/api/exclusions', { kind, value, on });
+      } catch (e) {
+        failed = values.length > 1 ? t('Stopped at {folder}: {error}', { folder: tildify(value), error: (e as Error).message }) : (e as Error).message;
+        break;
+      }
     }
+    if (kind === 'project') await again();
+    else if (!failed) {
+      const [id] = values;
+      // Keep the row where it is (even under "Learned from"), so it can be undone right there; added back, it gets
+      // its words again.
+      const back = on ? null : await api.get<Opened>(`/api/sessions/${encodeURIComponent(id)}`).catch(() => null);
+      setPage((pg) => pg && {
+        ...pg,
+        sessions: pg.sessions.map((s) =>
+          s.id !== id ? s : { ...s, leftOut: on ? ('session' as const) : null, ...(Array.isArray(back?.prompts) ? { prompts: back.prompts.length, firstPrompt: back.prompts[0]?.text ?? null } : {}) },
+        ),
+      });
+    }
+    // After the reload, which clears the last error.
+    if (failed) setError(failed);
+    setBusy(null);
   };
 
   const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
@@ -464,16 +481,20 @@ export function Sessions() {
   const terms = useMemo(() => searchTerms(shown.q), [shown.q]);
   const groups = useMemo(() => byDay(page?.sessions ?? [], rowTime), [page]);
 
+  const head = <PageHead title={t('Sessions')} sub={t('Everything JustLikeMe has read from your agents. Leave one out and what it learned from it is forgotten.')} />;
   if (!page) {
     return (
       <main className="page wide">
-        <PageHead title={t('Sessions')} />
-        {error ? <InlineError>{error}</InlineError> : <Skeleton rows={4} />}
+        {head}
+        {scanError ? <InlineError>{scanFailed(scanError)}</InlineError> : null}
+        {error ? <LoadError onRetry={again}>{error}</LoadError> : <Skeleton rows={4} />}
       </main>
     );
   }
 
   const filtered = (f: Filters) => f.q.trim() !== '' || f.projects.length > 0 || f.agent !== '' || f.status !== 'all';
+  /** A project's name; with its folder when another project is called the same. */
+  const nameOf = (p: Project) => (page.projects.some((o) => o !== p && baseName(o.project) === baseName(p.project)) ? p.project.split(/[/\\]/).filter(Boolean).slice(-2).join('/') : baseName(p.project));
   const everything = page.projects.reduce((n, p) => n + p.sessions, 0);
   // Exactly one project shown: its bar (where it is, leave it out) shows too.
   /** The repositories every folder of which is in the filter. */
@@ -484,7 +505,8 @@ export function Sessions() {
 
   return (
     <main className="page wide">
-      <PageHead title={t('Sessions')} sub={t('Everything JustLikeMe has read from your agents. Leave one out and what it learned from it is forgotten.')} />
+      {head}
+      {scanError ? <InlineError>{scanFailed(scanError)}</InlineError> : null}
 
       {!page.projects.length ? (
         <Empty title={t('Nothing read yet')}>
@@ -497,8 +519,8 @@ export function Sessions() {
             <div className="sessions-filters">
               <MultiSelect
                 label={t('Projects')}
-                allLabel={t('All projects ({n})', { n: everything })}
-                options={page.projects.map((p): [string, string] => [p.project, p.leftOut ? t('{name} (left out)', { name: projectName(p.project) }) : `${projectName(p.project)} (${p.sessions})`])}
+                allLabel={t('All projects')}
+                options={page.projects.map((p): [string, string] => [p.project, p.leftOut ? t('{name} (left out)', { name: nameOf(p) }) : `${nameOf(p)} (${p.sessions})`])}
                 value={chosen.map((p) => p.project)}
                 onChange={(keys) => set({ projects: page.projects.filter((p) => keys.includes(p.project)).flatMap(pathsOf) })}
               />
@@ -520,7 +542,7 @@ export function Sessions() {
             </div>
           </div>
 
-          {selected ? <ProjectBar key={selected.project} p={selected} all={page?.projects ?? []} busy={busy !== null && pathsOf(selected).includes(busy)} onLeaveOut={(on) => void toggleProject(pathsOf(selected), on)} onClear={() => set({ projects: [] })} /> : null}
+          {selected ? <ProjectBar key={selected.project} p={selected} all={page?.projects ?? []} busy={busy !== null && pathsOf(selected).includes(busy)} onLeaveOut={(on) => void toggle('project', pathsOf(selected), on)} onClear={() => set({ projects: [] })} /> : null}
 
           <div className="sessions-summary" aria-live="polite">
             <span className="muted">
@@ -531,14 +553,13 @@ export function Sessions() {
                   : plural(page.total, 'session')}
             </span>
             {loading ? <span className="faint">{t('Loading…')}</span> : null}
-            {filtered(filters) ? <button className="link sm" onClick={clearAll}>{t('Clear filters')}</button> : null}
+            {filtered(filters) ? <button className="link" onClick={clearAll}>{t('Clear filters')}</button> : null}
           </div>
-          {error ? <InlineError>{error}</InlineError> : null}
+          {error ? <LoadError onRetry={again}>{error}</LoadError> : null}
 
           {page.sessions.length === 0 ? (
             <Empty title={t('No sessions match')}>
               <p>{shown.q.trim() ? t('Search looks through everything you said and each project’s folder. Try fewer or shorter words.') : t('Try another filter.')}</p>
-              <button className="ghost sm" onClick={clearAll}>{t('Clear filters')}</button>
             </Empty>
           ) : (
             <div className="timeline">
@@ -556,8 +577,8 @@ export function Sessions() {
                         busy={busy === s.id || busy === s.project}
                         onOpen={() => setOpen(s.id)}
                         onProject={() => set({ projects: pathsOf(groupOf(s.project) ?? { project: s.project, sessions: 0, leftOut: false }) })}
-                        onLeaveOut={(on) => void toggle('session', s.id, on)}
-                        onProjectBack={() => void toggle('project', s.project, false)}
+                        onLeaveOut={(on) => void toggle('session', [s.id], on)}
+                        onProjectBack={() => void toggle('project', [s.project], false)}
                       />
                     ))}
                   </ul>
@@ -568,7 +589,6 @@ export function Sessions() {
                   <button className="ghost" onClick={() => void more()} disabled={loading}>
                     {t('Show {n} more', { n: Math.min(PAGE, page.total - page.sessions.length) })}
                   </button>
-                  <span className="faint">{t('{n} of {total}', { n: page.sessions.length, total: page.total })}</span>
                 </div>
               ) : null}
             </div>
@@ -582,7 +602,7 @@ export function Sessions() {
           leftOut={opened?.leftOut ?? null}
           busy={busy !== null && (busy === open || busy === opened?.project)}
           terms={terms}
-          onAddBack={() => (opened?.leftOut === 'project' ? void toggle('project', opened.project, false) : void toggle('session', open, false))}
+          onAddBack={() => (opened?.leftOut === 'project' ? void toggle('project', [opened.project], false) : void toggle('session', [open], false))}
           onClose={() => setOpen(null)}
         />
       ) : null}

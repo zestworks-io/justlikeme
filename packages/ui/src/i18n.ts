@@ -96,9 +96,6 @@ export function loadLanguage(lang: Lang = current): Promise<void> {
   return loading[lang]!;
 }
 
-/** Loads the Chinese dictionary (kept for the tests and callers from before there were more languages). */
-export const loadZh = (): Promise<void> => loadLanguage('zh');
-
 /** The language setting used last time, for the first paint. */
 export function cachedLanguage(): LangSetting {
   try {

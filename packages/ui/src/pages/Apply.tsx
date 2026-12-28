@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAction } from '../hooks/useAction';
-import { ChangeList, replaceable, type Change } from '../components/ChangeList';
+import { useReload } from '../hooks/useReload';
+import { ChangeList, replaceable, skipReason, type Change } from '../components/ChangeList';
 import { OverlapList, NO_OVERLAPS, type Overlaps } from '../components/Overlaps';
 import { RuleItem } from '../components/RuleItem';
-import { Icon, InlineError, PageHead, Skeleton } from '../components/ui';
+import { Icon, InlineError, LoadError, PageHead, Skeleton } from '../components/ui';
 import { plural, tildify, waitingToApply, when } from '../format';
-import { list, t } from '../i18n';
-import { AGENT_NAMES, playbookTitle, TYPE_LABEL, type ApplyAgent, type Rule } from '../types';
+import { list, sentences, t } from '../i18n';
+import { AGENT_NAMES, baseName, playbookTitle, TYPE_LABEL, type ApplyAgent, type Rule } from '../types';
 
 /** GET /api/apply/rules (Core.applyRules): worked out from the files the next apply changes. */
 interface ApplyRules {
-  /** A rule going into agents' files: new, reworded since it reached them, or only a new place (`more`). */
-  going: { rule: Rule; change: 'new' | 'changed' | 'more'; agents: ApplyAgent[] }[];
+  /** A rule going into agents' files: new, reworded since it reached them, or only a new place (`more`). `blocked`: its file cannot be written. */
+  going: { rule: Rule; change: 'new' | 'changed' | 'more'; agents: ApplyAgent[]; blocked?: true }[];
   /** A line coming out: a held rule, one for an agent turned off, an old wording. */
   removing: { text: string; rule?: Rule; agents: ApplyAgent[]; why: RemovalWhy[] }[];
   held: Rule[];
@@ -29,9 +30,8 @@ const ORDER = Object.keys(AGENT_NAMES);
 const byOrder = (a: string, b: string) => ORDER.indexOf(a) - ORDER.indexOf(b);
 const names = (agents: ApplyAgent[]) => list([...agents].sort(byOrder).map((a) => AGENT_NAMES[a] ?? a));
 
-const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 function whyOut(w: RemovalWhy): string {
-  const projects = list((w.projects ?? []).map(folderName));
+  const projects = list((w.projects ?? []).map(baseName));
   switch (w.kind) {
     case 'held': return t('Held back');
     case 'old': return t('Old wording or a deleted rule');
@@ -70,9 +70,9 @@ function Targets({ agents, onStopped }: { agents: ApplyAgent[]; onStopped: () =>
         </span>
       ))}
       {ask ? (
-        <span className="undo-ask apply-targets-ask" role="group" aria-label={t('Stop giving {agent} your rules', { agent: AGENT_NAMES[ask] })}>
-          <span><strong>{t('Stop giving {agent} your rules?', { agent: AGENT_NAMES[ask] })}</strong> <span className="muted">{t('They come out of its files on this apply. Turn it back on in Agents.')}</span></span>{' '}
-          <button className="sm danger" autoFocus disabled={busy} onClick={() => void stop(ask)}>{t('Stop')}</button>{' '}
+        <span className="ask apply-targets-ask" role="group" aria-label={t('Stop giving {agent} your rules', { agent: AGENT_NAMES[ask] })}>
+          <span><strong>{t('Stop giving {agent} your rules?', { agent: AGENT_NAMES[ask] })}</strong> <span className="muted">{t('They come out of its files on this apply. Turn it back on in Agents.')}</span></span>
+          <button className="sm danger" autoFocus disabled={busy} onClick={() => void stop(ask)}>{t('Stop')}</button>
           <button className="ghost sm" disabled={busy} onClick={() => setAsk(null)}>{t('Cancel')}</button>
         </span>
       ) : null}
@@ -140,9 +140,9 @@ function AppliedItem({ h, busy, asking, onAsk, onUndo }: { h: Applied; busy: boo
         </span>
       </div>
       {asking && !h.undoneAt ? (
-        <div className="undo-ask" role="group" aria-label={t('Undo this apply?')}>
-          <span>{t('Put {files} back as they were before it?', { files })}</span>{' '}
-          <button className="sm danger" autoFocus disabled={busy} onClick={onUndo}>{t('Undo')}</button>{' '}
+        <div className="ask" role="group" aria-label={t('Undo this apply?')}>
+          <span>{t('Put {files} back as they were before it?', { files })}</span>
+          <button className="sm danger" autoFocus disabled={busy} onClick={onUndo}>{t('Undo')}</button>
           <button className="ghost sm" disabled={busy} onClick={() => onAsk(false)}>{t('Cancel')}</button>
         </div>
       ) : null}
@@ -162,8 +162,11 @@ function AppliedItem({ h, busy, asking, onAsk, onUndo }: { h: Applied; busy: boo
   );
 }
 
+/** What an apply left as it was: the file and why (core's codes, ChangeList.tsx skipReason). */
+type Failed = { target: string; reason: string; kind: string }[];
+
 /** A section heading with its count. */
-const Head = ({ title, n }: { title: string; n: number }) => <h2 className="apply-sub">{title} <span className="count">{n}</span></h2>;
+const Head = ({ title, n }: { title: string; n: number }) => <h2 className="part-title">{title} <span className="count">{n}</span></h2>;
 
 /**
  * Apply to your agents, a page of its own (opened from the sidebar, the Inbox's reminder and Playbooks): rules that
@@ -179,28 +182,36 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
   const [overlaps, setOverlaps] = useState<Overlaps>(NO_OVERLAPS);
   /** Which agents still get rules (config): a stopped one's files may still change, its rules coming out. */
   const [giving, setGiving] = useState<Partial<Record<ApplyAgent, boolean>>>({});
-  const [result, setResult] = useState<{ applyId: string; failed: { target: string; reason: string }[]; replaced?: boolean } | null>(null);
+  const [result, setResult] = useState<{ applyId: string; failed: Failed; replaced?: boolean } | null>(null);
   const [history, setHistory] = useState<Applied[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [shown, setShown] = useState(RECENT);
   /** The apply whose Undo was pressed: it asks first, as applying shows its changes first. */
   const [askUndo, setAskUndo] = useState<string | null>(null);
-  /** Files the last undo left as they were: a later apply wrote them again, or they were edited since. */
-  const [undoSkipped, setUndoSkipped] = useState<string[] | null>(null);
+  /**
+   * What the last undo did besides: files it left as they were (written by a later apply or edited since, or not
+   * readable or writable), and how many rules it held back, as "Decide for me" would have written them again.
+   */
+  const [undone, setUndone] = useState<{ skipped: string[]; held: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Why the changes could not be worked out: gone once they are, unlike a failed apply or undo. */
   const [planError, setPlanError] = useState<string | null>(null);
+  /** Why the rules in it, or the ones to settle first, could not be read: the files alone don't say what goes out. */
+  const [rulesError, setRulesError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const loadHistory = () => api.get<Applied[]>('/api/applies').then(setHistory, () => {});
+  const loadHistory = () => api.get<Applied[]>('/api/applies').then((h) => (setHistory(h), setHistoryError(null)), (e: Error) => setHistoryError(e.message));
   /** The plan asked last: an answer to an earlier ask (overtaken by an apply, or by another change) is dropped. */
   const planAsk = useRef(0);
   /** What would go out now: asked again after any change here (a rule edited, held, deleted, an agent stopped). */
   const loadPlan = async () => {
     const ask = ++planAsk.current;
+    let unread: string | null = null;
+    const without = <T,>(empty: T) => (e: Error) => ((unread = e.message), empty);
     const [plan, ruleList, config, overlapping] = await Promise.all([
       api.get<Change[]>('/api/apply/plan').then((c) => ({ c }), (e: Error) => ({ error: e.message })),
-      api.get<ApplyRules>('/api/apply/rules').catch(() => NONE),
+      api.get<ApplyRules>('/api/apply/rules').catch(without(NONE)),
       api.get<{ agents?: Partial<Record<ApplyAgent, { rules?: boolean }>> }>('/api/config').catch(() => null),
-      api.get<Overlaps>('/api/overlaps').catch(() => NO_OVERLAPS),
+      api.get<Overlaps>('/api/overlaps').catch(without(NO_OVERLAPS)),
     ]);
     if (ask !== planAsk.current) return;
     // Set together, so the files and the rules shown always come from the same moment.
@@ -208,6 +219,7 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
       setChanges(plan.c);
       setPlanError(null);
     } else setPlanError(plan.error);
+    setRulesError(unread);
     setRules(ruleList);
     setOverlaps(overlapping);
     if (config) setGiving(Object.fromEntries(Object.entries(config.agents ?? {}).map(([k, v]) => [k, v?.rules !== false])));
@@ -219,20 +231,26 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
   useEffect(() => {
     void loadPlan();
   }, [counted, overlapping]);
+  useReload('', () => Promise.all([loadPlan(), loadHistory()]));
   /** After a change made here, an earlier result or undo note no longer describes the page. */
-  const changed = () => (setError(null), setResult(null), setUndoSkipped(null), loadPlan());
+  const changed = () => (setError(null), setResult(null), setUndone(null), loadPlan());
   const agents = [...new Set((changes ?? []).flatMap((c) => (c.agent && c.agent !== 'shared' && !c.error && giving[c.agent] ? [c.agent] : [])))].sort(byOrder);
   const ok = changes?.filter((c) => !c.error) ?? [];
-  /** Counted as the sidebar counts it (format.ts waitingToApply): in rules, or in files when no rule changes. */
-  const waiting = waitingToApply({ unapplied: rules.going.length + rules.removing.length, unappliedFiles: ok.length });
+  const blocked = rules.going.filter((g) => g.blocked);
+  const going = rules.going.filter((g) => !blocked.includes(g));
+  /** What this apply does. In words as the sidebar counts it (format.ts waitingToApply): in rules, or in files when no rule changes. */
+  const waiting = waitingToApply({ unapplied: going.length + rules.removing.length, unappliedFiles: ok.length });
   const inTheWay = (changes ?? []).filter(replaceable).map((c) => c.target);
   /** Applies everything that can go out, or only puts our skills where others by that name are (`replace`). */
   const apply = async (replace?: string[]) => {
     setBusy(true);
     setError(null);
     try {
-      setResult(replace ? { ...(await api.post<{ applyId: string; failed: { target: string; reason: string }[] }>('/api/apply/replace', { targets: replace })), replaced: true } : await api.post('/api/apply'));
-      setUndoSkipped(null);
+      const done = await api.post<{ applyId: string; failed?: { target: string; reason: string }[] }>(replace ? '/api/apply/replace' : '/api/apply', replace && { targets: replace });
+      // The plan it applied says what each file is (a skill in the way has words of its own).
+      const kinds = new Map(changes?.map((c) => [c.target, c.kind]));
+      setResult({ applyId: done.applyId, failed: (done.failed ?? []).map((f) => ({ ...f, kind: kinds.get(f.target) ?? '' })), replaced: !!replace });
+      setUndone(null);
       await Promise.all([loadPlan(), loadHistory()]);
     } catch (e) {
       setError((e as Error).message);
@@ -244,10 +262,10 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<{ skipped?: string[] }>(`/api/apply/${applyId}/undo`);
+      const r = await api.post<{ skipped?: string[]; held?: number }>(`/api/apply/${applyId}/undo`);
       setResult(null);
       setAskUndo(null);
-      setUndoSkipped(r?.skipped?.length ? r.skipped : null);
+      setUndone(r?.skipped?.length || r?.held ? { skipped: r.skipped ?? [], held: r.held ?? 0 } : null);
       await Promise.all([loadPlan(), loadHistory()]);
     } catch (e) {
       setError((e as Error).message);
@@ -264,41 +282,60 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
       {ok.length > 0 && !result ? (
         <p className="apply-summary muted" aria-label={t('What this apply changes')}>
           {[
-            rules.going.length ? <button type="button" key="g" className="link" onClick={() => jump('apply-going')}>{t('Adding: {rules}', { rules: plural(rules.going.length, 'rule') })}</button> : null,
+            going.length ? <button type="button" key="g" className="link" onClick={() => jump('apply-going')}>{t('Adding: {rules}', { rules: plural(going.length, 'rule') })}</button> : null,
             rules.removing.length ? <button type="button" key="r" className="link" onClick={() => jump('apply-removing')}>{t('Removing: {rules}', { rules: plural(rules.removing.length, 'rule') })}</button> : null,
             <button type="button" key="f" className="link" onClick={() => jump('apply-files')}>{plural(ok.length, 'file')}</button>,
           ].filter(Boolean).flatMap((x, i) => (i ? [<span key={`s${i}`} aria-hidden="true"> · </span>, x] : [x]))}
         </p>
       ) : null}
       {error ? <InlineError>{error}</InlineError> : null}
-      {planError ? <InlineError>{planError}</InlineError> : null}
+      {planError ? <LoadError onRetry={loadPlan}>{planError}</LoadError> : null}
+      {rulesError && !planError ? <LoadError onRetry={loadPlan}>{t("Couldn't read which rules this changes: {error}", { error: rulesError })}</LoadError> : null}
       {result ? (
-        <p role="status" className="callout plain">
-          {!result.applyId
-            ? t('Nothing was written: {files} could not be changed.', { files: list(result.failed.map((f) => tildify(f.target))) })
-            : result.failed?.length
-            ? t('Applied. Skipped {n}: {files}.', { n: result.failed.length, files: list(result.failed.map((f) => tildify(f.target))) })
-            : result.replaced
-            ? t('Replaced. To bring the old one back, undo this under Earlier applies.')
-            : t('Applied. Your agents read these rules from their next session.')}
-        </p>
+        <div role="status" className="callout plain apply-result">
+          <span>
+            {!result.applyId
+              ? t('Nothing was written.')
+              : result.replaced
+              ? t('Replaced. To bring the old one back, undo this under Earlier applies.')
+              : t('Applied. Your agents read these rules from their next session.')}
+            {result.failed.length ? ` ${t('Skipped: {files}', { files: plural(result.failed.length, 'file') })}` : ''}
+          </span>
+          {result.failed.length ? (
+            <ul className="plain">
+              {result.failed.map((f) => <li key={f.target}><code>{tildify(f.target)}</code>: <span className="muted">{skipReason({ ...f, error: f.reason })}</span></li>)}
+            </ul>
+          ) : null}
+        </div>
       ) : null}
-      {undoSkipped ? (
+      {undone ? (
         <p role="status" className="callout plain">
-          {t('Undone, except {files}: a later apply wrote them again, or they were edited since. Undo the later apply first.', { files: list(undoSkipped.map(tildify)) })}
+          {sentences(
+            undone.skipped.length ? t("Undone, except {files}: changed since, or JustLikeMe can't read or write it. If a later apply changed it, undo that one first.", { files: list(undone.skipped.map(tildify)) }) : t('Undone.'),
+            undone.held ? t('Held back, so they are not written again until you send them: {rules}.', { rules: plural(undone.held, 'rule') }) : null,
+          )}
         </p>
       ) : null}
       {!changes && !planError ? <Skeleton rows={3} label={t('Working out what would change…')} /> : null}
       {changes && changes.length === 0 && !result ? <p className="muted">{t('Your agents already have the latest rules.')}</p> : null}
       {changes ? <OverlapList o={overlaps} onChanged={changed} /> : null}
-      {changes && rules.going.length ? (
+      {changes && going.length ? (
         <section id="apply-going" aria-label={t('Adding to your agents')}>
-          <Head title={t('Adding to your agents')} n={rules.going.length} />
+          <Head title={t('Adding to your agents')} n={going.length} />
           <ul className="plain outgoing-list">
-            {rules.going.map((g) => (
+            {going.map((g) => (
               <RuleItem key={`${g.rule.id}:${g.rule.text}`} r={g.rule} onChanged={changed}
                 meta={[playbookTitle(g.rule.domain), why(g.change), t('To {agents}', { agents: names(g.agents) })].filter(Boolean).join(' · ')} />
             ))}
+          </ul>
+        </section>
+      ) : null}
+      {changes && blocked.length ? (
+        <section aria-label={t("Can't be written yet")}>
+          <Head title={t("Can't be written yet")} n={blocked.length} />
+          <p className="muted part-help">{t('Files below says which file is in the way, and what to do.')}</p>
+          <ul className="plain outgoing-list">
+            {blocked.map((g) => <RuleItem key={`${g.rule.id}:${g.rule.text}`} r={g.rule} onChanged={changed} meta={[playbookTitle(g.rule.domain), t('To {agents}', { agents: names(g.agents) })].join(' · ')} />)}
           </ul>
         </section>
       ) : null}
@@ -322,7 +359,7 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
       {changes && changes.length > 0 ? (
         <section id="apply-files" aria-label={t('Files')}>
           <div className="apply-files-head">
-            <Head title={t('Files')} n={ok.length} />
+            <Head title={t('Files')} n={ok.length || changes.length} />
             {inTheWay.length > 1 ? <button type="button" className="ghost sm" disabled={busy} onClick={() => void apply(inTheWay)}>{t('Replace all {n} skipped skills', { n: inTheWay.length })}</button> : null}
           </div>
           <Targets agents={agents} onStopped={changed} />
@@ -332,19 +369,21 @@ export function Apply({ waiting: counted, overlapping }: { waiting?: number; ove
       {rules.held.length ? (
         <section aria-label={t('Held back')}>
           <Head title={t('Held back')} n={rules.held.length} />
-          <p className="muted apply-sub-help">{t("Kept in your playbooks, but your agents don't get them.")}</p>
+          <p className="muted part-help">{t("Kept in your playbooks, but your agents don't get them.")}</p>
           <ul className="plain outgoing-list">
             {rules.held.map((r) => <RuleItem key={r.id} r={r} held meta={playbookTitle(r.domain)} onChanged={changed} />)}
           </ul>
         </section>
       ) : null}
-      {history.length ? (
+      {historyError ? <LoadError onRetry={loadHistory}>{t("Couldn't read earlier applies: {error}", { error: historyError })}</LoadError> : null}
+      {/* With the changes, not before them: they would push it down the page. */}
+      {history.length && (changes || planError) ? (
         <section aria-label={t('Earlier applies')}>
           <Head title={t('Earlier applies')} n={history.length} />
           <ul className="plain applied-history">
             {history.slice(0, shown).map((h) => (
               <AppliedItem key={h.applyId} h={h} busy={busy} asking={askUndo === h.applyId} onUndo={() => void undo(h.applyId)}
-                onAsk={(on) => { setAskUndo(on ? h.applyId : null); if (on) setUndoSkipped(null); }} />
+                onAsk={(on) => { setAskUndo(on ? h.applyId : null); if (on) setUndone(null); }} />
             ))}
             {history.length > shown ? (
               <li className="applied applied-more">

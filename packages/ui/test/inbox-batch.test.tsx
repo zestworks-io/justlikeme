@@ -34,7 +34,7 @@ describe('Inbox: ten at a time', () => {
     expect(rows()).toHaveLength(11);
     await waitFor(() => expect(list().querySelector('[aria-current]')?.getAttribute('data-key')).toBe('n13'));
     // The batch itself is as it was.
-    expect(screen.getByText('0 of 10 decided')).toBeTruthy();
+    expect(screen.getByText('0 of 10')).toBeTruthy();
     unmount();
     responses['/api/candidates'] = { pending: many(2), waiting: [c('w1', 0.4)], conflicts: [] };
     render(<Inbox target="w1" status={null} refreshStatus={() => {}} />);
@@ -47,8 +47,8 @@ describe('Inbox: ten at a time', () => {
     render(<Inbox status={null} refreshStatus={() => {}} />);
     await screen.findByRole('region', { name: 'Inbox items' });
     expect(rows()).toEqual(pending.slice(0, 10).map((x) => x.text));
-    expect(screen.getByText('0 of 10 decided')).toBeTruthy();
-    expect(screen.getByText(/3 more after this batch/)).toBeTruthy();
+    expect(screen.getByText('0 of 10')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show all 13' })).toBeTruthy();
     // The sidebar counts the batch, not all thirteen.
     expect(badgeCount(currentBatch(), 13)).toBe(10);
 
@@ -56,8 +56,8 @@ describe('Inbox: ten at a time', () => {
     pending = [c('late', 1), ...pending.slice(1)];
     await accept('n1', pending);
     expect(rows()).not.toContain('Rule late');
-    expect(screen.getByText('1 of 10 decided')).toBeTruthy();
-    expect(screen.getByText(/4 more after this batch/)).toBeTruthy();
+    expect(screen.getByText('1 of 10')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show all 13' })).toBeTruthy();
     await waitFor(() => expect(badgeCount(currentBatch(), 13)).toBe(9));
 
     for (let i = 2; i <= 10; i++) {
@@ -66,6 +66,9 @@ describe('Inbox: ten at a time', () => {
     }
     expect(await screen.findByRole('heading', { name: 'Batch done' })).toBeTruthy();
     expect(screen.getByText('4 more are waiting, the most important first.')).toBeTruthy();
+    // Nothing is left to sort or to look at beside the list.
+    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Selected item' })).toBeNull();
     await waitFor(() => expect(badgeCount(currentBatch(), 4)).toBe(0));
 
     fireEvent.click(screen.getByRole('button', { name: 'Done for now' }));
@@ -77,7 +80,7 @@ describe('Inbox: ten at a time', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review the next 4' }));
     // The last batch: what is left, the surest first.
     expect(rows()).toEqual(['Rule late', 'Rule n11', 'Rule n12', 'Rule n13']);
-    expect(screen.getByText('0 of 4 decided')).toBeTruthy();
+    expect(screen.getByText('0 of 4')).toBeTruthy();
     expect(badgeCount(currentBatch(), 4)).toBe(4);
     // Ten decisions, each a reload: longer than the usual limit on a busy machine.
   }, 60_000);

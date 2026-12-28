@@ -3,7 +3,7 @@ import { api, events } from '../api';
 import { StartingPlaybooks } from '../components/StartingPlaybooks';
 import { Logo } from '../components/ui';
 import { t } from '../i18n';
-import { AGENT_NAMES, baseName, LEARNERS, type Agents, type Config, type Learner, type Learning, type Status } from '../types';
+import { AGENT_NAMES, baseName, LEARNERS, type Agents, type Config, type Learner, type Learning, type RunProblem, type Status } from '../types';
 
 /** Installed and not known to be signed out: learning can run through it. */
 const usable = (a: Agents['claude'] | undefined) => !!a?.installed && !a.noCli && a.loggedIn !== false;
@@ -63,12 +63,12 @@ function ProjectPicker({ projects, off, onToggle }: { projects: { path: string; 
   );
 }
 
-/** Before anything is sent: what leaves this computer, and where to see and limit what it costs. */
-export function LearnNotice({ agent }: { agent: string }) {
+/** Before anything is sent (the page's first lines say what is): that secrets are not, and where to see and limit what it costs. */
+export function LearnNotice() {
   return (
-    <p className="callout" role="note">
+    <p className="callout plain" role="note">
       <span>
-        {t('Learning sends short excerpts of what you said to your {agent} account, with secrets redacted. Each run shows its token use under Activity, and you can set a monthly budget in Settings → Learning.', { agent })}
+        {t('Secrets are taken out before anything is sent. Each run shows its token use under Activity, and you can set a monthly budget in Settings → Learning.')}
       </span>
     </p>
   );
@@ -163,10 +163,10 @@ export function Onboarding({ agents, learner = 'claude', learning, onDone, reche
     setBusy(true);
     setError(null);
     try {
-      const r = await api.post<{ error?: string; busy?: boolean }>('/api/distill');
+      const r = await api.post<{ error?: string; problem?: RunProblem; busy?: boolean }>('/api/distill');
       if (r.busy) await waitForRun();
       // Stopped early: say so here, where it can be tried again, rather than offer playbooks with little found.
-      if (r.error) setError(t('Stopped early: {error}. What was learned so far is kept, and JustLikeMe learns the rest later on its own.', { error: r.error }));
+      if (r.error) setError(t('Stopped early: {error}. What was learned so far is kept, and JustLikeMe learns the rest later on its own.', { error: r.problem?.message ?? r.error }) + (r.problem?.next ? ` ${t(r.problem.next)}` : ''));
       else setStep('playbooks');
     } catch (e) {
       setError((e as Error).message);
@@ -282,7 +282,7 @@ export function Onboarding({ agents, learner = 'claude', learning, onDone, reche
           </div>
           {/* Ready is said by the notice naming it; only a warning (it would bill an API key) needs the card. */}
           {agents[picked]?.warnings?.length ? <AgentCheck agents={agents} learner={learner} /> : null}
-          <LearnNotice agent={AGENT_NAMES[picked]} />
+          <LearnNotice />
           <div className="actions">
             {!est && !busy && error ? <button onClick={() => void readHistory(since)}>{t('Try again')}</button> : <button disabled={busy || !est} onClick={() => void start()}>{t('Start learning')}</button>}
           </div>

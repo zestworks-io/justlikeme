@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { api } from '../api';
+import { useAction } from '../hooks/useAction';
 import { t } from '../i18n';
 import { playbookList, playbookTitle, type DomainId } from '../types';
 import { Select } from './Select';
-import { ConfirmBox } from './ui';
+import { ConfirmBox, GrowingText } from './ui';
 
 /** What the form edits; `id` is set for a playbook that exists. */
 export interface PlaybookFields {
@@ -25,22 +26,10 @@ export function PlaybookForm({ initial, onSaved, onCancel }: {
   onCancel: () => void;
 }) {
   const [d, setD] = useState(initial);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
   const set = (patch: Partial<PlaybookFields>) => setD((x) => ({ ...x, ...patch }));
 
-  async function act(fn: () => Promise<void>) {
-    setBusy(true);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const save = () => act(async () => {
+  const save = () => run(async () => {
     // An unchanged name is left out: a built-in's shown name is its translation, and storing it would pin that language.
     const body = { ...(initial.id && d.title.trim() === initial.title ? {} : { title: d.title }), covers: d.covers, when: d.when };
     const p = initial.id ? await api.post<{ id: DomainId }>(`/api/playbooks/${initial.id}`, body) : await api.post<{ id: DomainId }>('/api/playbooks', body);
@@ -55,7 +44,7 @@ export function PlaybookForm({ initial, onSaved, onCancel }: {
       </div>
       <div className="field">
         <label htmlFor="pb-covers">{t('What belongs here')}</label>
-        <textarea id="pb-covers" rows={2} maxLength={400} value={d.covers} onChange={(e) => set({ covers: e.target.value })} placeholder={t('The kind of rule that goes here, and what stays in other playbooks.')} />
+        <GrowingText id="pb-covers" maxLength={400} value={d.covers} onChange={(e) => set({ covers: e.target.value })} placeholder={t('The kind of rule that goes here, and what stays in other playbooks.')} />
         <p className="help">{t('Learning uses this to decide which suggestions go here.')}</p>
       </div>
       <div className="field">
@@ -74,22 +63,14 @@ export function PlaybookForm({ initial, onSaved, onCancel }: {
 }
 
 /** Deleting one of the user's playbooks (never a core one): its rules and suggestions move to another first. */
-export function DeletePlaybook({ id, onDeleted, onCancel }: { id: DomainId; onDeleted: () => void; onCancel: () => void }) {
+export function DeletePlaybook({ id, onDeleted, onCancel }: { id: DomainId; onDeleted: () => unknown; onCancel: () => void }) {
   const others = playbookList().filter((p) => p.id !== id);
   const [moveTo, setMoveTo] = useState<DomainId>(others.some((p) => p.id === 'workstyle') ? 'workstyle' : others[0]?.id ?? '');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const remove = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.post(`/api/playbooks/${id}/delete`, { moveTo });
-      onDeleted();
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  };
+  const { busy, error, run } = useAction();
+  const remove = () => run(async () => {
+    await api.post(`/api/playbooks/${id}/delete`, { moveTo });
+    await onDeleted();
+  });
   return (
     <ConfirmBox
       label={t('Delete playbook')}

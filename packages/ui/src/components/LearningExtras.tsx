@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ago, plural } from '../format';
 import { t } from '../i18n';
-import type { RunRecord } from '../types';
+import type { RunRecord, Status } from '../types';
+import { limitNote, RunFailed } from './settings';
 import { UsageSummary } from './Usage';
 
 type Estimate = { since: string; messages: number; modelCalls: number };
@@ -10,9 +11,13 @@ type RebuildAnswer = { ok: true; run: RunRecord } | { ok: false; reason: string 
 
 const sinceLabel = (s: string) => (/^\d+d$/.test(s) ? t('the last {n} days', { n: s.slice(0, -1) }) : t('since {date}', { date: s }));
 
-function refusal(reason: string): string {
+async function refusal(reason: string): Promise<string> {
   if (reason === 'running') return t('Learning is already running. Try again when it finishes.');
-  if (reason === 'paused') return t('Learning is off. Turn it on first.');
+  if (reason === 'paused') {
+    // Off, or only waiting for the agent's usage limit: the status tells which.
+    const status = await api.get<Status>('/api/status').catch(() => null);
+    return limitNote(status?.jobs.find((j) => j.name === 'learn')) ?? t('Learning is off. Turn it on first.');
+  }
   return reason;
 }
 
@@ -37,9 +42,9 @@ export function Rebuild({ onDone }: { onDone: () => void }) {
     try {
       const r = await api.post<RebuildAnswer>('/api/learn/rebuild');
       setEstimate(null);
-      if (!r.ok) setNote({ ok: false, text: refusal(r.reason) });
+      if (!r.ok) setNote({ ok: false, text: await refusal(r.reason) });
       else {
-        setNote({ ok: true, text: r.run.status === 'failed' ? (r.run.error ?? t('Failed')) : t('Rebuilt. New suggestions wait in the inbox.') });
+        setNote({ ok: r.run.status !== 'failed', text: r.run.status === 'failed' ? new RunFailed(r.run).message : t('Rebuilt. New suggestions wait in the inbox.') });
         onDone();
       }
     } catch (e) {

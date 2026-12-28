@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest';
-import { events } from '../src/api';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { api, events, useServiceLost } from '../src/api';
 import { FakeEventSource, useHarness } from './harness';
 
 useHarness();
@@ -109,6 +110,59 @@ describe('events()', () => {
     es.readyState = FakeEventSource.CONNECTING;
     es.onerror?.();
     expect(FakeEventSource.open.has(es)).toBe(true);
+    off();
+  });
+});
+
+describe('a service that stops answering', () => {
+  const lost = () => renderHook(() => useServiceLost()).result;
+  const answers = (ok: boolean) => vi.stubGlobal('fetch', vi.fn(async () => (ok ? new Response('{}') : Promise.reject(new TypeError('Failed to fetch')))));
+  afterEach(() => vi.useRealTimers());
+
+  it('is only called lost after a while, and only if it does not answer then either', async () => {
+    vi.useFakeTimers();
+    const off = events(() => {});
+    const is = lost();
+    // Back before the wait is over (after sleep): nothing is said.
+    answers(false);
+    FakeEventSource.failAll();
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    FakeEventSource.emit({ type: 'scan' });
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(is.current).toBe(false);
+    // The stream is gone, but the service answers when asked: slow, not lost.
+    answers(true);
+    FakeEventSource.failAll();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(is.current).toBe(false);
+    answers(false);
+    FakeEventSource.failAll();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(is.current).toBe(true);
+    FakeEventSource.emit({ type: 'scan' });
+    expect(is.current).toBe(false);
+    off();
+  });
+
+  it('a request nobody answers says so in words; an error the service sent is its own', async () => {
+    const off = events(() => {});
+    answers(false);
+    await expect(api.get('/api/status')).rejects.toMatchObject({ status: 0, message: "JustLikeMe's service is not answering." });
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ error: 'no such rule' }), { status: 404 }));
+    await expect(api.get('/api/x')).rejects.toMatchObject({ status: 404, message: 'no such rule' });
+    off();
+  });
+
+  it('once back, listeners are told they missed events; the first connection is no return', () => {
+    vi.useFakeTimers();
+    const got: string[] = [];
+    const off = events((e) => got.push(e.type));
+    FakeEventSource.emit({ type: 'scan' });
+    expect(got).toEqual(['scan']);
+    FakeEventSource.failAll();
+    vi.advanceTimersByTime(1000);
+    FakeEventSource.emit({ type: 'counts' });
+    expect(got).toEqual(['scan', 'reconnected', 'counts']);
     off();
   });
 });

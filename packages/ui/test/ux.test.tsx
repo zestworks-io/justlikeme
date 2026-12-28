@@ -8,6 +8,7 @@ import { AgentCheck } from '../src/pages/Onboarding';
 import { Apply } from '../src/pages/Apply';
 import { Playbooks } from '../src/pages/Playbooks';
 import { Runs } from '../src/pages/Runs';
+import { NEXT_STEP } from '../src/messages';
 import { playbookTitle, type Status } from '../src/types';
 import { calls, choose, lastWrite, responses, useHarness } from './harness';
 
@@ -56,12 +57,50 @@ describe('Inbox: the reminder to apply', () => {
 });
 
 describe('Inbox: notices', () => {
-  it('says learning is paused, and why, with Resume', async () => {
-    inbox({ jobs: [{ name: 'learn', cron: '', paused: true, pauseReason: 'quota: usage limit reached', running: false }] });
-    expect(await screen.findByText('Learning paused')).toBeTruthy();
-    expect(screen.getByText('(quota: usage limit reached)')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
-    await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/resume')).map((c) => c.url)).toEqual(['/api/jobs/learn/resume']));
+  const posts = () => calls.filter((c) => c.method === 'POST').map((c) => c.url);
+
+  it('says learning is off, with a way to turn it on; a failure to do so shows', async () => {
+    inbox({ jobs: [{ name: 'learn', cron: '', paused: true, pauseReason: 'paused by user', running: false }] });
+    expect(await screen.findByText('Learning is off')).toBeTruthy();
+    responses['POST /api/jobs/learn/resume'] = { __status: 500, error: 'database is locked' };
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('database is locked');
+    responses['POST /api/jobs/learn/resume'] = { ok: true };
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(posts()).toEqual(['/api/jobs/learn/resume', '/api/jobs/learn/resume']);
+  });
+
+  it("waits for the agent's usage limit in its own words, and can be tried before it ends", async () => {
+    inbox({ jobs: [{ name: 'learn', cron: '', paused: true, pauseReason: 'quota: usage limit reached', pausedUntil: new Date(Date.now() + 3 * 3_600_000).toISOString(), running: false }] });
+    expect(await screen.findByText(/^Waiting for your agent's usage limit, tries again /)).toBeTruthy();
+    expect(screen.queryByText('Learning is off')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try now' }));
+    await waitFor(() => expect(posts()).toEqual(['/api/jobs/learn/resume', '/api/jobs/learn/run']));
+  });
+
+  it('tried before the limit ends: the limit again says nothing new, anything else says what to do', async () => {
+    responses['POST /api/jobs/learn/resume'] = { ok: true };
+    responses['POST /api/jobs/learn/run'] = { status: 'failed', error: 'quota: usage limit reached', problem: { kind: 'quota', message: 'usage limit reached', next: NEXT_STEP.quota } };
+    inbox({ jobs: [{ name: 'learn', cron: '', paused: true, pauseReason: 'quota: usage limit reached', pausedUntil: new Date(Date.now() + 3 * 3_600_000).toISOString(), running: false }] });
+    const again = await screen.findByRole('button', { name: 'Try now' }) as HTMLButtonElement;
+    fireEvent.click(again);
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    await waitFor(() => expect(again.disabled).toBe(false));
+    expect(screen.queryByRole('alert')).toBeNull();
+    responses['POST /api/jobs/learn/run'] = { status: 'failed', error: 'not-logged-in: login expired', problem: { kind: 'not-logged-in', message: 'login expired', next: NEXT_STEP['not-logged-in'] } };
+    fireEvent.click(again);
+    expect((await screen.findByRole('alert')).textContent).toBe(`${NEXT_STEP['not-logged-in']} (login expired)`);
+  });
+
+  it("warns about the agent that learns, not always about Claude Code", async () => {
+    responses['/api/candidates'] = { pending: [], conflicts: [] };
+    const s = status();
+    s.agents.claude.warnings = [{ code: 'anthropic-api-key', message: 'claude warning' }] as never;
+    s.agents.codex.warnings = [{ code: 'x', message: 'codex warning' }] as never;
+    render(<Inbox status={{ ...s, learner: 'codex' }} refreshStatus={() => {}} />);
+    expect(await screen.findByText(/codex warning/)).toBeTruthy();
+    expect(screen.queryByText(/claude warning/)).toBeNull();
   });
 });
 
@@ -142,7 +181,7 @@ describe('Onboarding AgentCheck', () => {
 });
 
 describe('Activity', () => {
-  const run = (over: object) => ({ playbookVersions: {}, status: 'done', ...over });
+  const run = (over: object) => ({ status: 'done', ...over });
   const learnLog = 'scan: 1 new sessions, 0 review comments\ndistill: 3 candidates, 0 dropped';
   const rule = (text: string, over: object = {}) => ({ id: text, domain: 'release', type: 'rule', scope: 'global', text, ...over });
 
@@ -189,7 +228,7 @@ describe('Activity', () => {
     fireEvent.click(row);
     const panel = await screen.findByRole('dialog', { name: 'Run' });
     expect([...panel.querySelectorAll('.run-problems p')].map((x) => x.textContent)).toEqual([
-      "Couldn't read GitHub review comments. The next run tries again.", '2 messages set aside after failing twice.', "Combining similar rules didn't finish. The next run tries again.",
+      "Couldn't read GitHub review comments. The next run tries again.", '2 messages set aside after failing twice.', "Combining similar rules didn't finish. A later run tries again.",
     ]);
     expect(within(within(panel).getByRole('region', { name: 'Contradictions' })).getByText('Use spaces')).toBeTruthy();
     expect(within(panel).getByText('Payments')).toBeTruthy();
@@ -202,11 +241,21 @@ describe('Activity', () => {
     responses['/api/activity'] = { runs: 1, failed: 0, quiet: 0, tokens: 10, found: { [key]: 3 } };
     responses['/api/runs'] = [run({ id: 'r1', task: 'compare-rules', output: '7 to merge, 1 contradictions\n' }), run({ id: 'r2', task: 'compare-rules', output: '0 to merge, 0 contradictions\n' })];
     render(<Runs />);
-    const chart = await screen.findByRole('figure', { name: 'New rules found, last 7 days' });
+    const chart = await screen.findByRole('figure', { name: 'New rules found' });
     expect(within(chart).getAllByRole('listitem')).toHaveLength(7);
     expect(within(chart).getAllByRole('listitem').at(-1)!.title).toBe('Today: 3 new rules');
     expect(screen.getByText('7 possible merges · 1 contradiction')).toBeTruthy();
     expect(screen.getByText('No repeats or contradictions')).toBeTruthy();
+  });
+
+  it('a list that could not be read says why in place of the page, and Try again reads it', async () => {
+    responses['/api/runs'] = { __status: 500, error: 'database is locked' };
+    render(<Runs />);
+    const box = await screen.findByText('database is locked');
+    responses['/api/runs'] = [run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', output: learnLog })];
+    fireEvent.click(within(box.closest('[role=alert]') as HTMLElement).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('button', { name: /Learning/ })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('names the rules a run only found more evidence for', async () => {
@@ -226,21 +275,21 @@ describe('Activity', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('shows how long each run took and what went wrong, and opens with its agent and rules', async () => {
+  it('shows how long each run took and what went wrong, and opens with its agent', async () => {
     responses['/api/runs'] = [
-      run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', endedAt: '2026-11-23T10:02:30Z', agent: 'claude', playbookVersions: { voice: 'v2' }, output: learnLog }),
-      run({ id: 'r2', task: 'learn', startedAt: '2026-11-23T09:00:00Z', endedAt: '2026-11-23T09:00:40Z', status: 'failed', error: 'quota: usage limit reached' }),
+      run({ id: 'r1', task: 'learn', startedAt: '2026-11-23T10:00:00Z', endedAt: '2026-11-23T10:02:30Z', agent: 'claude', output: learnLog }),
+      run({ id: 'r2', task: 'learn', startedAt: '2026-11-23T09:00:00Z', endedAt: '2026-11-23T09:00:40Z', status: 'failed', error: 'quota: usage limit reached', problem: { kind: 'quota', message: 'usage limit reached', next: NEXT_STEP.quota } }),
       // A run of a feature JustLikeMe no longer has keeps its task name.
       run({ id: 'r3', task: 'release', startedAt: '2026-11-23T08:00:00Z' }),
     ];
     render(<Runs />);
     expect(await screen.findByText('3 min')).toBeTruthy();
     expect(screen.getByText('40 s')).toBeTruthy();
-    expect(screen.getByText('quota: usage limit reached')).toBeTruthy();
+    // What to do leads; what the agent said follows, without the kind of error.
+    expect(document.querySelector('.arow-error')?.textContent).toBe(`${NEXT_STEP.quota} usage limit reached`);
     expect(screen.getByRole('button', { name: /release/ })).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: /Learning/ })[0]);
     const panel = await screen.findByRole('dialog', { name: 'Run' });
-    expect(within(panel).getByText('Writing & docs')).toBeTruthy();
     expect(within(panel).getByText('Claude Code')).toBeTruthy();
   });
 
@@ -277,10 +326,11 @@ describe('Activity', () => {
     responses['/api/activity'] = { runs: 26, failed: 1, quiet: 24, tokens: 182400 };
     render(<Runs />);
     expect(await screen.findByText('Read 1 new session · 3 new rules for your inbox')).toBeTruthy();
-    expect(screen.getByText(/2 runs · 182k tokens/)).toBeTruthy();
+    const week = screen.getByRole('region', { name: 'Last 7 days' });
+    expect([...week.querySelectorAll('dl > div')].map((d) => d.textContent)).toEqual(['Runs2', 'Tokens182k', 'Failures1']);
     expect(calls.some((c) => c.url === '/api/runs?limit=50&quiet=0')).toBe(true);
     expect(screen.queryByRole('group', { name: 'Type' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '1 failure' }));
+    fireEvent.click(screen.getByTitle('Show the failed runs'));
     await waitFor(() => expect(calls.some((c) => c.url === '/api/runs?limit=50&failed=1&quiet=0')).toBe(true));
   });
 
@@ -316,6 +366,22 @@ describe('Apply page', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url === '/api/apply')).toBe(true);
   });
 
+  it('the same rule file in three or more projects is one row with their sum; an agent\'s own file is not folded in', async () => {
+    responses['/api/applies'] = [];
+    responses['/api/apply/plan'] = [
+      ...['a', 'b', 'c'].map((x) => ({ target: `/Users/dana/${x}/CLAUDE.local.md`, kind: 'block', before: 'mine\n', after: 'mine\n- one\n- two\n' })),
+      ...['a', 'b'].map((x) => ({ target: `/Users/dana/${x}/AGENTS.md`, kind: 'block', before: '', after: '- one\n' })),
+      { target: '/Users/dana/.codex/AGENTS.md', kind: 'block', before: '', after: '- one\n' },
+    ];
+    render(<Apply />);
+    const fold = (await screen.findByText('in 3 projects')).closest('details')!;
+    expect(fold.open).toBe(false);
+    expect(within(fold.querySelector('summary')!).getByLabelText('6 lines added, 0 removed')).toBeTruthy();
+    expect(fold.querySelectorAll('details.change')).toHaveLength(3);
+    expect(screen.queryByText(/in 2 projects/)).toBeNull();
+    expect(screen.getByText('~/.codex/')).toBeTruthy();
+  });
+
   it('Playbooks counts what is not applied yet on its button (the status), which opens the Apply page', async () => {
     responses['/api/playbooks'] = [];
     const refreshStatus = vi.fn();
@@ -326,7 +392,6 @@ describe('Apply page', () => {
     expect(onOpenApply).toHaveBeenCalled();
     expect(button.getAttribute('title')).toBe('2 rules not applied yet');
     expect(button.querySelector('.count')!.textContent).toBe('2');
-    expect(refreshStatus).toHaveBeenCalled();
     // Applied: the status's event brings the count down.
     rerender(<Playbooks waiting={{ n: 0, words: '', known: true }} refreshStatus={refreshStatus} onOpenApply={onOpenApply} />);
     expect(button.querySelector('.count')).toBeNull();
@@ -495,6 +560,9 @@ describe('Apply page: repeats and contradictions', () => {
     responses['POST /api/overlaps/compare'] = { ok: false, reason: 'running' };
     fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
     expect(await screen.findByText('Learning is already running. Try again when it finishes.')).toBeTruthy();
+    responses['POST /api/overlaps/compare'] = { ok: false, reason: 'failed', error: 'timeout: no answer in 300 s', problem: { kind: 'timeout', message: 'no answer in 300 s', next: NEXT_STEP.timeout } };
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(`${NEXT_STEP.timeout} no answer in 300 s`));
     responses['POST /api/overlaps/compare'] = { ok: true };
     responses['GET /api/overlaps'] = { merges: [merge], clashes: [], uncompared: 0 };
     fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
@@ -818,9 +886,9 @@ describe('Sessions: a timeline with search and filters', () => {
     const { Sessions } = await import('../src/pages/Sessions');
     responses['/api/sessions'] = page([row({ id: 's1' }), row({ id: 's2', project: '/w/site' })]);
     render(<Sessions />);
-    fireEvent.click(await screen.findByRole('button', { name: /Projects: All projects \(3\)/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Projects: All projects/ }));
     const menu = screen.getByRole('group', { name: 'Projects' });
-    expect(within(menu).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['All projects (3)', 'app (2)', 'site (1)']);
+    expect(within(menu).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['All projects', 'app (2)', 'site (1)']);
     fireEvent.click(within(menu).getByLabelText('app (2)'));
     await waitFor(() => expect(calls.at(-1)!.url).toContain(`project=${encodeURIComponent('/w/app')}`));
     // One project chosen: its bar (where it is, leave it out) shows.
@@ -829,7 +897,7 @@ describe('Sessions: a timeline with search and filters', () => {
     fireEvent.click(within(menu).getByLabelText('site (1)'));
     const lastList = () => [...calls].reverse().find((c) => c.url.startsWith('/api/sessions?'))!.url;
     await waitFor(() => expect(new URL(lastList(), 'http://x').searchParams.getAll('project')).toEqual([]));
-    expect((within(menu).getByLabelText('All projects (3)') as HTMLInputElement).checked).toBe(true);
+    expect((within(menu).getByLabelText('All projects') as HTMLInputElement).checked).toBe(true);
   });
 
   it('a repository is one entry: choosing it, or leaving it out, covers every folder its sessions ran in', async () => {
@@ -841,7 +909,7 @@ describe('Sessions: a timeline with search and filters', () => {
     render(<Sessions />);
     fireEvent.click(await screen.findByRole('button', { name: /Projects: All projects/ }));
     const menu = screen.getByRole('group', { name: 'Projects' });
-    expect(within(menu).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['All projects (5)', 'keepic (4)', 'site (1)']);
+    expect(within(menu).getAllByRole('checkbox').map((c) => c.closest('label')!.textContent)).toEqual(['All projects', 'keepic (4)', 'site (1)']);
     fireEvent.click(within(menu).getByLabelText('keepic (4)'));
     const lastList = () => [...calls].reverse().find((c) => c.url.startsWith('/api/sessions?'))!.url;
     await waitFor(() => expect(new URL(lastList(), 'http://x').searchParams.getAll('project')).toEqual(paths));
@@ -952,17 +1020,17 @@ describe('Sidebar', () => {
     expect(names).toEqual(['Inbox', 'Playbooks', 'Apply', 'Agents', 'Activity', 'Sessions', 'Settings']);
   });
 
-  it('Learning settings live in Settings; Playbooks links there, and the sidebar opens Settings at General', async () => {
+  it('Learning settings live in Settings; Activity links there, and the sidebar opens Settings at General', async () => {
     const { App } = await import('../src/App');
     responses['/api/status'] = status();
     responses['/api/config'] = { agent: 'claude', scan: { since: '30d' }, github: { enabled: true, limit: 500 }, learnEveryHours: 4, catchUp: true, writeTrackedFiles: false, minConfidence: 0.5 };
     responses['/api/candidates'] = { pending: [], conflicts: [] };
-    responses['/api/playbooks'] = [];
-    responses['/api/apply/plan'] = [];
+    responses['/api/runs'] = [];
     render(<App />);
     const rail = await screen.findByRole('navigation', { name: 'Main' });
-    fireEvent.click(within(rail).getByRole('button', { name: /Playbooks/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Learning settings' }));
+    fireEvent.click(within(rail).getByRole('button', { name: /Activity/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Schedule' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Learning' })).getByRole('button', { name: 'Settings' }));
     expect((await screen.findByRole('button', { name: 'Learning' })).getAttribute('aria-current')).toBe('page');
     expect(await screen.findByRole('radiogroup', { name: 'Review suggestions' })).toBeTruthy();
     fireEvent.click(within(rail).getByRole('button', { name: /Settings/ }));
@@ -1030,9 +1098,9 @@ describe('CandidateCard quotes from the Inbox list', () => {
 });
 
 describe('Onboarding before learning', () => {
-  it('says what is sent to the learner account and where to see and limit what it costs', async () => {
+  it('says that secrets are taken out, and where to see and limit what it costs', async () => {
     const { LearnNotice } = await import('../src/pages/Onboarding');
-    render(<LearnNotice agent="Codex" />);
-    expect(screen.getByRole('note').textContent).toMatch(/to your Codex account, with secrets redacted.*Activity.*Settings → Learning/);
+    render(<LearnNotice />);
+    expect(screen.getByRole('note').textContent).toMatch(/Secrets are taken out before.*Activity.*Settings → Learning/);
   });
 });

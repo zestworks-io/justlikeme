@@ -8,3 +8,6 @@ import { Fragment, type ReactNode } from 'react';
 export function rich(text: string, nodes: Record<string, ReactNode>): ReactNode {
   return text.split(/\{(\w+)\}/).map((part, i) => <Fragment key={i}>{i % 2 ? (part in nodes ? nodes[part] : `{${part}}`) : part}</Fragment>);
 }
+
+/** A sentence with a `command` in it, shown as code. */
+export const ticks = (text: string): ReactNode => text.split('`').map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));

@@ -92,8 +92,6 @@ export const zh: Record<string, string> = {
   'Request failed ({status})': '请求失败（{status}）',
 
   // Desktop notifications (notify.ts)
-  'Learning paused': '学习已暂停',
-  '{reason}. Resume it from the inbox.': '{reason}。可以在收件箱中恢复。',
 
   // Shared messages (messages.ts)
   Copied: '已复制',
@@ -120,4 +118,32 @@ export const zh: Record<string, string> = {
   '{n} min': '{n} 分钟',
   'Check again': '再检查一次',
   '{scope} · left out': '{scope} · 已排除',
+
+  // Service, notices and live updates
+  "JustLikeMe's service is not answering.": 'JustLikeMe 的服务没有响应。',
+  'Reconnecting… If this stays, quit JustLikeMe and open it again.': '正在重新连接… 如果一直这样，请退出 JustLikeMe 再重新打开。',
+  'Reconnecting… If this stays, run `jlm ui` in a terminal and use the window it opens.': '正在重新连接… 如果一直这样，请在终端运行 `jlm ui`，并使用它打开的窗口。',
+  'Back to the default, as what was saved could not be read: {settings}.': '保存的内容无法读取，已恢复为默认值：{settings}。',
+  'JustLikeMe could not show this: {error}': 'JustLikeMe 无法显示：{error}',
+  'Reload': '重新加载',
+  'This page could not be shown': '无法显示此页面',
+  'Not saved: {error}': '未保存：{error}',
+  'Learning is waiting': '学习正在等待',
+  "Your agent's usage limit is reached. It tries again {when}.": '你的 agent 已达到用量上限。将在 {when} 重试。',
+  "Waiting for your agent's usage limit, tries again {when}": '正在等待 agent 的用量上限重置，将在 {when} 重试',
+  "Learning can't run": '学习无法运行',
+  '{agent} was not found. Open JustLikeMe, then Agents, to see how to install it.': '未找到 {agent}。请打开 JustLikeMe 的“Agent”页面查看安装方法。',
+  '{agent} is signed out. Open JustLikeMe, then Agents, to see how to sign in.': '{agent} 未登录。请打开 JustLikeMe 的“Agent”页面查看登录方法。',
+  '{decisions} waiting': '{decisions}',
+  'Waiting for you in JustLikeMe': 'JustLikeMe 中有内容等你处理',
+
+  // What to do about a failed run (messages.ts NEXT_STEP)
+  'Install your agent, or choose another one in Settings → Learning.': '请安装你的 agent，或在“设置 → 学习”中改选另一个。',
+  'Sign in to your agent in a terminal, then try again.': '请在终端登录你的 agent，然后再试一次。',
+  'Your agent is out of usage. Try again after it resets, or add credits.': '你的 agent 用量已用完。请等用量重置后再试，或加购额度。',
+  'Your agent could not be reached. Check your connection, then try again.': '无法连接到你的 agent。请检查网络连接，然后再试一次。',
+  "This month's learning budget is used up. Raise it in Settings → Learning, or wait for next month.": '这个月的学习预算已用完。请在“设置 → 学习”中调高，或等到下个月。',
+  'Your agent took too long to answer. Try again later.': '你的 agent 太久没有回应。请稍后再试。',
+  'Your agent gave an answer that could not be read. Try again later.': '无法读取你的 agent 给出的回答。请稍后再试。',
+  'Your agent stopped with an error. Try again later.': '你的 agent 因出错而停止。请稍后再试。',
 };

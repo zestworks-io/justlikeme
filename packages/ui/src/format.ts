@@ -35,13 +35,14 @@ export const plural = (n: number, one: string, many = `${one}s`) => {
 /**
  * What waits to be applied (the status's counts), as the sidebar, the Inbox and Playbooks say it: the rules going into
  * agents' files or coming out, the Apply page's lists; with none, but files to change (a skill or layout change), those.
+ * `stuck`: rules wait, but no file can be written now (the Apply page says what is wrong with them).
  */
-export function waitingToApply(c: { unapplied?: number; unappliedFiles?: number } | undefined): { n: number; words: string; known: boolean } {
+export function waitingToApply(c: { unapplied?: number; unappliedFiles?: number } | undefined): { n: number; words: string; known: boolean; stuck: boolean } {
   const rules = c?.unapplied ?? 0;
   const files = c?.unappliedFiles ?? 0;
   /** False while the status leaves the counts out (before onboarding, while macOS asks about a folder). */
   const known = c?.unapplied !== undefined;
-  return rules ? { n: rules, words: plural(rules, 'rule'), known } : { n: files, words: plural(files, 'change'), known };
+  return rules ? { n: rules, words: plural(rules, 'rule'), known, stuck: c?.unappliedFiles === 0 } : { n: files, words: plural(files, 'change'), known, stuck: false };
 }
 
 /** An amount in US dollars, written as the app's language writes numbers ($12.50, $12,50). */

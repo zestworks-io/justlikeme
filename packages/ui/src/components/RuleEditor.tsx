@@ -1,11 +1,43 @@
 import { useState } from 'react';
+import { api } from '../api';
+import { useAction } from '../hooks/useAction';
 import { ScopePicker } from './ScopePicker';
 import { PlaybookPicker } from './PlaybookPicker';
+import { editKeys, GrowingText } from './ui';
 import { t } from '../i18n';
 import type { Rule } from '../types';
 
 /** What a rule edit saves (PUT /api/rules/:id): only what changed; `paths` null clears them. */
 export type RulePatch = { text?: string; scope?: string; domain?: string; paths?: string[] | null };
+
+/** What a rule's row does in place (Playbooks, the Apply page): edit it, hold it back or send it again, delete it (asked first). */
+export function useRuleActions(r: Rule, onChanged: () => unknown) {
+  const [editing, setEditing] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const { busy, error, run } = useAction();
+  const url = `/api/rules/${encodeURIComponent(r.id)}`;
+  const save = (patch: RulePatch | { held: boolean }) => run(async () => {
+    await api.put(url, patch);
+    setEditing(false);
+    await onChanged();
+  });
+  const remove = () => run(async () => {
+    await api.post(`${url}/delete`);
+    await onChanged();
+  });
+  return { editing, setEditing, asking, setAsking, busy, error, save, remove };
+}
+
+/** Asked before a rule is deleted, under it. Focus goes to Delete, as the button that asked is gone. */
+export function DeleteRuleConfirm({ busy, onDelete, onCancel }: { busy: boolean; onDelete: () => unknown; onCancel: () => void }) {
+  return (
+    <div className="ask" role="group" aria-label={t('Delete this rule?')}>
+      <span><strong>{t('Delete this rule?')}</strong> <span className="muted">{t("Your agents stop getting it the next time you apply, and it won't be suggested again.")}</span></span>
+      <button className="danger sm" autoFocus disabled={busy} onClick={() => void onDelete()}>{t('Delete')}</button>
+      <button className="ghost sm" disabled={busy} onClick={onCancel}>{t('Cancel')}</button>
+    </div>
+  );
+}
 
 /**
  * A rule's wording, where it applies and its playbook, edited in place and saved together (Playbooks and the Apply
@@ -25,14 +57,8 @@ export function RuleEditor({ r, busy, onSave, onCancel }: { r: Rule; busy: boole
   };
   const ready = !busy && !!text.trim() && Object.keys(changes).length > 0;
   return (
-    <div className="edit" onKeyDown={(e) => {
-      if (e.defaultPrevented || busy) return;
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready) {
-        e.preventDefault();
-        void onSave(changes);
-      } else if (e.key === 'Escape') onCancel();
-    }}>
-      <textarea aria-label={t('Rule text')} autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={Math.min(8, text.split('\n').length + 1)} />
+    <div className="edit" onKeyDown={editKeys({ busy, ready, save: () => onSave(changes), cancel: onCancel })}>
+      <GrowingText aria-label={t('Rule text')} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
       <div className="edit-fields">
         <ScopePicker scope={scope} paths={paths === undefined ? r.paths : paths ?? undefined} evidenceIds={r.evidenceIds} domain={domain} disabled={busy} onChange={(s, p) => (setScope(s), p !== undefined && setPaths(p))} />
         <PlaybookPicker value={domain} disabled={busy} onChange={setDomain} />

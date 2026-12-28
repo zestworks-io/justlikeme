@@ -1,14 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { rich } from '../rich';
-import { api } from '../api';
+import { ApiError, api } from '../api';
 import { useAction } from '../hooks/useAction';
+import { useReload } from '../hooks/useReload';
 import { ScopePicker } from '../components/ScopePicker';
-import { HeldPill, holdWhy, RuleEditor, type RulePatch } from '../components/RuleEditor';
+import { DeleteRuleConfirm, HeldPill, holdWhy, RuleEditor, useRuleActions } from '../components/RuleEditor';
 import { EvidenceDrawer } from '../components/EvidenceDrawer';
 import { DeletePlaybook, PlaybookForm } from '../components/PlaybookForm';
 import { ExportAll, ExportPlaybook, ImportPlaybooks } from '../components/PlaybookTransfer';
 import { SectionEditor } from '../components/SectionEditor';
-import { Empty, Icon, InlineError, Meter, PageHead } from '../components/ui';
+import { Empty, Icon, InlineError, LoadError, Meter, PageHead, Skeleton } from '../components/ui';
 import { plural } from '../format';
 import { list, t } from '../i18n';
 import { setBatch } from '../inboxBatch';
@@ -31,14 +32,16 @@ const ORDER: RuleType[] = ['redline', 'rule', 'procedure', 'environment'];
 /** Rules the Inbox asks about (rule health), by id: shown as a pill on their row. */
 const HealthFlags = createContext<RuleHealth>({ notFollowed: [], stale: [] });
 
-/** Rules the next apply puts into agents' files (GET /api/apply/rules `going`), by id: the agents each one goes to. */
-const NotApplied = createContext<ReadonlyMap<string, ApplyAgent[]>>(new Map());
+/** Rules some agent's file lacks (GET /api/apply/rules `going`), by id: the agents, and whether their files cannot be written. */
+type Waiting = ReadonlyMap<string, { agents: ApplyAgent[]; blocked: boolean }>;
+const NotApplied = createContext<Waiting>(new Map());
 
 /** "Not applied yet" on a rule's row while some agent's file lacks it in this form; the Apply page sends it. */
 function NotAppliedPill({ id }: { id: string }) {
-  const agents = useContext(NotApplied).get(id);
-  if (!agents) return null;
-  const why = t('Goes to {agents} on the next apply.', { agents: list(agents.map((a) => AGENT_NAMES[a] ?? a)) });
+  const waits = useContext(NotApplied).get(id);
+  if (!waits) return null;
+  const agents = list(waits.agents.map((a) => AGENT_NAMES[a] ?? a));
+  const why = waits.blocked ? t("A file for {agents} can't be written. Apply says which.", { agents }) : t('Goes to {agents} on the next apply.', { agents });
   return <span className="pill amber" title={why}>{t('Not applied yet')}<span className="sr-only">: {why}</span></span>;
 }
 
@@ -85,20 +88,7 @@ function AllRules({ pbs, onWhy, onOpen, onChanged }: { pbs: Playbook[]; onWhy: (
  * again), or delete it (asked in place first).
  */
 function RuleRow({ r, onWhy, onChanged }: { r: Rule; onWhy: (r: Rule) => void; onChanged: () => unknown }) {
-  const [editing, setEditing] = useState(false);
-  const [askDelete, setAskDelete] = useState(false);
-  const { busy, error, run } = useAction();
-  const save = (patch: RulePatch | { held: boolean }) =>
-    run(async () => {
-      await api.put(`/api/rules/${encodeURIComponent(r.id)}`, patch);
-      setEditing(false);
-      await onChanged();
-    });
-  const remove = () =>
-    run(async () => {
-      await api.post(`/api/rules/${encodeURIComponent(r.id)}/delete`);
-      await onChanged();
-    });
+  const { editing, setEditing, asking, setAsking, busy, error, save, remove } = useRuleActions(r, onChanged);
   return (
     <li className={`rule-row${r.type === 'redline' ? ' is-redline' : ''}${r.held ? ' is-held' : ''}`}>
       {editing ? (
@@ -116,23 +106,15 @@ function RuleRow({ r, onWhy, onChanged }: { r: Rule; onWhy: (r: Rule) => void; o
         ) : (
           <span className="faint">{r.imported ? t('Imported from {file}', { file: r.imported }) : t('Added by you')}</span>
         )}
-        {!askDelete ? (
+        {!asking ? (
           <span className="rule-actions">
             <button className="quiet sm" disabled={busy} onClick={() => setEditing(true)}>{t('Edit')}</button>
             <button className="quiet sm" disabled={busy} onClick={() => void save({ held: !r.held })} title={r.held ? undefined : holdWhy()}>{r.held ? t('Send to agents') : t('Hold back')}</button>
-            <button className="quiet sm" disabled={busy} onClick={() => setAskDelete(true)}>{t('Delete')}</button>
+            <button className="quiet sm" disabled={busy} onClick={() => setAsking(true)}>{t('Delete')}</button>
           </span>
         ) : null}
       </span>}
-      {askDelete ? (
-        <p className="callout rule-confirm" role="group" aria-label={t('Delete this rule?')}>
-          <span>
-            <strong>{t('Delete this rule?')}</strong> <span className="muted">{t("Your agents stop getting it the next time you apply, and it won't be suggested again.")}</span>
-          </span>
-          <button className="danger sm" disabled={busy} onClick={() => void remove()}>{t('Delete')}</button>
-          <button className="ghost sm" disabled={busy} onClick={() => setAskDelete(false)}>{t('Cancel')}</button>
-        </p>
-      ) : null}
+      {asking ? <DeleteRuleConfirm busy={busy} onDelete={remove} onCancel={() => setAsking(false)} /> : null}
       {error ? <p className="error" role="alert">{error}</p> : null}
     </li>
   );
@@ -172,7 +154,7 @@ function sectionName(type: RuleType): string {
  * One playbook's rules, section by section; each section can be edited as a whole (SectionEditor) without touching
  * the rest. Empty sections are offered as "Add …" so a first red line or procedure can be written by hand.
  */
-function PlaybookSections({ pb, onWhy, onChanged, onEditFile }: { pb: Playbook; onWhy: (r: Rule) => void; onChanged: () => Promise<unknown>; onEditFile: () => void }) {
+function PlaybookSections({ pb, onWhy, onChanged, onEditFile }: { pb: Playbook; onWhy: (r: Rule) => void; onChanged: () => Promise<Playbook[] | undefined>; onEditFile: () => void }) {
   const [open, setOpen] = useState<RuleType | null>(null);
   const empty = ORDER.filter((type) => type !== open && !pb.rules.some((r) => r.type === type));
   return (
@@ -180,7 +162,8 @@ function PlaybookSections({ pb, onWhy, onChanged, onEditFile }: { pb: Playbook; 
       {ORDER.map((type) => {
         const list = pb.rules.filter((r) => r.type === type);
         if (open === type) {
-          return <SectionEditor key={type} domain={pb.domain} type={type} name={sectionName(type)} rules={list} onSaved={async () => (await onChanged(), setOpen(null))} onCancel={() => setOpen(null)} />;
+          return <SectionEditor key={type} domain={pb.domain} type={type} name={sectionName(type)} rules={list} onSaved={async () => (await onChanged(), setOpen(null))}
+            onStale={async () => (await onChanged())?.find((p) => p.domain === pb.domain)?.rules} onCancel={() => setOpen(null)} />;
         }
         if (!list.length) return null;
         return (
@@ -206,55 +189,88 @@ function PlaybookSections({ pb, onWhy, onChanged, onEditFile }: { pb: Playbook; 
   );
 }
 
+/** A playbook's whole Markdown file, edited as text. */
+function FileEditor({ pb, onSaved, onStale, onCancel }: { pb: Playbook; onSaved: () => Promise<unknown>; onStale: () => unknown; onCancel: () => void }) {
+  /** The file as it was when opened: the service refuses a save over anything newer, which would undo what was added. */
+  const [was] = useState(pb.markdown);
+  const [text, setText] = useState(was);
+  const { busy, error, run } = useAction();
+  const save = () => run(async () => {
+    try {
+      await api.put(`/api/playbooks/${pb.domain}`, { markdown: text, was });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+      void onStale();
+      throw new Error(t('Not saved: this file changed since you opened it. Copy what you typed, press Cancel, then edit it again.'));
+    }
+    await onSaved();
+  });
+  return (
+    <>
+      <h2>{playbookTitle(pb.domain)}</h2>
+      <p className="muted">{rich(t("Edit freely. Keep the {marker} notes to keep each rule's history; new lines become new rules."), { marker: <code>&lt;!-- jlm:… --&gt;</code> })}</p>
+      <textarea className="md" aria-label={t('Playbook Markdown')} value={text} onChange={(e) => setText(e.target.value)} rows={24} />
+      <div className="actions">
+        <button disabled={busy} onClick={() => void save()}>{busy ? t('Saving…') : t('Save')}</button>
+        <button className="ghost" disabled={busy} onClick={onCancel}>{t('Cancel')}</button>
+      </div>
+      {error ? <InlineError>{error}</InlineError> : null}
+    </>
+  );
+}
+
 const noop = () => {};
 const NOTHING = { n: 0, words: '', known: false };
 
 /** `waiting`: what an apply would change (the status's counts, format.ts waitingToApply), shown on the Apply button. `target`: the playbook to open. */
-export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onOpenLearningSettings, onOpenApply = noop, onOpenInbox = noop }: { target?: DomainId; waiting?: { n: number; words: string; known?: boolean }; refreshStatus?: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void; onOpenInbox?: (id: string) => void } = {}) {
+export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onOpenApply = noop, onOpenInbox = noop }: { target?: DomainId; waiting?: { n: number; words: string; known?: boolean }; refreshStatus?: () => void; onOpenApply?: () => void; onOpenInbox?: (id: string) => void } = {}) {
   const unapplied = waiting.n;
   const [pbs, setPbs] = useState<Playbook[] | null>(null);
   const [health, setHealth] = useState<RuleHealth>({ notFollowed: [], stale: [] });
-  const [notApplied, setNotApplied] = useState<ReadonlyMap<string, ApplyAgent[]>>(new Map());
+  const [notApplied, setNotApplied] = useState<Waiting>(new Map());
   // Asked again whenever the status's count moves (an apply, an undo, a rule changed anywhere), and when the rules are
   // loaded again: an edit here can change where a rule goes with the count as it was.
   useEffect(() => {
-    void api.get<{ going: { rule: Rule; agents: ApplyAgent[] }[] }>('/api/apply/rules').then(
-      (r) => setNotApplied(new Map(r.going.map((g) => [g.rule.id, g.agents]))),
-      () => {},
-    );
+    let on = true;
+    void (async () => {
+      const { going } = await api.get<{ going: { rule: Rule; agents: ApplyAgent[]; blocked?: true }[] }>('/api/apply/rules');
+      if (on) setNotApplied(new Map(going.map((g) => [g.rule.id, { agents: g.agents, blocked: !!g.blocked }])));
+    })().catch(() => {});
+    return () => void (on = false);
   }, [waiting.n, waiting.words, pbs]);
   const [domain, setDomain] = useState<DomainId | 'all'>(target ?? 'all');
-  const [editing, setEditing] = useState<string | null>(null);
+  /** The open playbook's whole file is being edited (FileEditor). */
+  const [editing, setEditing] = useState(false);
   /** The rule whose quotes the drawer shows, with its wording on top. */
   const [why, setWhy] = useState<Rule | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   /** 'new' or 'edit' show the details form in place of the rules, files their import; 'delete' and 'export' ask above them. */
   const [form, setForm] = useState<'new' | 'edit' | 'delete' | 'export' | File[] | null>(null);
   const picker = useRef<HTMLInputElement>(null);
 
   const healthSeq = useRef(0);
   const load = useCallback(() => {
-    // Edits are saved at once but reach the agents only on Apply: the status recounts what is not applied yet.
-    refreshStatus();
     // Flags are a hint on the rows: a failure to read them shows none rather than an error; only the latest answer counts.
     const seq = ++healthSeq.current;
     void api.get<RuleHealth>('/api/rule-health').then((h) => seq === healthSeq.current && setHealth({ notFollowed: h.notFollowed ?? [], stale: h.stale ?? [] }), () => {});
-    return api.get<Playbook[]>('/api/playbooks').then(setPbs, (e) => setError(e.message));
-  }, [refreshStatus]);
+    return api.get<Playbook[]>('/api/playbooks').then((xs) => (setPbs(xs), setError(null), xs), (e) => void setError(e.message));
+  }, []);
+  /** Edits are saved at once but reach the agents only on Apply: the status recounts what is not applied yet. */
+  const changed = useCallback(() => (refreshStatus(), load()), [refreshStatus, load]);
   useEffect(() => {
     void load();
   }, [load]);
+  useReload('candidates playbooks', load);
 
   const pb = pbs?.find((p) => p.domain === domain);
-  const open = (d: DomainId | 'all') => (setDomain(d), setEditing(null), setForm(null));
+  const open = (d: DomainId | 'all') => (setDomain(d), setEditing(false), setForm(null));
   // The open playbook was deleted or renamed away (another window, onboarding): back to All rather than a blank page.
   useEffect(() => {
     if (pbs && domain !== 'all' && !pb) open('all');
   }, [pbs, domain, pb]);
   /** After a playbook is added, renamed or deleted: its list, and the names every page shows. */
   const reload = async (to?: DomainId | 'all') => {
-    await load();
+    await changed();
     if (to) open(to);
     else setForm(null);
   };
@@ -272,16 +288,10 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
           {t('Apply to agents')}
           {unapplied ? <><span className="count on-btn" aria-hidden="true">{unapplied}</span><span className="sr-only">, {t('{changes} not applied yet', { changes: waiting.words })}</span></> : null}
         </button>
-        {onOpenLearningSettings ? (
-          <button type="button" className="ghost" onClick={onOpenLearningSettings}>
-            <Icon name="gear" size={14} />
-            {t('Learning settings')}
-          </button>
-        ) : null}
       </PageHead>
-      {error ? <InlineError>{error}</InlineError> : null}
+      {error ? <LoadError onRetry={load}>{error}</LoadError> : null}
       <div className="split">
-        <nav className="domains" aria-label={t('Playbooks')}>
+        <nav className="side-list" aria-label={t('Playbooks')}>
           {pbs ? (
             <button className={shown === 'all' ? 'on' : ''} aria-current={shown === 'all'} onClick={() => open('all')}>
               {t('All')} <span className="count">{total}</span>
@@ -292,10 +302,10 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
               {playbookTitle(p.domain)} <span className="count">{p.rules.length}</span>
             </button>
           ))}
-          {pbs ? <button className="add-playbook" onClick={() => setForm('new')}><Icon name="plus" size={13} />{t('New playbook')}</button> : null}
+          {pbs ? <button onClick={() => setForm('new')}><Icon name="plus" size={13} />{t('New playbook')}</button> : null}
           {pbs ? (
             <>
-              <button className="add-playbook" onClick={() => picker.current?.click()}><Icon name="import" size={13} />{t('Import playbook')}</button>
+              <button onClick={() => picker.current?.click()}><Icon name="import" size={13} />{t('Import playbook')}</button>
               {/* Emptied after each choice, so the same files can be chosen again. */}
               <input ref={picker} type="file" multiple accept=".md,.markdown,text/markdown" hidden aria-label={t('Playbook files')} onChange={(e) => (e.target.files?.length && setForm([...e.target.files]), (e.target.value = ''))} />
             </>
@@ -328,7 +338,9 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
                 onCancel={() => setForm(null)}
               />
             </>
-          ) : domain === 'all' && pbs ? (
+          ) : !pbs ? (
+            error ? null : <Skeleton rows={5} />
+          ) : domain === 'all' ? (
             <>
               <div className="section-head">
                 <h2>{t('All')} <span className="count">{total}</span></h2>
@@ -337,35 +349,10 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
                 </span>
               </div>
               {form === 'export' ? <ExportAll from={pbs} onClose={() => setForm(null)} /> : null}
-              <AllRules pbs={pbs} onWhy={setWhy} onOpen={open} onChanged={load} />
+              <AllRules pbs={pbs} onWhy={setWhy} onOpen={open} onChanged={changed} />
             </>
-          ) : !pb ? null : editing !== null ? (
-            <>
-              <h2>{playbookTitle(pb.domain)}</h2>
-              <p className="muted">{rich(t("Edit freely. Keep the {marker} notes to keep each rule's history; new lines become new rules."), { marker: <code>&lt;!-- jlm:… --&gt;</code> })}</p>
-              <textarea className="md" aria-label={t('Playbook Markdown')} value={editing} onChange={(e) => setEditing(e.target.value)} rows={24} />
-              <div className="actions">
-                <button
-                  disabled={saving}
-                  onClick={async () => {
-                    setSaving(true);
-                    setError(null);
-                    try {
-                      await api.put(`/api/playbooks/${domain}`, { markdown: editing });
-                      setEditing(null);
-                      await load();
-                    } catch (e) {
-                      setError((e as Error).message);
-                    } finally {
-                      setSaving(false);
-                    }
-                  }}
-                >
-                  {saving ? t('Saving…') : t('Save')}
-                </button>
-                <button className="ghost" disabled={saving} onClick={() => setEditing(null)}>{t('Cancel')}</button>
-              </div>
-            </>
+          ) : !pb ? null : editing ? (
+            <FileEditor key={pb.domain} pb={pb} onSaved={async () => (await changed(), setEditing(false))} onStale={load} onCancel={() => setEditing(false)} />
           ) : (
             <>
               <div className="section-head">
@@ -380,7 +367,7 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
                 </span>
               </div>
               {form === 'delete' && !pb.core ? (
-                <DeletePlaybook id={pb.domain} onDeleted={() => void reload('all')} onCancel={() => setForm(null)} />
+                <DeletePlaybook id={pb.domain} onDeleted={() => reload('all')} onCancel={() => setForm(null)} />
               ) : null}
               {form === 'export' ? <ExportPlaybook id={pb.domain} rules={pb.rules} onClose={() => setForm(null)} /> : null}
               {/* What the details form edits, shown so it is clear there is something to edit. */}
@@ -390,7 +377,7 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
                 <dd>{pb.when || <span className="muted">{t('Not set yet.')}</span>}</dd>
               </dl>
               {pb.rules.length === 0 ? <Empty title={t('No rules here yet')}>{t('Accept rules from the inbox, or add your own below.')}</Empty> : null}
-              <PlaybookSections key={pb.domain} pb={pb} onWhy={setWhy} onChanged={load} onEditFile={() => setEditing(pb.markdown)} />
+              <PlaybookSections key={pb.domain} pb={pb} onWhy={setWhy} onChanged={changed} onEditFile={() => setEditing(true)} />
             </>
           )}
         </section>

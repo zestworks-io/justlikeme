@@ -4,6 +4,7 @@ import './styles.css';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { initConnection } from './api';
+import { ErrorBoundary } from './components/ui';
 import { applyTheme, cachedTheme } from './theme';
 import { cachedLanguage, currentLang, loadLanguage, setLanguage } from './i18n';
 
@@ -11,7 +12,7 @@ import { cachedLanguage, currentLang, loadLanguage, setLanguage } from './i18n';
 applyTheme(cachedTheme());
 setLanguage(cachedLanguage());
 initConnection();
-const start = () => createRoot(document.getElementById('root')!).render(<App />);
+const start = () => createRoot(document.getElementById('root')!).render(<ErrorBoundary whole><App /></ErrorBoundary>);
 // In another language its dictionary (its own chunk) arrives before the first paint, so English never flashes.
 if (currentLang() !== 'en') void loadLanguage().then(start, start);
 else start();

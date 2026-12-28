@@ -30,7 +30,6 @@ export interface Candidate {
   status: 'pending' | 'accepted' | 'rejected' | 'dismissed';
   /** When it was set aside with "Not now" (the Inbox's Skipped group). */
   dismissedAt?: string;
-  conflictsWith?: string;
   /** Pending candidate this one says roughly the same as (a same-habit group, anchored on that one). */
   relatedTo?: string;
   /** A combined rule written from a same-habit group: the suggestions it stands for (they point at it with relatedTo). */
@@ -170,6 +169,14 @@ export interface LearnedNow {
   /** The playbook an accepted rule is in. */
   domain?: DomainId;
 }
+/** What a failed run's error means (core runner/problem.ts). */
+export interface RunProblem {
+  /** Missing when it is not an error the runner knows (a full disk). */
+  kind?: string;
+  message: string;
+  /** What to do about it, in English: one of NEXT_STEP (messages.ts), shown through t(). */
+  next?: string;
+}
 export interface RunRecord {
   id: string;
   task: string;
@@ -184,13 +191,10 @@ export interface RunRecord {
   learned?: Learned;
   /** Only from /api/runs/:id: what became of what it learned, by id. */
   now?: Record<string, LearnedNow>;
-  /** The model was called (only such runs count toward the daily limit). */
-  agentCalled?: boolean;
   error?: string;
+  problem?: RunProblem;
   /** Started by the user from the app rather than by the schedule. */
   manual?: boolean;
-  /** The playbooks the run used, by area, with the version it read. */
-  playbookVersions?: Record<string, string>;
 }
 /** The agents that can run learning (core runner/run.ts LEARNERS), in the order one is picked. */
 export const LEARNERS = ['claude', 'codex', 'gemini'] as const;
@@ -215,6 +219,10 @@ export interface Config {
   agentWritten: { skip: boolean; markers: string[] };
   /** Hours between learning runs: 1, 2, 4, 6, 12 or 24. */
   learnEveryHours: number;
+  /** Learn from new sessions on its own; turned with the job's pause and resume (/api/jobs/learn). */
+  learn?: boolean;
+  /** A desktop notification, once a day at most, when something waits. */
+  remind?: boolean;
   catchUp: boolean;
   writeTrackedFiles: boolean;
   ui?: { theme?: 'system' | 'light' | 'dark'; language?: LangSetting };
@@ -235,7 +243,7 @@ export interface PromptView {
 export type TryResult =
   | { ok: true; messages: number; dropped: number; usage: RunUsage; rules: { text: string; type: Rule['type']; scope: string; domain: string; quotes: string[]; quoteCount: number }[] }
   | { ok: false; reason: 'running' | 'budget' | 'empty' | 'cancelled' }
-  | { ok: false; reason: 'failed'; error: string };
+  | { ok: false; reason: 'failed'; error: string; problem?: RunProblem };
 
 export interface Learning {
   done: number;
@@ -246,42 +254,14 @@ export interface Learning {
 /** How many quotes back a suggestion: the count the Inbox list sends, or its ids when it carries them. */
 export const quoteCount = (c: Pick<Candidate, 'evidenceCount' | 'evidenceIds'>): number => c.evidenceCount ?? c.evidenceIds?.length ?? 0;
 
-/** Red lines first, then the rules the history supports most. */
-export const byPriority = (a: Candidate, b: Candidate) =>
-  Number(b.type === 'redline') - Number(a.type === 'redline') || b.confidence - a.confidence || quoteCount(b) - quoteCount(a);
-
 /** Within one playbook's group in the Inbox: red lines first, then what you said most often, then the newest. */
 export const byEvidence = (a: Candidate, b: Candidate) =>
   Number(b.type === 'redline') - Number(a.type === 'redline') || quoteCount(b) - quoteCount(a) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
 
-/** How many rules the Inbox shows at a time, and how many of those may be red lines. */
-const REVIEW_BATCH = 10;
-const REDLINES_PER_BATCH = 3;
-
-/**
- * Review order, one batch at a time: each batch of `size` holds the surest candidates left, with at most
- * `maxRedlines` red lines so they cannot crowd out everything else (more only when nothing else is left).
- * Within a batch red lines come first. Slicing the result to n shows the first n in that order.
- */
-export function reviewOrder(pending: readonly Candidate[], size = REVIEW_BATCH, maxRedlines = REDLINES_PER_BATCH): Candidate[] {
-  // Surest first; many rules reach 100%, so ties go to what you said most often, then to the newest.
-  const sure = (a: Candidate, b: Candidate) => b.confidence - a.confidence || quoteCount(b) - quoteCount(a) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '');
-  const red = pending.filter((c) => c.type === 'redline').sort(sure);
-  const rest = pending.filter((c) => c.type !== 'redline').sort(sure);
-  const out: Candidate[] = [];
-  while (red.length || rest.length) {
-    const r = red.splice(0, maxRedlines);
-    const o = rest.splice(0, size - r.length);
-    // Too few others to fill the batch: more red lines rather than a short batch.
-    r.push(...red.splice(0, size - r.length - o.length));
-    out.push(...[...r, ...o].sort(byPriority));
-  }
-  return out;
-}
-
 export interface Status {
   agents: Agents;
-  jobs: { name: string; cron: string; paused: boolean; pauseReason?: string; running: boolean; lastRunAt?: string; next?: string }[];
+  /** `pausedUntil`: paused for the agent's usage limit, and tried again then; without it the user turned it off. */
+  jobs: { name: string; cron: string; paused: boolean; pauseReason?: string; pausedUntil?: string; running: boolean; lastRunAt?: string; next?: string }[];
   /** Repos left out in Sessions: their root folders. */
   leftOut?: string[];
   /**
@@ -301,6 +281,10 @@ export interface Status {
   folders?: FolderAccess[];
   /** The user's playbooks, in order. */
   playbooks?: PlaybookName[];
+  /** Settings that could not be read in config.json and are back to their default, by key. */
+  configProblem?: string[];
+  /** Why the last look for new sessions failed; absent when it worked. */
+  lastScanError?: string;
   /** What learning used this calendar month (core spending()). */
   spending?: Spending;
 }
@@ -308,8 +292,6 @@ export interface Status {
 export interface Spending {
   since: string;
   usd: number;
-  /** Runs whose agent gave no cost (Codex). */
-  unpriced: number;
   budgetUsd?: number;
   /** The budget is used up: learning makes no model calls until next month. */
   over: boolean;

@@ -97,7 +97,7 @@ export function setShowAll(all: boolean): void {
   }
 }
 
-/** The batch as it is now (outside React). */
+/** For tests: the batch as it is now. */
 export const currentBatch = (): BatchState => state;
 
 /** For tests: back to no batch. */

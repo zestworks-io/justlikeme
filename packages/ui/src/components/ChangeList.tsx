@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { rich } from '../rich';
 import { DiffView } from './DiffView';
 import { plural, tildify } from '../format';
@@ -32,6 +33,8 @@ function kindLabel(kind: string): string {
       return t('Ignore entry');
     case 'project-file':
       return t('Cursor rule file');
+    case 'rule-file':
+      return t('Rule file');
     default:
       return kind;
   }
@@ -40,7 +43,7 @@ function kindLabel(kind: string): string {
 /** A skill in the way that JustLikeMe did not make: the user can have it replaced (POST /api/apply/replace). */
 export const replaceable = (c: Pick<Change, 'kind' | 'error'>): boolean => c.kind === 'skill-link' && c.error === 'not-managed';
 
-/** Why an apply skipped a file, in words. */
+/** Why an apply skipped a file, in words; what the system said (a full disk, no permission) as it is. */
 export function skipReason(c: Pick<Change, 'target' | 'kind'> & { error: string }): string {
   const { error } = c;
   if (replaceable(c)) return t('another skill has this name, maybe from an earlier install. Replacing it can be undone.');
@@ -48,7 +51,11 @@ export function skipReason(c: Pick<Change, 'target' | 'kind'> & { error: string 
   if (error === 'unknown-project') return t('JustLikeMe has seen no session in this project, or its folder is gone');
   if (error === 'unreadable-manifest') return t('the record of an earlier apply cannot be read');
   if (error === 'symlink') return t('it is a symlink or points outside the project, so JustLikeMe will not write to it');
-  return t('its JustLikeMe section is damaged; fix or remove the markers');
+  if (error === 'changed-since-plan') return t('it changed while this was applied; apply again');
+  if (error === 'not-utf8') return t('it is not saved as UTF-8, so writing to it would damage your text. Save it as UTF-8, then apply again');
+  if (error === 'cannot-read') return t("JustLikeMe can't read it. Check the file's permissions, then apply again");
+  if (error === 'unclosed-marker' || error === 'duplicate-markers') return t('its JustLikeMe section is damaged; fix or remove the markers');
+  return error;
 }
 
 /** A file's name; every skill's file is called SKILL.md, so it is named with its folder. */
@@ -69,14 +76,37 @@ function lineDelta(before: string | null, after: string): { add: number; del: nu
 /** From this many, rows of one kind fold into a single row that opens to them. */
 const FOLD_AT = 3;
 
-/** The files an apply would change, each one opening to its diff; many skill links, or skipped skills, fold into one row. */
+/** The lines added and removed; its place is kept when there are none, so the column beside it lines up. */
+function Delta({ add, del }: { add: number; del: number }) {
+  if (!add && !del) return <span className="change-delta" />;
+  return (
+    <span className="change-delta" aria-label={t('{add} lines added, {del} removed', { add, del })}>
+      {add ? <span className="add">+{add}</span> : null} {del ? <span className="del">−{del}</span> : null}
+    </span>
+  );
+}
+
+/** Rule files by name, across projects. An agent's own file in the home folder (~/.codex/AGENTS.md) is not one of them. */
+function byName(changes: Change[]): [string, Change[]][] {
+  const out = new Map<string, Change[]>();
+  for (const c of changes) {
+    if (c.error || c.kind.startsWith('skill-') || c.kind === 'file' || tildify(c.target).startsWith('~/.')) continue;
+    const name = baseName(c.target);
+    out.set(name, [...(out.get(name) ?? []), c]);
+  }
+  return [...out];
+}
+
+/** The files an apply would change, each one opening to its diff; the same file in many projects, many skill links, or skipped skills, fold into one row. */
 export function ChangeList({ changes, busy, onReplace }: { changes: Change[]; busy: boolean; onReplace: (targets: string[]) => void }) {
   const isLink = (c: Change) => !c.error && c.kind.startsWith('skill-') && c.kind !== 'skill-unlink';
   const links = changes.filter(isLink);
   const skipped = changes.filter(replaceable);
-  const folds = [
-    { rows: links, title: t('{links} to your playbooks', { links: plural(links.length, 'skill link') }), note: null },
-    { rows: skipped, title: t('{skills} skipped', { skills: plural(skipped.length, 'skill') }), note: t('Another skill has this name, maybe from an earlier install. Replacing it can be undone.') },
+  const sum = (rows: Change[]) => rows.map((c) => lineDelta(c.before, c.after)).reduce((n, d) => ({ add: n.add + d.add, del: n.del + d.del }), { add: 0, del: 0 });
+  const folds: { key: string; rows: Change[]; title: ReactNode; note: string | null; kind?: string }[] = [
+    ...byName(changes).map(([name, rows]) => ({ key: name, rows, title: <><strong className="mono">{name}</strong> {t('in {count} projects', { count: rows.length })}</>, note: null, kind: kindLabel(rows[0].kind) })),
+    { key: 'links', rows: links, title: t('{links} to your playbooks', { links: plural(links.length, 'skill link') }), note: null },
+    { key: 'skipped', rows: skipped, title: t('{skills} skipped', { skills: plural(skipped.length, 'skill') }), note: t('Another skill has this name, maybe from an earlier install. Replacing it can be undone.') },
   ].filter((f) => f.rows.length >= FOLD_AT);
   const folded = new Set(folds.flatMap((f) => f.rows));
   const row = (c: Change, inFold = false) => {
@@ -89,11 +119,7 @@ export function ChangeList({ changes, busy, onReplace }: { changes: Change[]; bu
           <strong className="mono">{name}</strong> <span className="faint mono">{tildify(c.target.slice(0, c.target.length - name.length))}</span>
         </span>
         <span className="faint change-kind">{c.before === null && !link && !c.error ? t('New file') : kindLabel(c.kind)}</span>
-        {d ? (
-          <span className="change-delta" aria-label={t('{add} lines added, {del} removed', { add: d.add, del: d.del })}>
-            {d.add ? <span className="add">+{d.add}</span> : null} {d.del ? <span className="del">−{d.del}</span> : null}
-          </span>
-        ) : null}
+        {replaceable(c) ? null : <Delta {...(d ?? { add: 0, del: 0 })} />}
       </>
     );
     if (c.error)
@@ -122,8 +148,8 @@ export function ChangeList({ changes, busy, onReplace }: { changes: Change[]; bu
     <div className="list change-list">
       {changes.filter((c) => !folded.has(c)).map((c) => row(c))}
       {folds.map((f) => (
-        <details key={f.title} className="change change-fold">
-          <summary className="change-row"><span className="change-path">{f.title}</span>{f.note ? <span className="muted change-note">{f.note}</span> : null}</summary>
+        <details key={f.key} className="change change-fold">
+          <summary className="change-row"><span className="change-path">{f.title}</span>{f.kind ? <><span className="faint change-kind">{f.kind}</span><Delta {...sum(f.rows)} /></> : null}{f.note ? <span className="muted change-note">{f.note}</span> : null}</summary>
           <div className="change-fold-rows">{f.rows.map((c) => row(c, true))}</div>
         </details>
       ))}

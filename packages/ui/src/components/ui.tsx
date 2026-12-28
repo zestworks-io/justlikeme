@@ -1,6 +1,8 @@
 import { createPortal } from 'react-dom';
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type TextareaHTMLAttributes } from 'react';
+import { Component, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type TextareaHTMLAttributes } from 'react';
 import { t } from '../i18n';
+import { ticks } from '../rich';
+import type { RunProblem } from '../types';
 
 /** 16px line icons, drawn on a 16 grid with a 1.5 stroke so they sit on the text baseline. */
 const PATHS: Record<string, ReactNode> = {
@@ -18,7 +20,6 @@ const PATHS: Record<string, ReactNode> = {
   ),
   close: <><path d="m4 4 8 8M12 4l-8 8" /></>,
   spark: <><path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l1.8 1.8M10.2 10.2 12 12M4 12l1.8-1.8M10.2 5.8 12 4" /></>,
-  review: <><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2v-7Z" /><path d="M5.5 6.5h5M5.5 8.5h3" /></>,
   check: <><path d="m3 8.5 3.2 3L13 4.5" /></>,
   quote: <><path d="M3 7.5h3v3.5H3V7.5Zm0 0C3 5.5 4 4.3 5.8 4M9.5 7.5h3v3.5h-3V7.5Zm0 0c0-2 1-3.2 2.8-3.5" /></>,
   chevron: <><path d="m4 6 4 4 4-4" /></>,
@@ -125,6 +126,59 @@ export function InlineError({ children }: { children: ReactNode }) {
   return <p className="error" role="alert">{children}</p>;
 }
 
+/** A page, or a part of one, that could not be loaded: what was said, and Try again. */
+export function LoadError({ onRetry, children }: { onRetry: () => unknown; children: ReactNode }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <p className="callout red" role="alert">
+      <span>{children}</span>
+      <button type="button" className="ghost sm" disabled={busy} onClick={() => (setBusy(true), void Promise.resolve(onRetry()).finally(() => setBusy(false)))}>{t('Try again')}</button>
+    </p>
+  );
+}
+
+/** Why a run or a model call failed: what to do about it first, then what was said, quieter. */
+export function ProblemText({ problem, error, mark = (s) => s }: { problem?: RunProblem; error: string; mark?: (text: string) => ReactNode }) {
+  const said = mark(problem?.message ?? error);
+  return problem?.next ? <>{mark(t(problem.next))} <span className="muted">{said}</span></> : <>{said}</>;
+}
+
+/** In place of the whole app: it could not start, or broke. */
+export function StartError({ message, action, onAction }: { message: string; action: string; onAction: () => unknown }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <main className="onboarding">
+      <div className="wordmark brand"><Logo /> JustLikeMe</div>
+      <p className="callout red" role="alert"><span>{ticks(message)}</span></p>
+      <button type="button" disabled={busy} onClick={() => (setBusy(true), void Promise.resolve(onAction()).finally(() => setBusy(false)))}>{action}</button>
+    </main>
+  );
+}
+
+/**
+ * Keeps one page's failure to that page: it says so and offers a reload, and the sidebar still works. `whole`: around the
+ * app itself. React unmounts everything above an error nothing catches, which leaves an empty window.
+ */
+export class ErrorBoundary extends Component<{ whole?: boolean; children: ReactNode }, { error: Error | null }> {
+  override state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+  override render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const reload = () => window.location.reload();
+    if (this.props.whole) return <StartError message={t('JustLikeMe could not show this: {error}', { error: error.message })} action={t('Reload')} onAction={reload} />;
+    return (
+      <main className="page wide">
+        <PageHead title={t('This page could not be shown')} sub={error.message}>
+          <button type="button" onClick={reload}>{t('Reload')}</button>
+        </PageHead>
+      </main>
+    );
+  }
+}
+
 /** An inline confirmation step: what will happen, then the buttons, then any error from confirming. */
 export function ConfirmBox({ label, danger, actions, error, children }: {
   label: string;
@@ -200,9 +254,9 @@ export function Drawer({ label, head, className = '', closeLabel, onClose, child
 }
 
 /** A small set of choices shown side by side, one picked (a radio group). */
-export function Segmented<T extends string>({ name, value, options, onChange }: { name: string; value: T; options: [T, ReactNode][]; onChange: (v: T) => void }) {
+export function Segmented<T extends string>({ name, value, options, onChange }: { name: string; value: T; options: readonly (readonly [T, ReactNode])[]; onChange: (v: T) => void }) {
   return (
-    <div className="segmented sm" role="radiogroup" aria-label={name}>
+    <div className="segmented" role="radiogroup" aria-label={name}>
       {options.map(([v, label]) => (
         <label key={v} className={value === v ? 'on' : ''}>
           <input type="radio" name={name} checked={value === v} onChange={() => onChange(v)} />
@@ -212,6 +266,18 @@ export function Segmented<T extends string>({ name, value, options, onChange }: 
     </div>
   );
 }
+
+/**
+ * The keys of every box where a text is edited: ⌘↵ (Ctrl+Enter) saves when `ready`, Escape cancels. Not while an answer
+ * is awaited, nor when an open panel took the key, nor while an input method (Japanese, Chinese) uses it on a word.
+ */
+export const editKeys = ({ busy, ready = true, save, cancel }: { busy: boolean; ready?: boolean; save: () => unknown; cancel: () => void }) => (e: ReactKeyboardEvent) => {
+  if (e.defaultPrevented || busy || e.nativeEvent.isComposing) return;
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready) {
+    e.preventDefault();
+    void save();
+  } else if (e.key === 'Escape') cancel();
+};
 
 /** A text box as tall as its text, at any width; past `max` pixels it scrolls. */
 export function GrowingText({ max = Infinity, ...props }: { max?: number } & TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -227,5 +293,5 @@ export function GrowingText({ max = Infinity, ...props }: { max?: number } & Tex
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
   }, [props.value, max]);
-  return <textarea ref={ref} rows={1} {...props} />;
+  return <textarea ref={ref} className="growing" rows={1} {...props} />;
 }

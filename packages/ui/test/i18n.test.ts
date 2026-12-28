@@ -1,9 +1,9 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { ZH, ZH_PARTS } from '../src/i18n/zh';
-import { loadZh, sentences, setLanguage, t } from '../src/i18n';
+import { loadLanguage, sentences, setLanguage, t } from '../src/i18n';
 import { ago, plural } from '../src/format';
 import { LABEL_TABLES } from '../src/types';
-import '../src/messages'; // registers its constants in LABEL_TABLES
+import { NEXT_STEP } from '../src/messages'; // also registers its constants in LABEL_TABLES
 
 /** Every source file's text, by path (the dictionaries under src/i18n are left out). */
 const SOURCES = Object.entries(import.meta.glob('../src/**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true }) as Record<string, string>).filter(
@@ -56,6 +56,13 @@ describe('Chinese translations', () => {
   it('cover the label tables in types.ts (DOMAIN_TITLES, TYPE_LABEL…)', () => {
     const missing = LABEL_TABLES.flatMap((tbl) => Object.keys(tbl).map((k) => Reflect.get(tbl, k))).filter((v) => typeof v === 'string' && !(v in ZH));
     expect(missing).toEqual([]);
+  });
+
+  it('what to do about a failed run is worded as the service sends it', () => {
+    const [core] = Object.values(import.meta.glob('../../core/src/runner/problem.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>);
+    const table = core.slice(core.indexOf('const NEXT_STEP'), core.indexOf('\n};'));
+    const sent = [...table.matchAll(new RegExp(String.raw`:\s` + LIT + ',', 'g'))].map((m) => unquote(m[1]));
+    expect(Object.values(NEXT_STEP)).toEqual(sent);
   });
 
   it('hold no text the app no longer shows', () => {
@@ -127,7 +134,7 @@ describe('t()', () => {
   it('falls back to English, fills placeholders, and follows the language', async () => {
     expect(t('{n} min ago', { n: 3 })).toBe('3 min ago');
     setLanguage('zh');
-    await loadZh();
+    await loadLanguage('zh');
     expect(document.documentElement.lang).toBe('zh-CN');
     expect(t('{n} min ago', { n: 3 })).toBe(ZH['{n} min ago'].replace('{n}', '3'));
     expect(t('Text nobody translated')).toBe('Text nobody translated');
@@ -140,7 +147,7 @@ describe('sentences()', () => {
   it('ends each with a full stop and joins them as each language writes them', async () => {
     expect(sentences('Learns from new sessions.', false, 'Every hour', '')).toBe('Learns from new sessions. Every hour.');
     setLanguage('zh');
-    await loadZh();
+    await loadLanguage('zh');
     expect(sentences('从新的会话中学习。', null, '每小时一次', '关闭后不调用模型。')).toBe('从新的会话中学习。每小时一次。关闭后不调用模型。');
   });
 });

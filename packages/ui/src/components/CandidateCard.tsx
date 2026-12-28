@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { api } from '../api';
+import { ApiError, api } from '../api';
 import { plural } from '../format';
 import { useAction } from '../hooks/useAction';
+import { useDraft } from '../hooks/useDraft';
 import { t } from '../i18n';
 import { playbookTitle, quoteCount, TYPE_LABEL, type Candidate } from '../types';
 import { QuoteList } from './EvidenceDrawer';
 import { PlaybookPicker } from './PlaybookPicker';
 import { ScopePicker } from './ScopePicker';
-import { Icon, Skeleton } from './ui';
+import { editKeys, GrowingText, Icon, Skeleton } from './ui';
 
 /** The review rows that take keyboard focus, in page order. */
 const rows = () => [...document.querySelectorAll<HTMLElement>('.entry[data-review]')];
@@ -54,6 +55,21 @@ function useEvidenceIds(c: Candidate): string[] | undefined {
   return fetched?.id === c.id ? fetched.ids : undefined;
 }
 
+/** Decides a suggestion; one decided elsewhere meanwhile says so, and what was typed stays to be copied. */
+async function decide(id: string, body: unknown): Promise<void> {
+  try {
+    await api.post(`/api/candidates/${id}`, body);
+  } catch (e) {
+    throw isDecided(e) ? new Error(alreadyDecided()) : e;
+  }
+}
+/** The decision that files a suggestion's quotes under the rule it restates, with that rule's new wording if it was edited. */
+const mergeInto = (rule: { id: string; text: string }, wording: string) => ({ kind: 'attach', ruleId: rule.id, ...(wording.trim() !== rule.text ? { text: wording.trim() } : {}) });
+
+/** The service's refusal for it; its other 409s (the suggestion contradicts a rule) say themselves what is wrong. */
+export const isDecided = (e: unknown): boolean => e instanceof ApiError && e.status === 409 && e.message === 'already decided';
+export const alreadyDecided = () => t('Already decided somewhere else, so nothing changed here.');
+
 /**
  * `inArea`: shown under its playbook's heading, so the card doesn't name the playbook again.
  * `alsoReject`: for a combined rule (the model's one wording of several suggestions of the same habit, shown as just a
@@ -68,6 +84,9 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
   const [showWhy, setShowWhy] = useState(quotesOpen);
   /** The merged wording being edited, when merging this suggestion into the accepted rule it restates. */
   const [merged, setMerged] = useState<string | null>(null);
+  /** Decided here: it goes on the next load, with nothing left to keep. */
+  const [settled, setSettled] = useState(false);
+  useDraft(!settled && (editing || merged !== null));
   const evidenceIds = useEvidenceIds(c);
 
   const act = (body: unknown) => {
@@ -75,8 +94,10 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
     const at = self.current ? rows().indexOf(self.current) : -1;
     const hadFocus = !!self.current?.contains(document.activeElement);
     return run(async () => {
-      await api.post(`/api/candidates/${c.id}`, body);
-      if ((body as { kind?: string }).kind === 'reject') for (const id of alsoReject) await api.post(`/api/candidates/${id}`, { kind: 'reject' });
+      const { kind } = body as { kind?: string };
+      await decide(c.id, body);
+      if (kind !== 'scope' && kind !== 'domain') setSettled(true);
+      if (kind === 'reject') for (const id of alsoReject) await api.post(`/api/candidates/${id}`, { kind: 'reject' });
       await onChanged();
       if (hadFocus && at >= 0) {
         const next = rows();
@@ -85,10 +106,17 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
     });
   };
 
+  /** Saving an edit of a contradicting suggestion keeps the accepted rule too: the warning stays in view above. */
+  const saveEdit = () => act({ kind: 'edit', text, ...(c.conflictsRule ? { resolve: 'keep-both' } : {}) });
+  /** Back on the row, so its keys work again. */
+  const cancelEdit = () => (setEditing(false), setText(c.text), self.current?.focus());
+
   /** A accept, E edit, S not now, R reject, J/K or the arrow keys move between rows; only when the row itself has focus. */
   function onKey(e: KeyboardEvent<HTMLElement>) {
     if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey || busy || editing || merged !== null) return;
     const k = e.key.toLowerCase();
+    // A key held down moves on, but decides only once.
+    if (e.repeat && !/^([jk]|arrow(up|down))$/.test(k)) return;
     const move = (d: number) => {
       const all = rows();
       all[all.indexOf(e.currentTarget) + d]?.focus();
@@ -120,13 +148,12 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
           {inArea ? null : <span>{playbookTitle(c.domain)}</span>}
         </div>
         {editing ? (
-          <div className="edit">
+          <div className="edit" onKeyDown={editKeys({ busy, ready: !!text.trim(), save: saveEdit, cancel: cancelEdit })}>
             <label htmlFor={`t-${c.id}`} className="sr-only">{t('Rule text')}</label>
-            <textarea id={`t-${c.id}`} aria-label={t('Rule text')} autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={3} />
+            <GrowingText id={`t-${c.id}`} aria-label={t('Rule text')} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
             <div className="actions">
-              {/* Saving an edit of a contradicting suggestion keeps the accepted rule too: the warning stays in view above. */}
-              <button className="sm" disabled={busy || !text.trim()} onClick={() => act({ kind: 'edit', text, ...(c.conflictsRule ? { resolve: 'keep-both' } : {}) })}>{t('Save and accept')}</button>
-              <button className="ghost sm" onClick={() => (setEditing(false), setText(c.text))}>{t('Cancel')}</button>
+              <button className="sm" disabled={busy || !text.trim()} onClick={saveEdit}>{t('Save and accept')}</button>
+              <button className="ghost sm" onClick={cancelEdit}>{t('Cancel')}</button>
             </div>
           </div>
         ) : (
@@ -160,11 +187,11 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
                 </div>
               </>
             ) : (
-              <div className="edit">
+              <div className="edit" onKeyDown={editKeys({ busy, ready: !!merged.trim(), save: () => act(mergeInto(c.similar!, merged)), cancel: () => setMerged(null) })}>
                 <label htmlFor={`m-${c.id}`} className="muted">{t('Merged rule: add what the suggestion says that the rule does not. The quotes from both are kept.')}</label>
-                <textarea id={`m-${c.id}`} autoFocus value={merged} onChange={(e) => setMerged(e.target.value)} rows={3} />
+                <GrowingText id={`m-${c.id}`} autoFocus value={merged} onChange={(e) => setMerged(e.target.value)} />
                 <div className="actions">
-                  <button className="sm" disabled={busy || !merged.trim()} onClick={() => act({ kind: 'attach', ruleId: c.similar!.id, ...(merged.trim() !== c.similar!.text ? { text: merged.trim() } : {}) })}>
+                  <button className="sm" disabled={busy || !merged.trim()} onClick={() => act(mergeInto(c.similar!, merged))}>
                     {t('Merge')}
                   </button>
                   <button className="ghost sm" disabled={busy} onClick={() => setMerged(null)}>{t('Cancel')}</button>
@@ -224,7 +251,7 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
  */
 export function RelatedGroup({ items, onChanged }: { items: Candidate[]; onChanged: () => unknown }) {
   const keepOnly = (keep: Candidate) => async () => {
-    await api.post(`/api/candidates/${keep.id}`, { kind: 'accept' });
+    await decide(keep.id, { kind: 'accept' });
     for (const o of items) if (o.id !== keep.id) await api.post(`/api/candidates/${o.id}`, { kind: 'reject' });
     await onChanged();
   };
@@ -265,10 +292,13 @@ export function CoveredRow({ c, onChanged }: { c: Candidate; onChanged: () => un
   const { busy, error, run } = useAction();
   const [merged, setMerged] = useState<string | null>(null);
   const rule = c.similar!;
+  useDraft(merged !== null);
   const act = (body: unknown) => run(async () => {
-    await api.post(`/api/candidates/${c.id}`, body);
+    await decide(c.id, body);
+    setMerged(null);
     await onChanged();
   });
+  const merge = () => act(mergeInto(rule, merged!));
   return (
     <li className="covered-row" aria-label={c.text}>
       <div className="covered-text">
@@ -281,11 +311,11 @@ export function CoveredRow({ c, onChanged }: { c: Candidate; onChanged: () => un
           {rule.text} <span className="faint">· {playbookTitle(rule.domain)}</span>
         </p>
         {merged !== null ? (
-          <div className="edit">
+          <div className="edit" onKeyDown={editKeys({ busy, ready: !!merged.trim(), save: merge, cancel: () => setMerged(null) })}>
             <label htmlFor={`cm-${c.id}`} className="muted">{t('Merged rule: add what the suggestion says that the rule does not. The quotes from both are kept.')}</label>
-            <textarea id={`cm-${c.id}`} autoFocus value={merged} onChange={(e) => setMerged(e.target.value)} rows={3} />
+            <GrowingText id={`cm-${c.id}`} autoFocus value={merged} onChange={(e) => setMerged(e.target.value)} />
             <div className="actions">
-              <button className="sm" disabled={busy || !merged.trim()} onClick={() => act({ kind: 'attach', ruleId: rule.id, ...(merged.trim() !== rule.text ? { text: merged.trim() } : {}) })}>{t('Merge')}</button>
+              <button className="sm" disabled={busy || !merged.trim()} onClick={merge}>{t('Merge')}</button>
               <button className="ghost sm" disabled={busy} onClick={() => setMerged(null)}>{t('Cancel')}</button>
             </div>
           </div>

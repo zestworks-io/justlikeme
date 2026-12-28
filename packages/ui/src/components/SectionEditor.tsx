@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { ApiError, api } from '../api';
+import { useAction } from '../hooks/useAction';
 import { t } from '../i18n';
 import type { DomainId, Rule, RuleType } from '../types';
 import { ScopePicker } from './ScopePicker';
-import { GrowingText, Icon } from './ui';
+import { editKeys, GrowingText, Icon } from './ui';
 
 /** One row while editing: a rule's text and where it applies. `id` stays here, never on screen. */
 interface Row {
@@ -17,21 +18,25 @@ interface Row {
 /**
  * Edits one section of a playbook (all its red lines, rules, procedures or setups) as rows: text and scope each,
  * added, removed or (procedures) reordered. Saved as data (PUT …/sections/:type), so the file's notes, its other
- * sections and each kept rule's history are looked after by the service, not by what the user types.
+ * sections and each kept rule's history are looked after by the service, not by what the user types. It is told which
+ * rules were on screen and how they read, so one added or changed elsewhere meanwhile is never lost.
  */
-export function SectionEditor({ domain, type, name, rules, onSaved, onCancel }: {
+export function SectionEditor({ domain, type, name, rules, onSaved, onStale, onCancel }: {
   domain: DomainId;
   type: RuleType;
   name: string;
   rules: Rule[];
   onSaved: () => Promise<unknown>;
+  /** Rules here changed elsewhere since the editor opened: loads the playbook's rules again. */
+  onStale: () => Promise<Rule[] | undefined>;
   onCancel: () => void;
 }) {
   const next = useRef(0);
   const blank = (): Row => ({ key: next.current++, text: '', scope: 'global' });
   const [rows, setRows] = useState<Row[]>(() => (rules.length ? rules.map((r) => ({ key: next.current++, id: r.id, text: r.text, scope: r.scope, ...(r.paths ? { paths: r.paths } : {}) })) : [blank()]));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  /** The rules the editor opened with, by id: their wording then. */
+  const was = useRef(Object.fromEntries(rules.map((r) => [r.id, r.text])));
+  const { busy, error, run } = useAction();
   const listRef = useRef<HTMLOListElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const steps = type === 'procedure';
@@ -73,27 +78,31 @@ export function SectionEditor({ domain, type, name, rules, onSaved, onCancel }: 
     setRows((rs) => [...rs, blank()]);
     focusLater((list) => list.querySelector<HTMLTextAreaElement>('li:last-child textarea'));
   };
-  const save = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.put(`/api/playbooks/${domain}/sections/${type}`, { rules: rows.filter((r) => r.text.trim()).map(({ id, text, scope, paths }) => ({ id, text, scope, ...(paths?.length ? { paths } : {}) })) });
-      await onSaved();
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
+  /** A rule was reworded elsewhere: rows not touched here take the new wording, the rest keep what was typed. */
+  const rebase = (now: Rule[]) => {
+    const old = was.current;
+    const text = new Map(now.map((r) => [r.id, r.text]));
+    was.current = Object.fromEntries(Object.keys(old).map((id) => [id, text.get(id) ?? old[id]]));
+    setRows((rs) => rs.map((r) => (r.id && r.text === old[r.id] ? { ...r, text: was.current[r.id] } : r)));
   };
+  const save = () => run(async () => {
+    try {
+      await api.put(`/api/playbooks/${domain}/sections/${type}`, {
+        rules: rows.filter((r) => r.text.trim()).map(({ id, text, scope, paths }) => ({ id, text, scope, ...(paths?.length ? { paths } : {}) })),
+        seen: Object.keys(was.current),
+        was: was.current,
+      });
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+      const now = await onStale();
+      if (now) rebase(now);
+      throw new Error(t('Not saved: a rule here changed since you opened this. What you typed is kept. Look it over, then save again.'));
+    }
+    await onSaved();
+  });
 
   return (
-    <div className="section-edit" role="group" aria-label={t('Editing {section}', { section: name })} onKeyDown={(e) => {
-      // A scope panel handles its own Escape and ⌘↵ (it is portaled, but its key events still reach here).
-      if (e.defaultPrevented || busy) return;
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        void save();
-      } else if (e.key === 'Escape') onCancel();
-    }}>
+    <div className="section-edit" role="group" aria-label={t('Editing {section}', { section: name })} onKeyDown={editKeys({ busy, save, cancel: onCancel })}>
       <p className={`rule-group tag tag-${type}`}>{name}</p>
       <ol className="section-rows" ref={listRef}>
         {rows.map((r, i) => (

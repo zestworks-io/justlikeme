@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api';
+import { useAction } from '../hooks/useAction';
+import { useDraft } from '../hooks/useDraft';
 import { list, t } from '../i18n';
 import { playbookTitle, type DomainId } from '../types';
 
@@ -22,25 +24,18 @@ export function PlaybookSuggestion({ s, onChanged }: { s: PlaybookSuggestionData
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState(s.title);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, run } = useAction();
+  useDraft(renaming);
   const from = list([...new Set(s.items.map((i) => playbookTitle(i.domain)))]);
 
-  async function decide(kind: 'accept' | 'reject') {
-    setBusy(true);
-    setError(null);
-    try {
-      await api.post(`/api/playbook-suggestions/${s.id}`, kind === 'accept' ? { kind, title } : { kind });
-      await onChanged();
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  }
+  const decide = (kind: 'accept' | 'reject') => run(async () => {
+    await api.post(`/api/playbook-suggestions/${s.id}`, kind === 'accept' ? { kind, title } : { kind });
+    setRenaming(false);
+    await onChanged();
+  });
 
   return (
     <article className="panel pb-suggestion" aria-label={t('Suggested playbook: {name}', { name: s.title })}>
-      <p className="tag">{t('New playbook suggested')}</p>
       {renaming ? (
         <div className="field">
           <label htmlFor={`pbs-${s.id}`}>{t('Name')}</label>

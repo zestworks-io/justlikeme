@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import { playbookTitle, scopeLabel, TYPE_LABEL, type PromptId, type PromptView, type TryResult } from '../types';
 import { DiffView } from './DiffView';
 import { Rebuild } from './LearningExtras';
-import { GrowingText, Icon, InlineError, Skeleton } from './ui';
+import { GrowingText, Icon, InlineError, LoadError, ProblemText, Skeleton } from './ui';
 import { UsageSummary } from './Usage';
 
 type Section = PromptView['sections'][number];
@@ -57,9 +57,10 @@ export function PromptSettings({ onDone }: { onDone: () => void }) {
   const [open, setOpen] = useState<PromptId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = async () => setPrompts(await api.get<PromptView[]>('/api/prompts'));
-  useEffect(() => void load().catch((e) => setError((e as Error).message)), []);
+  const first = () => load().catch((e) => setError((e as Error).message));
+  useEffect(() => void first(), []);
 
-  if (!prompts) return error ? <InlineError>{error}</InlineError> : <Skeleton rows={4} />;
+  if (!prompts) return error ? <LoadError onRetry={first}>{error}</LoadError> : <Skeleton rows={4} />;
   const current = prompts.find((p) => p.id === open);
   if (current) return <PromptEditor key={current.id} p={current} reload={load} onBack={() => setOpen(null)} onDone={onDone} />;
   return (
@@ -214,7 +215,7 @@ function Try({ sections, blocked }: { sections: Record<string, string>; blocked:
     r.reason === 'running' ? t('Learning is already running. Try again when it finishes.')
     : r.reason === 'budget' ? t("This month's learning budget is used up.")
     : r.reason === 'empty' ? t('There are no messages to read yet.')
-    : r.reason === 'failed' ? t("It didn't work: {error}", { error: r.error }) : null;
+    : r.reason === 'failed' ? <ProblemText {...r} /> : null;
   return (
     <div className="set-card set-pad prompt-try">
       <div className="prompt-try-head">

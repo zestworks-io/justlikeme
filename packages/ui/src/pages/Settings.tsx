@@ -6,7 +6,9 @@ import { PromptSettings } from '../components/PromptSettings';
 import { About } from '../components/About';
 import { Select } from '../components/Select';
 import { Row, Switch } from '../components/settings';
-import { InlineError, PageHead, Skeleton } from '../components/ui';
+import { Notice } from '../components/Notice';
+import { LoadError, PageHead, Segmented, Skeleton } from '../components/ui';
+import { useAction } from '../hooks/useAction';
 import { useConfig } from '../hooks/useConfig';
 import type { Status } from '../types';
 
@@ -21,14 +23,16 @@ const languageLabel = (x: LangSetting) => (x === 'system' ? t('System') : LANG_N
  * page of their own (pages/Agents.tsx).
  */
 export function Settings({ section: initial = 'general', status = null, refreshStatus = () => {} }: { section?: SettingsSection; status?: Status | null; refreshStatus?: () => void } = {}) {
-  const { cfg, error, put } = useConfig();
+  const { cfg, error, clearError, load, put } = useConfig();
   const [autostart, setAutostart] = useState<boolean | null>(null);
+  const auto = useAction();
   const [section, setSection] = useState<SettingsSection>(initial);
   useEffect(() => {
     window.__JLM__?.getAutostart?.().then(setAutostart, () => {});
   }, []);
 
-  if (!cfg) return <main className="page"><PageHead title={t('Settings')} />{error ? <InlineError>{error}</InlineError> : <Skeleton rows={4} label={t('Loading settings…')} />}</main>;
+  const head = <PageHead title={t('Settings')} sub={section === 'prompts' ? t('Prompts are saved when you press Save.') : t('Changes save as you make them.')} />;
+  if (!cfg) return <main className="page wide">{head}{error ? <LoadError onRetry={load}>{error}</LoadError> : <Skeleton rows={4} label={t('Loading settings…')} />}</main>;
 
   const theme: Theme = cfg.ui?.theme ?? 'system';
   const language: LangSetting = cfg.ui?.language ?? 'system';
@@ -41,10 +45,10 @@ export function Settings({ section: initial = 'general', status = null, refreshS
   const current = sections.find((x) => x.id === section)!;
   return (
     <main className="page wide">
-      <PageHead title={t('Settings')} sub={section === 'prompts' ? t('Prompts are saved when you press Save.') : t('Changes save as you make them.')} />
-      {error ? <p className="callout red" role="alert"><span>{error}</span></p> : null}
-      <div className="settings">
-        <nav className="set-nav" aria-label={t('Settings sections')}>
+      {head}
+      {error ? <Notice red onClose={clearError}>{t('Not saved: {error}', { error })}</Notice> : null}
+      <div className="split">
+        <nav className="side-list" aria-label={t('Settings sections')}>
           {sections.map((x) => (
             <button key={x.id} type="button" className={x.id === section ? 'on' : ''} aria-current={x.id === section ? 'page' : undefined} onClick={() => setSection(x.id)}>
               {x.title}
@@ -63,18 +67,11 @@ export function Settings({ section: initial = 'general', status = null, refreshS
             <div className="set-card">
               <div className="set-row">
                 <div className="set-text">
-                  <span className="set-label" id="theme-label">{t('Theme')}</span>
+                  <span className="set-label">{t('Theme')}</span>
                   <span className="help">{t("System follows your computer's light or dark mode. Changes apply right away.")}</span>
                 </div>
                 <div className="set-control">
-                  <div className="segmented" role="radiogroup" aria-labelledby="theme-label">
-                    {THEMES.map((x) => (
-                      <label key={x} className={theme === x ? 'on' : ''}>
-                        <input type="radio" name="theme" checked={theme === x} onChange={() => (applyTheme(x), void put({ ui: { theme: x } }, (c) => ({ ...c, ui: { ...c.ui, theme: x } })))} />
-                        {themeLabel(x)}
-                      </label>
-                    ))}
-                  </div>
+                  <Segmented<Theme> name={t('Theme')} value={theme} options={THEMES.map((x) => [x, themeLabel(x)] as const)} onChange={(x) => (applyTheme(x), void put({ ui: { theme: x } }, (c) => ({ ...c, ui: { ...c.ui, theme: x } })))} />
                 </div>
               </div>
               <div className="set-row">
@@ -87,18 +84,31 @@ export function Settings({ section: initial = 'general', status = null, refreshS
                 </div>
               </div>
               {window.__JLM__?.desktop && autostart !== null ? (
-                <Row id="set-autostart" label={t('Open JustLikeMe when I log in')}>
+                <Row id="set-autostart" label={t('Open JustLikeMe when I log in')} help={auto.error ? <span className="error" role="alert">{t('Not saved: {error}', { error: auto.error })}</span> : undefined}>
                   <Switch
                     id="set-autostart"
                     checked={autostart}
-                    onChange={async (e) => {
-                      await window.__JLM__?.setAutostart?.(e.target.checked);
-                      setAutostart(e.target.checked);
+                    disabled={auto.busy}
+                    onChange={(e) => {
+                      const on = e.target.checked;
+                      void auto.run(async () => {
+                        await window.__JLM__?.setAutostart?.(on);
+                        setAutostart(on);
+                      });
                     }}
                   />
                 </Row>
-            ) : null}
-          </div>
+              ) : null}
+              {/* Only the desktop app can notify. */}
+              {window.__JLM__?.desktop ? (
+                <Row id="set-remind" label={t('Remind me when something waits for me')} help={t('A notification for suggestions to review and rules not applied yet, once a day at most.')}>
+                  <Switch id="set-remind" checked={cfg.remind ?? true} onChange={(e) => {
+                    const remind = e.target.checked;
+                    void put({ remind }, (c) => ({ ...c, remind }));
+                  }} />
+                </Row>
+              ) : null}
+            </div>
           ) : null}
 
           {section === 'about' ? <About /> : null}

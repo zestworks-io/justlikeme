@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { api } from '../api';
-import { CandidateCard, ConflictPair, CoveredRow, RelatedGroup } from '../components/CandidateCard';
+import { alreadyDecided, CandidateCard, ConflictPair, CoveredRow, isDecided, RelatedGroup } from '../components/CandidateCard';
 import { PlaybookSuggestion, type PlaybookSuggestionData } from '../components/PlaybookSuggestion';
 import { NotFollowedCard, StaleCard, staleReason } from '../components/RuleHealthCard';
-import { ConfirmBox, Empty, Icon, PageHead, Segmented, Skeleton } from '../components/ui';
+import { learnNow, limitNote, RunFailed } from '../components/settings';
+import { Notice } from '../components/Notice';
+import { ConfirmBox, Empty, Icon, LoadError, PageHead, Segmented, Skeleton } from '../components/ui';
 import { ago, byDay, dayLabel, decidedSummary, money, plural, waitingToApply, when } from '../format';
+import { useAction } from '../hooks/useAction';
 import { useConfig } from '../hooks/useConfig';
+import { Drafts } from '../hooks/useDraft';
+import { useReload } from '../hooks/useReload';
 import { BATCH, composeBatch, setBatch, setShowAll, startBatch, useBatch, type DecisionKind } from '../inboxBatch';
 import { locale, t } from '../i18n';
-import { byEvidence, noteProjectScopes, quoteCount, playbookTitle, reviewOrder, scopeLabel, TYPE_LABEL, type Candidate, type DomainId, type NotFollowed, type Rule, type RuleHealth, type StaleRule, type Status } from '../types';
+// Core's order, shared with `jlm review`: the one core file the UI bundles, as it needs no Node.
+import { inboxGroups } from '../../../core/src/inboxorder';
+import { byEvidence, noteProjectScopes, quoteCount, playbookTitle, scopeLabel, TYPE_LABEL, type Candidate, type DomainId, type NotFollowed, type Rule, type RuleHealth, type StaleRule, type Status } from '../types';
 
 /** A rule backed by this many quotes shows its count in bold. */
 const STRONG = 5;
@@ -79,7 +86,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
   const [suggested, setSuggested] = useState<PlaybookSuggestionData[]>([]);
   const [health, setHealth] = useState<Awaited<ReturnType<typeof loadHealth>>>({ unfollowed: [], stale: [] });
   /** What the next apply changes, in rules: the reminder and the done screens open the Apply page. */
-  const { n: unapplied, words: unappliedWords } = waitingToApply(status?.counts);
+  const { n: unapplied, words: unappliedWords, stuck } = waitingToApply(status?.counts);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** The selected row, and on a narrow window whether its detail has the screen. */
   const [sel, setSel] = useState<string | null>(null);
@@ -147,41 +154,31 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
     // The sidebar's count follows on its own: every decision sends a "candidates" event, and App refreshes the status.
   }, []);
 
-  useEffect(() => {
-    load().catch((e) => setLoadError((e as Error).message));
-  }, [load]);
+  const first = useCallback(() => load().then(() => setLoadError(null), (e: Error) => setLoadError(e.message)), [load]);
+  useEffect(() => void first(), [first]);
 
-  // Learning pauses on a quota or sign-in error, or when it is turned off in Learning settings.
+  // Decided elsewhere (another window, `jlm review`) or added by learning: the open list follows. Not over a decision
+  // being made here, which loads it again itself.
+  useReload('candidates distill playbooks', () => (busy || deciding === 'busy' ? undefined : load().catch(() => {})));
+
+  /** Something typed in the panel and not saved: its item stays there even if it was decided elsewhere meanwhile. */
+  const [drafts, setDrafts] = useState(0);
+  const countDrafts = useCallback((n: 1 | -1) => setDrafts((x) => x + n), []);
+  const shownItem = useRef<Item | null>(null);
+
+  // Learning waits for the agent's usage limit (it goes on by itself), or was turned off here, in Settings or in the tray.
   const paused = status?.jobs.find((j) => j.name === 'learn' && j.paused);
+  const limit = limitNote(paused);
   noteProjectScopes([...(cands?.pending ?? []), ...(cands?.waiting ?? []), ...(cands?.dismissed ?? [])].map((c) => c.scope));
 
-  // Members of a group point at their anchor (a combined rule, or an older same-habit group's lead): they are
-  // reviewed through it and never listed on their own.
-  // A combined rule with too few quotes waits for more evidence while its members come in `pending` (core
-  // foldedUnderCombined): they are still its members, never rules of their own. A waiting lead of an older same-habit
-  // group keeps none: its members were each shown on their own, and one ready for review stays a new rule.
-  const byId = new Map([...(cands?.pending ?? []), ...(cands?.waiting ?? [])].map((c) => [c.id, c]));
-  const readyIds = new Set(cands?.pending.map((c) => c.id) ?? []);
-  const members = new Map<string, Candidate[]>();
-  for (const c of cands?.pending ?? []) {
-    const lead = c.relatedTo && c.relatedTo !== c.id ? byId.get(c.relatedTo) : undefined;
-    if (lead && (readyIds.has(lead.id) || lead.combines)) members.set(lead.id, [...(members.get(lead.id) ?? []), c]);
-  }
-  const grouped = new Set([...members.values()].flat().map((c) => c.id));
-  const inConflict = new Set(cands?.conflicts.flat() ?? []);
-  const units = reviewOrder(cands?.pending.filter((c) => !inConflict.has(c.id) && !grouped.has(c.id)) ?? []);
-  const clashes = units.filter((c) => c.conflictsRule);
-  const covered = units.filter((c) => !c.conflictsRule && c.similar);
-  // Imported rules come first: you just asked for them.
-  const [imported, learned] = [true, false].map((x) => units.filter((c) => !c.conflictsRule && !c.similar && !!c.imported === x));
+  const { pairs, clashes, imported, learned, covered, members } = inboxGroups<Candidate>(cands ?? { pending: [], conflicts: [] });
   const fresh = [...imported, ...learned];
-  const pairs = (cands?.conflicts ?? []).filter(([n, o]) => byId.get(n) && byId.get(o));
   const waiting = [...(cands?.waiting ?? [])].sort((a, b) => b.confidence - a.confidence);
 
   // Every decision waiting, in the order they are asked: contradictions, rules your agents don't follow, suggested
-  // playbooks, then new rules (red lines and the surest first, reviewOrder). The keys are the rows' keys.
+  // playbooks, then new rules (red lines and the surest first). The keys are the rows' keys.
   const decisionList: { key: string; kind: DecisionKind }[] = [
-    ...pairs.map(([n]) => ({ key: `pair:${n}`, kind: 'clash' as const })), ...clashes.map((c) => ({ key: c.id, kind: 'clash' as const })),
+    ...pairs.map(([n]) => ({ key: `pair:${n.id}`, kind: 'clash' as const })), ...clashes.map((c) => ({ key: c.id, kind: 'clash' as const })),
     ...health.unfollowed.map((x) => ({ key: `nf:${x.r.id}`, kind: 'unfollowed' as const })),
     ...suggested.map((x) => ({ key: `pb:${x.id}`, kind: 'playbook' as const })), ...fresh.map((c) => ({ key: c.id, kind: 'rule' as const })),
   ];
@@ -215,7 +212,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
     { id: 'playbooks', section: 'playbooks' as const, title: t('Suggested playbooks'), items: suggested.map((s): Item => ({ key: `pb:${s.id}`, kind: 'playbook', s })) },
     {
       id: 'clash', section: 'clash' as const, title: t('Contradictions'),
-      items: [...pairs.map(([n, o]): Item => ({ key: `pair:${n}`, kind: 'pair', newer: byId.get(n)!, older: byId.get(o)! })), ...clashes.map(rule('clash'))],
+      items: [...pairs.map(([newer, older]): Item => ({ key: `pair:${newer.id}`, kind: 'pair', newer, older })), ...clashes.map(rule('clash'))],
     },
     { id: 'unfollowed', section: 'unfollowed' as const, title: t('Not followed'), items: health.unfollowed.map((x): Item => ({ key: `nf:${x.r.id}`, kind: 'unfollowed', ...x })) },
     ...[...new Set(imported.map((c) => c.imported!))].map((file) => ({ id: `new:from:${file}`, section: 'new' as const, title: t('Imported from {file}', { file }), items: imported.filter((c) => c.imported === file).map(rule('new')) })),
@@ -253,18 +250,22 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
   // Rows that can be selected: those in open groups.
   const order = groups.filter((g) => !folded.has(g.id)).flatMap((g) => g.items);
   // Red lines among what waits on you, pairs that disagree included (a covered one is already a rule you accepted).
-  const redlines = [...clashes, ...fresh, ...pairs.flat().map((id) => byId.get(id)!)].filter((c) => c.type === 'redline').length;
+  const redlines = [...clashes, ...fresh, ...pairs.flat()].filter((c) => c.type === 'redline').length;
 
   // The selection follows the list: a decided row is replaced by the one now in its place; the first decision is
   // selected to start with.
-  const current = order.find((i) => i.key === sel) ?? order.find((i) => i.key === targetKey) ?? order[Math.min(lastAt.current, order.length - 1)] ?? null;
+  // As it was when typing began: decided or merged elsewhere, it would otherwise go or become another kind of card.
+  const kept = drafts > 0 && shownItem.current?.key === sel ? shownItem.current : undefined;
+  const current = kept ?? order.find((i) => i.key === sel) ?? order.find((i) => i.key === targetKey) ?? order[Math.min(lastAt.current, order.length - 1)] ?? null;
+  const at = current ? order.findIndex((i) => i.key === current.key) : -1;
   // After every render, on purpose (no dependency list): the list can change under the selection at any time. It
   // settles, as it sets the selection only when it differs.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     // Only when nothing chose another row since this render: a click can land before this effect runs.
     if (current && current.key !== sel) setSel((s) => (s === sel ? current.key : s));
-    if (current) lastAt.current = order.indexOf(current);
+    shownItem.current = current;
+    if (at >= 0) lastAt.current = at;
   });
 
   useEffect(() => {
@@ -304,10 +305,14 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
     setError(null);
     try {
       for (const id of list) {
-        await api.post(`/api/candidates/${id}`, { kind });
+        await api.post(`/api/candidates/${id}`, { kind }).catch((e) => {
+          // One of several decided elsewhere meanwhile is no reason to leave out the rest.
+          if (!isDecided(e)) throw e;
+          setError(alreadyDecided());
+        });
         // Rejecting a combined rule rejects what it was written from too. An older same-habit group's members are not
         // rejected with its lead: they were never shown, and come back as rows of their own.
-        if (kind === 'reject' && byId.get(id)?.combines) for (const m of members.get(id) ?? []) await api.post(`/api/candidates/${m.id}`, { kind: 'reject' });
+        if (kind === 'reject' && [...(cands?.pending ?? []), ...(cands?.waiting ?? [])].find((c) => c.id === id)?.combines) for (const m of members.get(id) ?? []) await api.post(`/api/candidates/${m.id}`, { kind: 'reject' });
       }
       setPicked(new Set());
       setConfirm(null);
@@ -378,10 +383,18 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
   /** After a health decision: the list reloads, and the status recounts what is not applied yet. */
   const healthChanged = () => (refreshStatus(), load());
 
-  async function resume() {
-    await api.post('/api/jobs/learn/resume');
-    refreshStatus();
-  }
+  const learning = useAction();
+  /** Turned off: on again. Waiting for the usage limit: tried now; if it is still used up the notice comes back. */
+  const resume = () => learning.run(async () => {
+    if (!paused?.pausedUntil) {
+      await api.post('/api/jobs/learn/resume');
+      refreshStatus();
+      return;
+    }
+    await learnNow(paused, refreshStatus).catch((e: Error) => {
+      if (!(e instanceof RunFailed && e.kind === 'quota')) throw e;
+    });
+  });
 
   /** Creates a suggested playbook under its suggested name, or turns it down (its card's two buttons). */
   async function decidePlaybook(x: PlaybookSuggestionData, kind: 'accept' | 'reject') {
@@ -399,11 +412,12 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
    * J / K or the arrows move the selection; A / R decide a new rule or a suggested playbook, X ticks a new rule, Enter
    * goes into the detail. Also reached from the page itself (below), so the keys work before anything is clicked.
    */
-  function onKey(e: Pick<KeyboardEvent<HTMLElement>, 'key' | 'target' | 'metaKey' | 'ctrlKey' | 'altKey' | 'preventDefault'>) {
+  function onKey(e: Pick<KeyboardEvent<HTMLElement>, 'key' | 'repeat' | 'target' | 'metaKey' | 'ctrlKey' | 'altKey' | 'preventDefault'>) {
     const el = e.target as HTMLElement;
     if (e.metaKey || e.ctrlKey || e.altKey || busy || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
     const k = e.key.toLowerCase();
-    const at = current ? order.indexOf(current) : -1;
+    // A key held down moves on through the list, but decides only once.
+    if (e.repeat && !/^([jk]|arrow(up|down))$/.test(k)) return;
     const move = (d: number) => {
       const next = order[Math.max(0, Math.min(order.length - 1, at + d))];
       if (next) {
@@ -558,25 +572,25 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
   const where = (i: Item | null) => {
     if (!i) return '';
     if (i.kind === 'playbook') return t('Suggested playbook');
-    if (i.kind === 'unfollowed') return t('Not followed · {area}', { area: playbookTitle(i.r.domain) });
-    if (i.kind === 'stale') return t('Possibly stale · {area}', { area: playbookTitle(i.r.domain) });
+    if (i.kind === 'unfollowed') return t('Not followed');
+    if (i.kind === 'stale') return t('Possibly stale');
     if (i.kind === 'skipped') return t('Skipped');
     if (i.kind === 'pair' || i.section === 'clash') return t('Contradiction');
     if (i.section === 'covered') return t('Already covered');
     if (i.section === 'waiting') return t('Waiting for more evidence');
-    return t('New rule · {area}', { area: playbookTitle(i.c.domain) });
+    return t('New rule');
   };
 
   const nothing = cands && !groups.some((g) => g.section !== 'skipped') && !batchDone;
   /** The done screens lead with Apply while accepted rules have not reached the agents (the reminder bar steps aside). */
-  const applyFirst = !!unapplied;
+  const applyFirst = !!unapplied && !stuck;
   const notAppliedLine = t("{changes} not applied yet: your agents don't get accepted rules until you apply them.", { changes: unappliedWords });
   // What "Decide for me" can settle (core autoResolve): new rules, repeats, suggested playbooks, and rules not followed
   // that have firmer wording. Contradictions, imported and stale rules and what waits for a second mention stay.
   const decidable = learned.length + covered.filter((c) => !c.imported).length + suggested.length + health.unfollowed.filter((x) => x.nf.stronger).length;
   return (
     <main className="page wide inbox">
-      <PageHead title={t('Inbox')} sub={t('What needs you now: suggested rules and playbooks, contradictions, and rules your agents are not following or that may be stale.')}>
+      <PageHead title={t('Inbox')} sub={t('What needs your decision.')}>
         {cfg && cfg.review !== 'auto' && decidable ? (
           <button type="button" className="ghost" aria-expanded={!!deciding} disabled={deciding === 'busy'} onClick={() => (setDecided(null), setDeciding(deciding ? null : 'ask'))}>
             <Icon name="check" size={14} />
@@ -606,22 +620,24 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
           {onOpenLearningSettings ? <button type="button" className="ghost sm" onClick={onOpenLearningSettings}>{t('Learning settings')}</button> : null}
         </p>
       ) : null}
-      {status?.agents.claude.warnings?.map((w) => (
-        <p key={w.code} className="warning" role="alert">
+      {status?.agents[status.learner ?? 'claude']?.warnings?.map((w) => (
+        <p key={w.code} className="callout" role="alert">
           <span><strong>{w.message}</strong> <span className="muted">{w.hint}</span></span>
         </p>
       ))}
       {paused ? (
-        <p className="warning">
+        <p className="callout">
           <span>
-            <strong>{t('Learning paused')}</strong>
-            {paused.pauseReason ? <span className="muted"> ({paused.pauseReason})</span> : null}
+            {limit ? limit : <><strong>{t('Learning is off')}</strong> <span className="muted">{t('Nothing new is suggested until you turn it on.')}</span></>}
           </span>{' '}
-          <button className="ghost sm" onClick={() => void resume()}>{t('Resume')}</button>
+          <button className="ghost sm" disabled={learning.busy} onClick={() => void resume()}>{limit ? t('Try now') : t('Turn on')}</button>
         </p>
       ) : null}
+      {learning.error ? <Notice red onClose={() => learning.setError(null)}>{learning.error}</Notice> : null}
+      {/* A decision from a row or a key has no box of its own to show what went wrong. */}
+      {error && !selected.length && confirm !== 'merge' ? <Notice red onClose={() => setError(null)}>{error}</Notice> : null}
       {status?.spending?.over && status.spending.budgetUsd !== undefined ? (
-        <p className="warning">
+        <p className="callout">
           <span>
             <strong>{t("This month's learning budget is used up")}</strong>
             <span className="muted"> ({t('≈{spent} of {budget}; learning goes on next month', { spent: money(status.spending.usd), budget: money(status.spending.budgetUsd) })})</span>
@@ -629,16 +645,16 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
           {onOpenLearningSettings ? <button className="ghost sm" onClick={onOpenLearningSettings}>{t('Learning settings')}</button> : null}
         </p>
       ) : null}
-      {unapplied && !nothing && !batchDone ? (
-        <p className="callout apply-reminder" role="status">
+      {unapplied && (stuck || (!nothing && !batchDone)) ? (
+        <p className="callout" role="status">
           <span>
             <strong>{t('{changes} not applied yet', { changes: unappliedWords })}</strong>{' '}
-            <span className="muted">{t("Your agents don't get accepted rules until you apply them.")}</span>
+            <span className="muted">{stuck ? t("The files they go into can't be written.") : t("Your agents don't get accepted rules until you apply them.")}</span>
           </span>
-          <button type="button" className="sm" onClick={onOpenApply}>{t('Review and apply')}</button>
+          <button type="button" className="sm" onClick={onOpenApply}>{stuck ? t('See why') : t('Review and apply')}</button>
         </p>
       ) : null}
-      {!cands && loadError ? <p className="callout red" role="alert"><span>{loadError}</span></p> : !cands ? <Skeleton rows={4} /> : null}
+      {!cands && loadError ? <LoadError onRetry={first}>{loadError}</LoadError> : !cands ? <Skeleton rows={4} /> : null}
       {nothing ? (
         <Empty title={t("You're all caught up")}>
           {applyFirst ? (
@@ -664,7 +680,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
           {!batch.resting ? (
             <>
               <h2>{t('Batch done')}</h2>
-              <p className="muted">{t('{n} more are waiting, the most important first.', { n: queued })}</p>
+              <p className="muted">{plural(queued, '{n} more is waiting.', '{n} more are waiting, the most important first.')}</p>
               {applyFirst ? <p>{notAppliedLine}</p> : null}
               <div className="actions">
                 {applyFirst ? <button type="button" autoFocus onClick={onOpenApply}>{t('Apply {changes}', { changes: unappliedWords })}</button> : null}
@@ -675,7 +691,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
           ) : (
             <>
               <h2>{t('Done for now')}</h2>
-              <p className="muted">{t('{n} decisions wait for your next batch. Until then the sidebar counts only what is new.', { n: decisions })}</p>
+              <p className="muted">{plural(decisions, '{n} decision waits for your next batch. Until then the sidebar counts only what is new.', '{n} decisions wait for your next batch. Until then the sidebar counts only what is new.')}</p>
               {applyFirst ? <p>{notAppliedLine}</p> : null}
               <div className="actions">
                 {applyFirst ? <button type="button" onClick={onOpenApply}>{t('Apply {changes}', { changes: unappliedWords })}</button> : null}
@@ -686,27 +702,30 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
         </section>
       ) : null}
       {cands && groups.length && !nothing ? (
-        <div className={`inbox-split${detailOpen ? ' detail-open' : ''}${paneClosed ? ' pane-closed' : ''}`}>
+        <div className={`inbox-split${detailOpen ? ' detail-open' : ''}${paneClosed || (batchDone && !current) ? ' pane-closed' : ''}`}>
           <div className="inbox-list" ref={listRef} onKeyDown={onKey} aria-label={t('Inbox items')} role="region">
+            {/* With the batch done there is nothing to order or count: what only adds quotes or may be stale is left. */}
+            {batchDone ? null : <>
             {batchMode ? (
               <span className="batch-bar" role="progressbar" aria-label={t('This batch')} aria-valuemin={0} aria-valuemax={batchKeys.length} aria-valuenow={batchKeys.length - inBatch.size}>
                 <i style={{ width: `${Math.round(((batchKeys.length - inBatch.size) / Math.max(1, batchKeys.length)) * 100)}%` }} />
               </span>
             ) : null}
             <div className="inbox-bar">
-            {!batchMode ? (
-              <p className="inbox-summary muted" aria-live="polite">
-                {decisions ? plural(decisions, 'decision') : t('No decisions waiting')}
-                {redlines ? <span className="red-note"> · {plural(redlines, 'red line')}</span> : null}
-                {showAll && decisions > BATCH ? <> · <button type="button" className="link" onClick={() => setShowAll(false)}>{t('{n} at a time', { n: BATCH })}</button></> : null}
-              </p>
-            ) : (
-              <p className="batch-line" aria-live="polite">
-                  <strong>{t('{done} of {size} decided', { done: batchKeys.length - inBatch.size, size: batchKeys.length })}</strong>
-                  {queued ? <span className="muted"> · {t('{n} more after this batch', { n: queued })}</span> : null}
+              {batchMode ? (
+                <p className="batch-line" aria-live="polite">
+                  <strong>{t('{n} of {total}', { n: batchKeys.length - inBatch.size, total: batchKeys.length })}</strong>
                   {' · '}<button type="button" className="link" onClick={() => setShowAll(true)}>{t('Show all {n}', { n: decisions })}</button>
-              </p>
-            )}
+                </p>
+              ) : (
+                <p className="inbox-summary muted" aria-live="polite">
+                  {decisions ? plural(decisions, 'decision') : t('No decisions waiting')}
+                  {/* One or the other: both do not fit on the line, and each red line's row is marked anyway. */}
+                  {showAll && decisions > BATCH ? (
+                    <> · <button type="button" className="link" onClick={() => setShowAll(false)}>{t('{n} at a time', { n: BATCH })}</button></>
+                  ) : redlines ? <span className="red-note"> · {plural(redlines, 'red line')}</span> : null}
+                </p>
+              )}
               <div className="inbox-bar-end">
                 <button type="button" className={`quiet sm inbox-keys-toggle${keysOpen ? ' on' : ''}`} aria-expanded={keysOpen} aria-controls="inbox-keys" onClick={() => setKeysOpen((o) => !o)} aria-label={t('Keyboard shortcuts (?)')} title={t('Keyboard shortcuts (?)')}>
                   <Icon name="keyboard" size={15} />
@@ -729,8 +748,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
                 </dl>
               </div>
             ) : null}
-            {/* A decision from a row or a key has no box of its own to show what went wrong. */}
-            {error && !selected.length && confirm !== 'merge' ? <p className="error" role="alert">{error}</p> : null}
+            </>}
             {groups.map((g, gi) => (
               <section key={g.id} className={`inbox-group ${g.section}`} aria-label={g.title}>
                 {g.section === 'new' && groups[gi - 1]?.section !== 'new' ? <h2 className="inbox-section-title">{t('New rules')} <span className="count">{newCount}</span></h2> : null}
@@ -757,7 +775,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
                     label={t('Reject selected')}
                     error={error}
                     actions={<>
-                      <button className="sm" disabled={busy} onClick={() => void decide(selected, 'reject')}>{t('Reject {n}', { n: selected.length })}</button>
+                      <button className="danger sm" disabled={busy} onClick={() => void decide(selected, 'reject')}>{t('Reject {n}', { n: selected.length })}</button>
                       <button className="ghost sm" disabled={busy} onClick={() => setConfirm(null)}>{t('Cancel')}</button>
                     </>}
                   >
@@ -768,7 +786,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
                     <span className="bulk-count" aria-live="polite">{t('{n} selected', { n: selected.length })}</span>
                     <button className="sm" disabled={busy} onClick={() => void decide(selected, 'accept')}>{t('Accept {n}', { n: selected.length })}</button>
                     <button className="ghost sm" disabled={busy} onClick={() => void decide(selected, 'dismiss')} title={t('Hide them; they come back if you keep saying them')}>{t('Not now {n}', { n: selected.length })}</button>
-                    <button className="ghost sm" disabled={busy} onClick={() => setConfirm('reject')}>{t('Reject…')}</button>
+                    <button className="danger sm" disabled={busy} onClick={() => setConfirm('reject')}>{t('Reject…')}</button>
                     {/* An icon, so the four buttons stay on one line in the list's width. */}
                     <button className="quiet sm bulk-clear" disabled={busy} onClick={() => setPicked(new Set())} aria-label={t('Clear')} title={t('Clear')}><Icon name="close" size={14} /></button>
                     {error ? <span className="error" role="status">{error}</span> : null}
@@ -777,22 +795,22 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
               </div>
             ) : null}
             {/* What the coloured edges mean; below the list, as it is looked up rather than read each time. */}
-            <p className="inbox-hints muted">
-              <span className="inbox-legend" aria-hidden="true">
+            {batchDone ? null : (
+              <p className="inbox-hints inbox-legend" aria-hidden="true">
                 <span className="p-red">{t('Red line')}</span>
                 <span className="p-amber">{t('Contradiction')}</span>
                 <span className="p-blue">{t('Suggested playbook')}</span>
-              </span>
-            </p>
+              </p>
+            )}
           </div>
           <aside className="inbox-detail" aria-label={t('Selected item')}>
             <div className="inbox-detail-head">
               <button className="ghost sm inbox-back" onClick={() => showPane(false)}>{t('Back to the list')}</button>
               <span className="muted">{where(current)}</span>
-              {current ? <span className="faint">{t('{n} of {total}', { n: order.indexOf(current) + 1, total: order.length })}</span> : null}
+              {at >= 0 ? <span className="faint inbox-at">{t('{n} of {total}', { n: at + 1, total: order.length })}</span> : null}
               <button className="quiet sm inbox-close" onClick={() => showPane(false)} aria-label={t('Close the panel')} title={t('Close the panel (Esc)')}><Icon name="close" size={14} /></button>
             </div>
-            {detail(current)}
+            <Drafts.Provider value={countDrafts}>{detail(current)}</Drafts.Provider>
             {current ? (
               <p className="inbox-hints muted">
                 <span className="keys-hint" aria-hidden="true">

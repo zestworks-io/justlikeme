@@ -58,6 +58,5 @@ export const zh: Record<string, string> = {
   'they move to Work style': '它们会移到“工作方式”',
   'You can add, rename or remove playbooks later on the Playbooks page, and learning suggests new ones as you work.':
     '之后可以在“规则手册”页面添加、重命名或删除规则手册；你继续工作时，学习也会建议新的规则手册。',
-  'Learning sends short excerpts of what you said to your {agent} account, with secrets redacted. Each run shows its token use under Activity, and you can set a monthly budget in Settings → Learning.':
-    '学习会把你说过的话的简短片段发送到你的 {agent} 账户，其中的密钥等机密信息会被隐去。每次运行用了多少 token 可以在“动态”中查看，每月预算可以在“设置 → 学习”中设置。',
+  'Secrets are taken out before anything is sent. Each run shows its token use under Activity, and you can set a monthly budget in Settings → Learning.': '发送任何内容之前，会先去掉其中的密钥等机密信息。每次运行用了多少 token 可以在“动态”中查看，每月预算可以在“设置 → 学习”中设置。',
 };

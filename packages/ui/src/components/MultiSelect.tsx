@@ -3,7 +3,7 @@ import { list, t } from '../i18n';
 
 /**
  * A dropdown of checkboxes: "All" (nothing picked) first, then each option. The button says what is picked; Escape or
- * a click outside closes it. Picking every option is the same as All.
+ * a click outside closes it, and so does tabbing out of it. Picking every option is the same as All.
  */
 export function MultiSelect({ label, allLabel, options, value, onChange }: {
   /** What it picks ("Agents"): the button's name and the menu's. */
@@ -37,7 +37,7 @@ export function MultiSelect({ label, allLabel, options, value, onChange }: {
     button.current?.focus();
   };
   return (
-    <span className="multi" ref={box}>
+    <span className="multi" ref={box} onBlur={(e) => e.relatedTarget && !box.current?.contains(e.relatedTarget) && setOpen(false)}>
       <button ref={button} type="button" className={`multi-button ${picked.length ? 'on' : ''}`} aria-haspopup="true" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={`${label}: ${summary}`} onClick={() => setOpen(!open)}>
         {summary}
         <span className="chip-caret" aria-hidden="true" />

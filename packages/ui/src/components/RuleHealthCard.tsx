@@ -2,9 +2,11 @@ import { useState, type ReactNode } from 'react';
 import { api } from '../api';
 import { plural, shortDate } from '../format';
 import { useAction } from '../hooks/useAction';
+import { useDraft } from '../hooks/useDraft';
 import { t } from '../i18n';
 import { playbookTitle, scopeLabel, TYPE_LABEL, type NotFollowed, type Rule, type StaleRule } from '../types';
 import { QuoteList } from './EvidenceDrawer';
+import { editKeys, GrowingText } from './ui';
 
 /** Called after a change: a changed or removed rule reaches the agents on the next Apply to agents. */
 type OnChanged = () => unknown;
@@ -38,6 +40,7 @@ export function NotFollowedCard({ r, nf, onChanged }: { r: Rule; nf: NotFollowed
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(nf.stronger ?? r.text);
   const { busy, error, run } = useAction();
+  useDraft(editing);
   const put = (patch: { text?: string; type?: 'redline' }) => run(async () => {
     await api.put(ruleUrl(r), patch);
     setEditing(false);
@@ -47,16 +50,19 @@ export function NotFollowedCard({ r, nf, onChanged }: { r: Rule; nf: NotFollowed
     await api.post(ruleUrl(r, '/keep-watching'));
     await onChanged();
   });
+  const changed = !!text.trim() && text.trim() !== r.text;
+  const save = () => put({ text: text.trim() });
+  const cancel = () => (setEditing(false), setText(nf.stronger ?? r.text));
   return (
     <article className={`entry review-row ${r.type === 'redline' ? 'is-redline' : ''}`} aria-label={`${TYPE_LABEL[r.type]}: ${r.text}`}>
       <div className="review-main">
         <RuleHead r={r} />
         {editing ? (
-          <div className="edit">
-            <textarea aria-label={t('Rule text')} autoFocus value={text} onChange={(e) => setText(e.target.value)} rows={3} />
+          <div className="edit" onKeyDown={editKeys({ busy, ready: changed, save, cancel })}>
+            <GrowingText aria-label={t('Rule text')} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
             <div className="actions">
-              <button className="sm" disabled={busy || !text.trim() || text.trim() === r.text} onClick={() => void put({ text: text.trim() })}>{t('Save')}</button>
-              <button className="ghost sm" disabled={busy} onClick={() => (setEditing(false), setText(nf.stronger ?? r.text))}>{t('Cancel')}</button>
+              <button className="sm" disabled={busy || !changed} onClick={() => void save()}>{t('Save')}</button>
+              <button className="ghost sm" disabled={busy} onClick={cancel}>{t('Cancel')}</button>
             </div>
           </div>
         ) : (
@@ -110,7 +116,7 @@ export function StaleCard({ r, s, onChanged }: { r: Rule; s: StaleRule; onChange
         <RuleHead r={r} />
         <p className="rule-text">{r.text}</p>
         <p className="health-line">{why}</p>
-        <p className="faint">{t("Removing it keeps it out of your agents' files from the next apply, and it won't be suggested again.")}</p>
+        <p className="health-line">{t("Removing it keeps it out of your agents' files from the next apply, and it won't be suggested again.")}</p>
         {error ? <p className="error" role="status">{error}</p> : null}
       </div>
       <div className="review-actions">

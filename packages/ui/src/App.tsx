@@ -1,27 +1,27 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import { ApiError, api, events } from './api';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { ApiError, api, events, useServiceLost } from './api';
 import { FolderNotice } from './components/FolderNotice';
-import { Icon, Logo, Skeleton, Splash } from './components/ui';
+import { NoticeBox, Notices } from './components/Notice';
+import { settingName } from './components/settings';
+import { ErrorBoundary, Icon, Logo, Splash, StartError } from './components/ui';
 import { plural, waitingToApply } from './format';
 import { notificationFor } from './notify';
 import { Inbox } from './pages/Inbox';
 import { Playbooks } from './pages/Playbooks';
 import { Agents } from './pages/Agents';
 import { Apply } from './pages/Apply';
-import type { SettingsSection } from './pages/Settings';
+import { Runs } from './pages/Runs';
+import { Sessions } from './pages/Sessions';
+import { Settings, type SettingsSection } from './pages/Settings';
 import { applyTheme } from './theme';
 import { badgeCount, setBatch, useBatch } from './inboxBatch';
-import { setLanguage, t, useLang } from './i18n';
+import { list, setLanguage, t, useLang } from './i18n';
+import { ticks } from './rich';
 import { AGENT_NAMES, setLeftOut, setPlaybooks, type Config, type Status } from './types';
 
-// Loaded when first opened: onboarding is seen once, and the other pages are not where the app opens.
+// Loaded when needed, as it is seen once. The pages are not: React holds a page back 300 ms while its code loads, far
+// longer than the code takes to arrive.
 const Onboarding = lazy(() => import('./pages/Onboarding').then((m) => ({ default: m.Onboarding })));
-const Sessions = lazy(() => import('./pages/Sessions').then((m) => ({ default: m.Sessions })));
-const Runs = lazy(() => import('./pages/Runs').then((m) => ({ default: m.Runs })));
-const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
-
-/** While a page's code loads. */
-const pageLoading = () => <main className="page"><Skeleton rows={4} /></main>;
 
 /** Events that come in bursts (one per decision): the status is asked once they settle. */
 const REFRESH_DEBOUNCE_MS = 200;
@@ -52,8 +52,11 @@ export function App() {
     if (totalNow !== null && batch.quietAt !== null && totalNow < batch.quietAt) setBatch({ quietAt: totalNow });
   }, [totalNow, batch.quietAt]);
   const [error, setError] = useState<string | null>(null);
+  const lost = useServiceLost();
+  /** The settings named in the notice that was closed: it comes back only for others. */
+  const [closedProblem, setClosedProblem] = useState('');
   const [page, setPageState] = useState<Page>('inbox');
-  // The Settings section to open: General from the sidebar, Learning from Playbooks, Activity and the Inbox.
+  // The Settings section to open: General from the sidebar, Learning from Activity and the Inbox.
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   /** What a link from Activity opens: an Inbox item (its suggestion's id) or a playbook; any other way in clears it. */
   const [target, setTarget] = useState<string | undefined>();
@@ -89,10 +92,12 @@ export function App() {
     };
     const off = events((e) => {
       const n = notificationFor(e);
-      if (n) void window.__JLM__?.notify?.(n.title, n.body).catch(() => {});
+      // The reminder is for when you are elsewhere: with the window in front, its badges say the same.
+      if (n && !(e.kind === 'waiting' && document.hasFocus())) void window.__JLM__?.notify?.(n.title, n.body).catch(() => {});
       // `agents`: the service found an agent signed in, installed or gone since it last looked; `counts`: what an apply
-      // would change, counted again after the status answered.
-      if (e.type === 'notify' || e.type === 'distill' || e.type === 'candidates' || e.type === 'playbooks' || e.type === 'agents' || e.type === 'counts') soon();
+      // would change, counted again after the status answered; `scan`: whether reading sessions worked; `reconnected`: the
+      // service is back, and what it sent meanwhile was missed.
+      if (e.type === 'reconnected' || e.type === 'scan' || e.type === 'notify' || e.type === 'distill' || e.type === 'candidates' || e.type === 'playbooks' || e.type === 'agents' || e.type === 'counts') soon();
       if (e.type === 'folders') {
         refresh();
         if (!(e.folders as { state: string }[] | undefined)?.some((f) => f.state === 'asking')) setReload((n) => n + 1);
@@ -104,16 +109,27 @@ export function App() {
   const strip = isMacDesktop() ? <div className="drag-strip" data-tauri-drag-region /> : null;
   if (error && !status)
     return (
-      <main className="onboarding">
+      <>
         {strip}
-        <div className="wordmark brand"><Logo /> JustLikeMe</div>
-        <p className="callout red">{error}</p>
-      </main>
+        <StartError message={error} action={t('Try again')} onAction={refresh} />
+      </>
     );
   if (!status) return <>{strip}<Splash /></>;
-  const folders = <FolderNotice folders={status.folders} recheck={refresh} />;
+  const problem = list((status.configProblem ?? []).map(settingName));
+  const notices = (
+    <Notices>
+      {lost ? (
+        <NoticeBox red>
+          <strong>{t("JustLikeMe's service is not answering.")}</strong>{' '}
+          {ticks(window.__JLM__?.desktop ? t('Reconnecting… If this stays, quit JustLikeMe and open it again.') : t('Reconnecting… If this stays, run `jlm ui` in a terminal and use the window it opens.'))}
+        </NoticeBox>
+      ) : null}
+      {problem && problem !== closedProblem ? <NoticeBox onClose={() => setClosedProblem(problem)}>{t('Back to the default, as what was saved could not be read: {settings}.', { settings: problem })}</NoticeBox> : null}
+      <FolderNotice folders={status.folders} recheck={refresh} />
+    </Notices>
+  );
   if (!status.onboarded)
-    return <>{strip}<Suspense fallback={<Splash />}><Onboarding agents={status.agents} learner={status.learner} learning={status.learning} onDone={refresh} recheck={recheckAgents} /></Suspense>{folders}</>;
+    return <>{strip}<Suspense fallback={<Splash />}><Onboarding agents={status.agents} learner={status.learner} learning={status.learning} onDone={refresh} recheck={recheckAgents} /></Suspense>{notices}</>;
 
   const learner = status.learner ?? 'claude';
   const agent = { name: AGENT_NAMES[learner], s: status.agents[learner] ?? { installed: false } };
@@ -164,18 +180,16 @@ export function App() {
           <span className="faint rules-learned">{t('{rules} learned', { rules: plural(status.counts.rules, 'rule') })}</span>
         </div>
       </nav>
-      <Fragment key={reload}>
-      <Suspense fallback={pageLoading()}>
+      <ErrorBoundary key={`${page}:${reload}`}>
       {page === 'inbox' ? <Inbox target={target} status={status} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} /> : null}
-      {page === 'playbooks' ? <Playbooks target={target} waiting={waitingToApply(status.counts)} refreshStatus={refresh} onOpenLearningSettings={openLearningSettings} onOpenApply={openApply} onOpenInbox={openInbox} /> : null}
+      {page === 'playbooks' ? <Playbooks target={target} waiting={waitingToApply(status.counts)} refreshStatus={refresh} onOpenApply={openApply} onOpenInbox={openInbox} /> : null}
       {page === 'apply' ? <Apply waiting={unapplied} overlapping={overlapping} /> : null}
       {page === 'agents' ? <Agents onOpenApply={openApply} /> : null}
       {page === 'runs' ? <Runs status={status} refreshStatus={refresh} onOpenSettings={openLearningSettings} onOpenInbox={openInbox} onOpenPlaybook={openPlaybook} /> : null}
-      {page === 'sessions' ? <Sessions /> : null}
+      {page === 'sessions' ? <Sessions scanError={status.lastScanError} /> : null}
       {page === 'settings' ? <Settings key={settingsSection} section={settingsSection} status={status} refreshStatus={refresh} /> : null}
-      </Suspense>
-      </Fragment>
-      {folders}
+      </ErrorBoundary>
+      {notices}
     </div>
   );
 }

@@ -112,7 +112,7 @@ describe('Settings: Prompts', () => {
     const real = globalThis.fetch;
     globalThis.fetch = ((u: string, o?: RequestInit) => (String(u).endsWith('/api/prompts') ? Promise.reject(new Error('gone')) : real(u, o))) as typeof fetch;
     fireEvent.click(save());
-    expect(await screen.findByText(/gone|reach/i)).toBeTruthy();
+    expect(await screen.findByText(/service is not answering/)).toBeTruthy();
     globalThis.fetch = real;
     expect(screen.queryByText('Saved.')).toBeNull();
     expect((screen.getByLabelText('What to learn') as HTMLTextAreaElement).value).toBe('- Mine');

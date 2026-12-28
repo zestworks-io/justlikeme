@@ -376,7 +376,7 @@ describe('Apply page: undoing an apply', () => {
     render(<Apply />);
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Undo this apply?' })).getByRole('button', { name: 'Undo' }));
-    expect((await screen.findByText(/Undone, except/)).textContent).toMatch(/~\/\.claude\/CLAUDE\.md: a later apply wrote them again/);
+    expect((await screen.findByText(/Undone, except/)).textContent).toMatch(/~\/\.claude\/CLAUDE\.md: changed since/);
   });
 });
 
