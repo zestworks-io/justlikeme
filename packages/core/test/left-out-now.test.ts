@@ -1,6 +1,6 @@
 /** Leaving a project out takes effect at once: nothing of it that is not sent yet is sent, and a running scan stores none. */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, type Db } from '../src/db.js';
@@ -175,7 +175,7 @@ describe('a running scan', () => {
   });
 
   it('sees a folder that has become a repo since the last scan', async () => {
-    const dir = join(home.root(), 'app');
+    const dir = join(realpathSync.native(home.root()), 'app'); // long names on Windows, as projects are stored
     mkdirSync(join(dir, 'sub'), { recursive: true });
     const core = new Core({ db, store: new PlaybookStore(db, join(home.root(), 'books')), config: { ...defaultConfig(), github: { enabled: false, limit: 0 } }, run: async () => ok });
     await core.scan();
