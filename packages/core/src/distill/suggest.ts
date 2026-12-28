@@ -11,7 +11,7 @@ import { runAgent, type Learner } from '../runner/run.js';
 import { parseJson, type Runner } from '../runner/ask.js';
 import { FALLBACK, playbookDefs, type PlaybookDef } from '../playbooks/registry.js';
 import type { DomainId, Rule } from '../types.js';
-import { listCandidates } from './extract.js';
+import { learnedPending } from './extract.js';
 import { containsSecret } from '../redact.js';
 import { defaultSay, extraLine, line, type Say } from './prompts.js';
 
@@ -69,7 +69,7 @@ type Item = { label: string; ref: SuggestedItem; domain: DomainId; text: string 
  * look takes every rule, so a theme spread across several playbooks is found too.
  */
 function itemsToLook(db: Db, rules: Rule[], first: boolean): Item[] {
-  const pending = listCandidates(db, 'pending').filter((c) => !c.promotionOf && !c.relatedTo);
+  const pending = learnedPending(db);
   const all = [
     ...pending.map((c) => ({ ref: { kind: 'candidate' as const, id: c.id }, domain: c.domain, text: c.text })),
     ...rules.map((r) => ({ ref: { kind: 'rule' as const, id: r.id }, domain: r.domain, text: r.text })),

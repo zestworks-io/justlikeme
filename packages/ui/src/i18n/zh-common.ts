@@ -86,7 +86,6 @@ export const zh: Record<string, string> = {
   // Shared words
   'Loading…': '正在加载…',
   Remove: '移除',
-  Open: '打开',
 
   // Service errors the app writes itself (api.ts)
   'Not connected to the JustLikeMe service': '未连接到 JustLikeMe 服务',

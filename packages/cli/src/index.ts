@@ -14,6 +14,7 @@ import { TYPES, bold, describeChange, describeUninstall, dim, green, learnSummar
 import { decideOne, describeList, interactive, listing, VERBS, type Verb } from './review.js';
 import { addRule, browseRules, changeRule, changed, describeRules, repoAt, rulesFor, RULE_VERBS, type RuleVerb } from './rules.js';
 import { callAndWait, connect, localCore, viaDaemon } from './service.js';
+import { describeExport, describeImport, exportFiles, importFiles } from './transfer.js';
 import { describeSettings, editSettings, get, set, setting, shown } from './settings.js';
 import { interactive as canAsk, terminalPrompt } from './tty.js';
 import { describePart, startBackground, upgrade } from './upgrade.js';
@@ -284,6 +285,18 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       await editSettings(svc, terminalPrompt());
+      return 0;
+    }
+    case 'export': {
+      const saved = await exportFiles(await connect(), args, { out: value('out') ?? '.', force: has('force') });
+      print(json ? saved : describeExport(saved), json);
+      return saved.some((s) => s.file) ? 0 : 1;
+    }
+    case 'import': {
+      if (!args.length) throw new UsageError('import needs a file: jlm import release.md');
+      const dryRun = has('dry-run');
+      const results = await importFiles(await connect(), args, { into: value('into'), dryRun });
+      print(json ? results : describeImport(results, dryRun), json);
       return 0;
     }
     case 'apply': {

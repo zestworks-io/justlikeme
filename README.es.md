@@ -122,12 +122,16 @@ jlm config             Tus ajustes: elige uno para cambiarlo (o config list, get
 jlm apply --dry-run    Muestra lo que se escribiría para tus agentes
 jlm apply              Lo escribe (imprime un id para `jlm undo <id>`)
 jlm undo <id>          Revierte una aplicación
+jlm export [playbook]  Guarda los playbooks como archivos para compartirlos o llevarlos a otro equipo
+jlm import <file>      Pone las reglas de un playbook exportado en tu bandeja de entrada, para aceptarlas o no
 jlm upgrade            Actualiza jlm y su interfaz web, y la app de escritorio si está abierta (--check solo lo comprueba)
 jlm uninstall          Quita todo lo que escribió JustLikeMe, evita que se abra al iniciar sesión, elimina ~/.justlikeme
 jlm uninstall --keep-data   Lo mismo, pero conserva ~/.justlikeme (reglas, manuales, historial)
 ```
 
 Todos los comandos salvo `daemon` aceptan `--json` para obtener una salida legible por máquinas, y todos aceptan `-h` / `--help`, que muestra las formas, opciones y teclas de ese comando. `jlm undo` sin id muestra las aplicaciones recientes, y `jlm uninstall` pide confirmación en una terminal (`--yes` la omite y es obligatorio en scripts).
+
+La app hace lo mismo en la página Manuales: **Exportar…** en un manual, **Exportar todo…** en Todo, e **Importar manual**, que admite varios archivos a la vez.
 
 Mientras la app o `jlm daemon` están en ejecución, todos los comandos `jlm` que cambian algo pasan por ellos. `jlm uninstall` requiere cerrarlos antes. Quita todos los bloques, archivos de reglas, archivos de proyecto, enlaces de skills y líneas de exclusión de git que registró una aplicación (y cualquier cosa nuestra que escribirían las reglas actuales), pero solo donde nuestro marcador sigue presente: un archivo que desde entonces has hecho tuyo se indica como dejado atrás, sin tocarlo. En macOS y Linux quita el elemento de inicio de sesión de la app; en Windows te indica dónde desactivarlo. Después muestra lo que quitó y lo que dejó, y la app en sí la mueves tú a la Papelera.
 

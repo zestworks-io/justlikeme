@@ -164,7 +164,8 @@ export function mergeCandidates(db: Db, opts: MergeOptions = {}): { merged: numb
     repairOrphans(db, ts);
 
     // 1. Rejected stays rejected; matches of accepted rules feed the rule.
-    let pending = listCandidates(db, 'pending').filter((c) => !c.promotionOf);
+    // An imported one is never folded away: it waits for the developer.
+    let pending = listCandidates(db, 'pending').filter((c) => !c.promotionOf && !c.imported);
     for (const c of pending) {
       // The same words and direction as merging (rejecting "use pnpm, not npm" never hides "use npm, not pnpm"), but
       // whatever the scope, path limits or kind of rule it is restated as: a rejection holds for the habit.
@@ -182,7 +183,7 @@ export function mergeCandidates(db: Db, opts: MergeOptions = {}): { merged: numb
     }
 
     // 2. Merge similar same-polarity pending candidates of the same area, kind and scope.
-    pending = listCandidates(db, 'pending').filter((c) => !c.promotionOf);
+    pending = listCandidates(db, 'pending').filter((c) => !c.promotionOf && !c.imported);
     const parent = new Map(pending.map((c) => [c.id, c.id]));
     const find = (id: string): string => (parent.get(id) === id ? id : find(parent.get(id)!));
     for (let i = 0; i < pending.length; i++)

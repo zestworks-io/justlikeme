@@ -504,7 +504,7 @@ describe('Apply page: repeats and contradictions', () => {
 });
 
 describe('Playbooks: All', () => {
-  it('opens on every rule, area by area, and Open goes to that area', async () => {
+  it('opens on every rule, area by area, and the name in a heading opens that playbook', async () => {
     const rule = (id: string, domain: string, text: string) => ({ id, domain, type: 'rule', scope: 'global', text, evidenceIds: [], confidence: 0.8, updatedAt: 'x' });
     responses['/api/playbooks'] = [
       { domain: 'release', title: 'Release', markdown: '', rules: [rule('r1', 'release', 'Release notes are concise')] },
@@ -518,7 +518,9 @@ describe('Playbooks: All', () => {
     expect(screen.getByText('Release notes are concise')).toBeTruthy();
     expect(screen.getByText('Plan first')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: /AI features/ })).toBeNull();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open' })[1]);
+    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
+    const heading = screen.getByRole('heading', { name: 'Work style 2' });
+    fireEvent.click(within(heading).getByRole('button', { name: 'Work style' }));
     expect(await screen.findByRole('button', { name: 'Edit all Rules' })).toBeTruthy();
     expect(screen.queryByText('Release notes are concise')).toBeNull();
   });
@@ -548,7 +550,7 @@ describe('Playbooks: editing one section', () => {
   const open = async () => {
     responses['/api/playbooks'] = [pb];
     render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Release/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Release \d/ }));
   };
   const saved = () => calls.find((c) => c.method === 'PUT')?.body as { rules: { id?: string; text: string; scope: string }[] } | undefined;
 
@@ -573,7 +575,7 @@ describe('Playbooks: editing one section', () => {
   it("keeps a rule's path patterns when saving, and shows them on its chip", async () => {
     responses['/api/playbooks'] = [{ ...pb, rules: [{ ...r('r1', 'rule', 'Notes are concise'), paths: ['docs/**'] }] }];
     render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Release/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Release \d/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit all Rules' }));
     const group = screen.getByRole('group', { name: 'Editing Rules' });
     expect(within(group).getByRole('button', { name: /Applies to/ }).textContent).toContain('docs/**');

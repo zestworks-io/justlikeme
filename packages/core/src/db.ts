@@ -38,10 +38,12 @@ const SCHEMA = `
 
 /**
  * Columns added since the schema was set (no data changes, so no version bump): added when missing on every open.
- * candidates.paths / rules_meta.paths: a rule's path limits (JSON); evidence.files: files the agent edited near a prompt (JSON).
+ * candidates.paths / rules_meta.paths: a rule's path limits (JSON); evidence.files: files the agent edited near a prompt (JSON);
+ * candidates.imported: the file a suggestion was imported from.
  */
 const COLUMNS: [table: string, column: string, type: string][] = [
   ['candidates', 'paths', 'TEXT'],
+  ['candidates', 'imported', 'TEXT'],
   ['rules_meta', 'paths', 'TEXT'],
   ['evidence', 'files', 'TEXT'],
   // sessions.title: Claude Code's name for the session; files.resume: where an append-only file's next read starts (JSON).

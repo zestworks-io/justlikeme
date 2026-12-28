@@ -122,12 +122,16 @@ jlm config             设置：选择一项来修改（或 config list、get <�
 jlm apply --dry-run    显示将要写给 agent 的内容
 jlm apply              写入（会打印一个 id，供 `jlm undo <id>` 使用）
 jlm undo <id>          撤销一次应用
+jlm export [playbook]  把 playbook 存为文件，送给别人或带到另一台电脑
+jlm import <file>      把导出的 playbook 中的规则放进收件箱，由你决定是否接受
 jlm upgrade            将 jlm 及其网页界面升级到最新版本，桌面应用打开时也一并升级（--check 只检查）
 jlm uninstall          移除 JustLikeMe 写入的所有内容，取消登录时打开，删除 ~/.justlikeme
 jlm uninstall --keep-data   同上，但保留 ~/.justlikeme（规则、规则手册、历史记录）
 ```
 
 除 `daemon` 外，每个命令都支持 `--json`（输出机器可读的结果）；所有命令都支持 `-h` / `--help`，显示该命令的用法、选项和按键。不带 id 的 `jlm undo` 会列出最近的应用记录；`jlm uninstall` 在终端中会先询问（`--yes` 跳过；脚本中必须加上）。
+
+应用的「规则手册」页面也能做到：单个手册的 **导出…**、「全部」中的 **导出全部…**，以及可一次选择多个文件的 **导入规则手册**。
 
 当应用或 `jlm daemon` 在运行时，所有会做出更改的 `jlm` 命令都会通过它执行。`jlm uninstall` 需要先退出它。它会移除每次应用记录下的所有区块、规则文件、项目文件、技能链接和忽略条目（以及按当前规则会写入的、属于我们的任何内容），但只在我们的标记仍然存在的地方：你之后已改为自己维护的文件会被列为保留，不会被动。在 macOS 和 Linux 上，它会移除应用的登录项；在 Windows 上，它会告诉你去哪里关闭。然后它会打印移除了什么、保留了什么，应用本身则由你拖到废纸篓。
 

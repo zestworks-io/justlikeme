@@ -12,9 +12,15 @@ export interface DesktopUpdater {
   install: () => Promise<void>;
 }
 
+/**
+ * Saves files in a folder the user chooses (desktop main.rs save_files). `exists`: nothing was saved, as those files are
+ * there already; called again with them as `replace`, it saves in that folder.
+ */
+export type SaveFiles = (files: { name: string; text: string }[], replace?: string[]) => Promise<{ status: 'saved' | 'cancelled' } | { status: 'exists'; folder: string; files: string[] }>;
+
 declare global {
   interface Window {
-    __JLM__?: { port: number; token: string; desktop?: boolean; setAutostart?: (on: boolean) => Promise<void>; getAutostart?: () => Promise<boolean>; notify?: (title: string, body: string) => Promise<void>; update?: DesktopUpdater };
+    __JLM__?: { port: number; token: string; desktop?: boolean; setAutostart?: (on: boolean) => Promise<void>; getAutostart?: () => Promise<boolean>; notify?: (title: string, body: string) => Promise<void>; saveFile?: (name: string, text: string) => Promise<boolean>; saveFiles?: SaveFiles; update?: DesktopUpdater };
   }
 }
 

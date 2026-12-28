@@ -15,6 +15,8 @@ export const COMMANDS = {
   // The rule's words may come unquoted: every argument is part of them.
   add: { options: ['playbook', 'type', 'here', 'json'], values: ['playbook', 'type'], args: Infinity },
   config: { options: ['json'], args: 3 },
+  export: { options: ['out', 'force', 'json'], values: ['out'], args: Infinity },
+  import: { options: ['into', 'dry-run', 'json'], values: ['into'], args: Infinity },
   apply: { options: ['dry-run', 'json'], args: 0 },
   undo: { options: ['json'], args: 1 },
   upgrade: { options: ['check', 'json'], args: 0 },

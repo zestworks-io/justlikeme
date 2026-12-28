@@ -115,6 +115,11 @@ export interface Candidate {
   combines?: string[];
   /** Only when working on files matching these patterns (project-relative globs); absent: no limit. */
   paths?: string[];
+  /**
+   * The file it was imported from (playbooks/transfer.ts). It is someone's rule, not something the developer said: it has
+   * no quotes, and learning and "Decide for me" leave it alone until the developer decides.
+   */
+  imported?: string;
 }
 
 export interface Rule {

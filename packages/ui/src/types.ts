@@ -40,6 +40,8 @@ export interface Candidate {
   similar?: { id: string; domain: DomainId; type: RuleType; text: string };
   /** An accepted rule this contradicts: it can only be accepted by replacing that rule or keeping both. */
   conflictsRule?: { id: string; domain: DomainId; type: RuleType; text: string };
+  /** The file it was imported from: someone's rule, with no quotes of yours. */
+  imported?: string;
   /** The one quote shown on its card (the service picks the most pointed); every quote is in the drawer. */
   quote?: string;
   createdAt: string;
@@ -57,7 +59,30 @@ export interface Rule {
   updatedAt: string;
   /** Held back (Playbooks, the Apply page): kept in its playbook, not written for the agents. */
   held?: true;
+  /** The file it was imported from. */
+  imported?: string;
 }
+/** GET /api/playbooks/:id/export (core playbooks/transfer.ts). */
+export interface ExportedPlaybook {
+  fileName: string;
+  markdown: string;
+  count: number;
+  left: { text: string; project: string }[];
+  check: { text: string; why: 'redacted' | 'folder' }[];
+}
+export type SkipWhy = 'have' | 'suggested' | 'rejected' | 'file' | 'project' | 'unreadable';
+/** POST /api/playbooks/import, for each file; `into` null: a new playbook would be made. */
+export interface ImportResult {
+  title: string;
+  covers: string;
+  when: string;
+  into: { id: DomainId; title: string } | null;
+  add: { type: RuleType; scope: string; paths?: string[]; text: string }[];
+  skipped: { text: string; why: SkipWhy; project?: string }[];
+  ids: string[];
+}
+/** The same call with `dryRun`: a file that can't be imported says why. */
+export type CheckedFile = ImportResult | { error: string };
 /** Rule health (core health.ts): an applied rule the user keeps saying again, and a scoped rule gone stale. */
 export interface NotFollowed {
   ruleId: string;

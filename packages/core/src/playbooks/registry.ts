@@ -136,8 +136,8 @@ export function playbookDef(db: Db, id: string): PlaybookDef {
  */
 function newId(db: Db, title: string): string {
   const base = title.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
-  // `starting` is a route of its own (server.ts).
-  const taken = new Set<string>([...BUILTIN_DOMAINS, 'starting', ...stored(db).map((r) => r.id)]);
+  // `starting` and `import` are routes of their own (server.ts).
+  const taken = new Set<string>([...BUILTIN_DOMAINS, 'starting', 'import', ...stored(db).map((r) => r.id)]);
   const root = base || `playbook-${randomUUID().slice(0, 6)}`;
   let id = root;
   for (let n = 2; taken.has(id); n++) id = `${root}-${n}`;

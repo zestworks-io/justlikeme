@@ -10,7 +10,7 @@ import { getSetting, setSetting, tx, type Db } from './db.js';
 import { batches, clip, fullRunSize, LEARNED_KINDS, learnCounts, sampleBatch } from './distill/batch.js';
 import { combineAgain, combiningTemplate, dedupe } from './distill/dedupe.js';
 import { compareAgain, compareRules, comparingTemplate, keepApart, mergedScope, overlaps, settleMerge, type Overlaps } from './distill/overlaps.js';
-import { expireCandidates, extract, isWaiting, knownProjects, listCandidates, pruneCandidates, readAnswer, rejectedTexts, settleFailures, type FailedBatch, type StoredCandidate } from './distill/extract.js';
+import { expireCandidates, extract, isWaiting, knownProjects, learnedPending, listCandidates, pruneCandidates, readAnswer, rejectedTexts, settleFailures, type FailedBatch, type StoredCandidate } from './distill/extract.js';
 import { buildExtractionPrompt, CANDIDATES_SCHEMA, readingTemplate, type KnownRule } from './distill/prompt.js';
 import { describePrompts, sayWith, withDraft, type PromptView } from './distill/prompts.js';
 import { learnedNow, learnedSince, snapshot, type Clash, type Learned, type LearnedNow } from './distill/learned.js';
@@ -34,6 +34,7 @@ import { FALLBACK, PROJECT_FIT, addPlaybook, deletable, dropPlaybook, isPlaybook
 import { playbooksAgain, playbooksTemplate, saveSuggestions, suggestPlaybooks, suggestions } from './distill/suggest.js';
 import * as health from './health.js';
 import type { PlaybookStore } from './playbooks/store.js';
+import { checkPlaybooks, exportPlaybook, importPlaybook, importPlaybooks, type CheckedFile, type ExportedPlaybook, type ImportFile, type ImportResult } from './playbooks/transfer.js';
 import { detectGh, detectLocalAgents, type AgentStatus, type AgentStatuses } from './runner/detect.js';
 import { pathReady } from './shellpath.js';
 import { READ_MODEL, runAgent, type RunError } from './runner/run.js';
@@ -464,7 +465,7 @@ export class Core extends EventEmitter {
     // What was learned so far, read as each batch starts: a later batch cites what an earlier one found.
     const known = (): KnownRule[] => [
       ...this.store.list().map((r) => ({ id: r.id, text: r.text, kind: 'rule' as const })),
-      ...listCandidates(this.db, 'pending').filter((c) => !c.promotionOf && !c.relatedTo).map((c) => ({ id: c.id, text: c.text, kind: 'suggestion' as const })),
+      ...learnedPending(this.db).map((c) => ({ id: c.id, text: c.text, kind: 'suggestion' as const })),
     ];
     if (bs.length) this.emit('event', { type: 'distill-progress', ...progress });
     // Two batches at a time. A batch that fails (after extract's retry) is skipped and settled after the run
@@ -664,8 +665,8 @@ export class Core extends EventEmitter {
   }
 
   /**
-   * Rebuild from scratch: forget the pending suggestions and relearn the history in range. Accepted rules and the
-   * suggestions you rejected are kept (a relearned restatement of either is attached or suppressed as usual). Starts
+   * Rebuild from scratch: forget the pending suggestions and relearn the history in range. Accepted rules, imported
+   * suggestions and the ones you rejected are kept (a relearned restatement of either is attached or suppressed as usual). Starts
    * the learning job, which reports what it used.
    */
   async rebuildLearning(): Promise<{ ok: true; run: RunRecord } | { ok: false; reason: string }> {
@@ -674,7 +675,7 @@ export class Core extends EventEmitter {
     const blocked = this.scheduler.blocked('learn');
     if (blocked) return { ok: false, reason: blocked };
     tx(this.db, () => {
-      this.db.prepare("DELETE FROM candidates WHERE status IN ('pending', 'expired', 'dismissed')").run();
+      this.db.prepare("DELETE FROM candidates WHERE status IN ('pending', 'expired', 'dismissed') AND imported IS NULL").run();
       this.db.prepare(`UPDATE evidence SET distilled_at = NULL WHERE kind IN ${LEARNED_KINDS}`).run();
       // The merge passes remember which suggestions they already looked at, and learning which messages failed (the
       // ones set aside are unmarked above and tried again); start them fresh too.
@@ -759,7 +760,8 @@ export class Core extends EventEmitter {
    * Suggestions that restate an accepted rule (`similar`, the Inbox's "Already covered") are attached to it: the rule
    * keeps its wording and gains their quotes, so they never wait for a decision. One in a contradiction is left for
    * the developer, as is one inside a combined rule (it goes with that rule), and one the rule does not reach as far
-   * as it would (a suggestion for every project restating a rule for one: attaching would lose that wider intent).
+   * as it would (a suggestion for every project restating a rule for one: attaching would lose that wider intent). An
+   * imported one has no quotes to add, so the developer sees it.
    * Returns how many were attached.
    */
   attachCovered(): number {
@@ -772,7 +774,7 @@ export class Core extends EventEmitter {
       !!r && (r.scope === 'global' || r.scope === x.scope) && (!r.paths?.length || JSON.stringify([...r.paths].sort()) === JSON.stringify([...(x.paths ?? [])].sort()));
     let n = 0;
     for (const x of c.pending) {
-      if (folded.has(x.id) || paired.has(x.id) || x.conflictsRule || !x.similar) continue;
+      if (folded.has(x.id) || paired.has(x.id) || x.conflictsRule || !x.similar || x.imported) continue;
       if (!reaches(rules.get(x.similar.id), x)) continue;
       try {
         this.review(x.id, { kind: 'attach', ruleId: x.similar.id });
@@ -942,12 +944,14 @@ export class Core extends EventEmitter {
     const synced = this.store.syncFromDisk();
     if (synced.added + synced.changed + synced.removed) this.changed(); // edited by hand
     const held = health.held(this.db);
+    // An accepted suggestion keeps its id as a rule: where an imported one came from shows on it.
+    const imported = new Map(listCandidates(this.db, 'accepted').flatMap((c) => (c.imported ? [[c.id, c.imported] as const] : [])));
     return playbookDefs(this.db).map((p) => ({
       ...p,
       domain: p.id,
       markdown: existsSync(this.store.file(p.id)) ? readFileSync(this.store.file(p.id), 'utf8') : '',
       // A held rule is marked, so Playbooks can show it is not sent.
-      rules: this.store.list(p.id).map((r) => (held.has(r.id) ? { ...r, held: true as const } : r)),
+      rules: this.store.list(p.id).map((r) => ({ ...r, ...(held.has(r.id) ? { held: true as const } : {}), ...(imported.has(r.id) ? { imported: imported.get(r.id) } : {}) })),
     }));
   }
 
@@ -994,6 +998,59 @@ export class Core extends EventEmitter {
     this.emit('event', { type: 'playbooks' });
     this.emit('event', { type: 'candidates' });
     return { movedTo: moveTo };
+  }
+
+  /** A playbook as one readable file to give away or take to another computer (playbooks/transfer.ts). */
+  async exportPlaybook(id: DomainId): Promise<ExportedPlaybook> {
+    await needFolders(knownProjects(this.db)); // project rules are named by their repo's GitHub name
+    this.store.syncFromDisk(); // edited by hand since
+    return exportPlaybook(playbookDef(this.db, id), this.store.list(id));
+  }
+
+  /** Every playbook with rules, each as its own file. */
+  async exportPlaybooks(): Promise<(ExportedPlaybook & { id: DomainId })[]> {
+    await needFolders(knownProjects(this.db));
+    this.store.syncFromDisk();
+    return playbookDefs(this.db).flatMap((p) => {
+      const rules = this.store.list(p.id);
+      return rules.length ? [{ id: p.id, ...exportPlaybook(p, rules) }] : [];
+    });
+  }
+
+  /** Puts an exported playbook's rules in the Inbox as suggestions; none is a rule before the developer accepts it. */
+  async importPlaybook(text: string, o: { fileName?: string; into?: DomainId; dryRun?: boolean } = {}): Promise<ImportResult> {
+    const r = importPlaybook(this.db, text, { ...o, ...(await this.importState()) });
+    this.imported([r]);
+    return r;
+  }
+
+  /** Several files together (the page): `dryRun` checks each on its own, otherwise all are imported or none. */
+  async importPlaybooks(files: readonly ImportFile[], dryRun: boolean): Promise<CheckedFile[]> {
+    const state = await this.importState();
+    if (dryRun) return checkPlaybooks(this.db, files, state);
+    const r = importPlaybooks(this.db, files, state);
+    this.imported(r);
+    return r;
+  }
+
+  /** What an import compares a file with. */
+  private async importState() {
+    await needFolders(knownProjects(this.db));
+    this.store.syncFromDisk();
+    return {
+      rules: this.store.list(),
+      repos: this.repos(),
+      // One waiting for more quotes is not in the Inbox yet: the same rule in a file is worth asking about.
+      waiting: new Set(this.candidates().waiting.map((c) => c.id)),
+      now: this.clock(),
+    };
+  }
+
+  private imported(results: readonly ImportResult[]): void {
+    if (!results.some((r) => r.ids.length)) return;
+    this.changed();
+    this.emit('event', { type: 'playbooks' });
+    this.emit('event', { type: 'candidates' });
   }
 
   /**
@@ -1695,7 +1752,7 @@ export class Core extends EventEmitter {
    * "Decide for me" (config `review: 'auto'`), for someone who does not want to review: accepts every suggestion
    * ready for review (promotions first), merges the ones an accepted rule already covers into it, creates the
    * suggested playbooks, takes the firmer wording for rules that are not followed, then applies. Left for the user:
-   * contradictions (judgment calls; flipping a rule silently can do harm) and stale rules (removing is theirs to do).
+   * contradictions (judgment calls; flipping a rule silently can do harm), imported rules (not the user's own words) and stale rules (removing is theirs to do).
    * Recorded as an `auto-review` run listing what it did; every rule can be deleted and every apply undone.
    * `now`: once, from the Inbox's "Decide for me" button, whatever the setting.
    */
@@ -1746,7 +1803,7 @@ export class Core extends EventEmitter {
         const folded = foldedUnderCombined([...c.pending, ...c.waiting]);
         const paired = new Set(c.conflicts.flat());
         const queue = c.pending
-          .filter((x) => !tried.has(x.id) && !folded.has(x.id) && !paired.has(x.id) && !x.conflictsRule)
+          .filter((x) => !tried.has(x.id) && !folded.has(x.id) && !paired.has(x.id) && !x.conflictsRule && !x.imported)
           .sort((a, b) => Number(!!b.promotionOf) - Number(!!a.promotionOf));
         const acceptedNow: Rule[] = [];
         for (const next of queue) {

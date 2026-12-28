@@ -89,7 +89,15 @@ of redacted messages and suggestions (`jlm.db`), your settings, your playbooks, 
 and run logs. Activity (runs and their logs) older than 90 days is deleted (Settings → Learning → Clear Activity after;
 this month's is always kept). See [ARCHITECTURE.md](ARCHITECTURE.md#where-data-lives). Delete the folder to remove all of it.
 
+## Exported playbooks
+
+An exported playbook is a file you save and pass on yourself; JustLikeMe uploads nothing. It holds the texts of the
+rules in it (redacted again), where they apply, the GitHub `owner/repo` names of their projects, and the playbook's
+name and descriptions. It never holds your quotes. Redaction can miss things, so read the file before you give it
+away. Importing reads only the file you choose. Once you accept or reject an imported rule, its text is part of learning
+calls like any other rule's.
+
 ## What it writes outside that folder
 
-Only what you apply: a marked section in your agents' global rules files, project rule files kept out of git, and
+Only what you export, where you save it, and what you apply: a marked section in your agents' global rules files, project rule files kept out of git, and
 skill links. You see the diff first, and every apply can be undone.

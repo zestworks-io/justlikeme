@@ -351,12 +351,27 @@ html:has(.scrim) { overflow: hidden; }
 .domains button:hover:not(:disabled) { opacity: 1; background: var(--hover); color: var(--ink); }
 .domains button.on { background: var(--hover); color: var(--ink); }
 .playbook .section-head:first-child { margin-top: 0; }
+/* In a narrow window the buttons go under the name together, not split over two rows beside it. */
+.playbook .section-head { flex-wrap: wrap; }
 .playbook .section-head h2 .pill { font-size: var(--fs-xs); font-weight: 500; cursor: help; }
 .playbook > .confirm { margin: 0 0 1.25rem; }
 .pb-about { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1rem; margin: 0 0 1.25rem; font-size: var(--fs-sm); }
 .pb-about dt { color: var(--ink-3); }
 .pb-about dd { margin: 0; color: var(--ink-2); }
 @media (max-width: 640px) { .pb-about { grid-template-columns: 1fr; } .pb-about dd { margin-bottom: 0.4rem; } }
+/* Playbooks exported or imported as files (PlaybookTransfer). */
+.rule-controls > .faint { font-size: var(--fs-sm); }
+.transfer-note { font-size: var(--fs-sm); color: var(--ink-2); margin-top: 0.6rem; }
+.transfer-note ul { margin: 0.25rem 0 0; padding-left: 1.1rem; overflow-wrap: anywhere; }
+.transfer-note .transfer-book { margin-top: 0.4rem; font-weight: 500; color: var(--ink); }
+.transfer-files .pasted + .pasted { margin-top: 0.35rem; }
+.confirm .transfer-there { margin-top: 0.75rem; overflow-wrap: anywhere; }
+.transfer-file { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.transfer-file h3 { margin: 0 0 0.5rem; overflow-wrap: anywhere; }
+.transfer-file .transfer-into { margin-top: 0.5rem; }
+.transfer-into { max-width: 20rem; margin-top: 1rem; }
+.playbook > .pasted { margin: 1rem 0; }
+.transfer-skipped { margin: 0; padding: 0.55rem 0.75rem 0.7rem 1.75rem; border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .rule-group { margin: 1.25rem 0 0.5rem; font-size: var(--fs-sm); font-weight: 500; color: var(--ink-2); display: flex; align-items: center; gap: 0.5rem; }
 /* A section of one playbook: its name, with "Edit as text" for just that section. */
 .rule-group-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin: 1.25rem 0 0.5rem; }
@@ -759,7 +774,9 @@ button.trait.on .trait-n { color: inherit; opacity: 0.7; }
 @media (prefers-reduced-motion: no-preference) { .scope-panel { animation: pop 0.12s ease-out; } }
 @keyframes pop { from { opacity: 0; transform: translateY(-3px); } }
 .playbook .all-area + .all-area { margin-top: 2.25rem; padding-top: 0.25rem; border-top: 1px solid var(--line); }
-.playbook .all-area:first-child .section-head { margin-top: 0; }
+/* The playbook's name opens it: a heading at rest, underlined when pointed at or focused. */
+.all-area h2 button.link { font: inherit; letter-spacing: inherit; white-space: normal; text-align: left; text-decoration-color: transparent; }
+.all-area h2 button.link:is(:hover, :focus-visible) { text-decoration-color: currentColor; background-image: none; }
 /* Activity: past runs as a timeline by day (shares .timeline with Sessions). */
 .activity-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; margin-bottom: 0.6rem; }
 .activity-head .runs-title { margin: 0; }

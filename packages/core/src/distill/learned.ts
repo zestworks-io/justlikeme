@@ -61,8 +61,8 @@ export function learnedSince(before: Snapshot, db: Db, rules: readonly Rule[], c
   const gained = (r: { id: string; evidenceIds: string[] }) => r.evidenceIds.length > (before.quotes.get(r.id) ?? Infinity);
   const out: Learned = { new: [], more: rules.filter(gained).map(copy) };
   // A suggestion folded under a combined rule shows as that rule; "use everywhere?" (promotionOf) says nothing new.
-  // One decided while the run went on was still learned by it, unless it was turned down.
-  for (const c of listCandidates(db).filter((x) => !x.relatedTo && !x.promotionOf)) {
+  // One decided while the run went on was still learned by it, unless it was turned down; one imported was not learned.
+  for (const c of listCandidates(db).filter((x) => !x.relatedTo && !x.promotionOf && !x.imported)) {
     if (before.quotes.has(c.id)) {
       if (c.status === 'pending' && gained(c)) out.more.push(copy(c));
       continue;

@@ -23,34 +23,46 @@ export interface ParsedPlaybook {
   preamble?: string;
   /** Non-rule text the user wrote inside a known section (intro lines, code blocks, …), kept verbatim. */
   notes?: Partial<Record<RuleType, string>>;
+  /** Texts of rules whose scope or path limits could not be read: kept without them here, refused by an import (transfer.ts). */
+  unclear?: string[];
 }
 
+/** Longest rule text, in characters. */
+export const RULE_MAX = 4000;
+
 // `paths=` takes everything up to the end, so a hand-edited pattern with a space never leaks into the scope.
-const ID_COMMENT = /\s*<!-- jlm:(\S+) scope=(.+?)(?: paths=(.*?))? -->\s*$/;
+// An exported file (transfer.ts) has the same comment without the id: `<!-- jlm scope=global -->`.
+const ID_COMMENT = /\s*<!-- jlm(?::(\S+))? scope=(.+?)(?: paths=(.*?))? -->\s*$/;
 const ITEM = /^(?:[-*]|\d+\.)\s+(.*)$/;
 
-export function parsePlaybook(md: string): ParsedPlaybook {
-  const lines = md.replace(/\r\n?/g, '\n').split('\n');
-  let i = 0;
-  let domain: DomainId = 'workstyle';
-  let title = '';
-  // Frontmatter only counts when it is closed; otherwise the lines are treated as ordinary text.
+/** The `key: value` lines at the top of a playbook file, and the line the rest starts at. Only counts when it is closed; otherwise the lines are ordinary text. */
+function frontmatterOf(lines: readonly string[]): { fields: Record<string, string>; end: number } {
   const close = lines[0]?.trim() === '---' ? lines.findIndex((l, k) => k > 0 && l.trim() === '---') : -1;
-  if (close > 0) {
-    for (let k = 1; k < close; k++) {
-      const m = lines[k].match(/^domain:\s*(.+)$/);
-      if (m && ID_RE.test(m[1].trim())) domain = m[1].trim();
-      const t = lines[k].match(/^title:\s*(.+)$/);
-      if (t) title = t[1].trim();
-    }
-    i = close + 1;
+  const fields: Record<string, string> = {};
+  for (let k = 1; k < close; k++) {
+    const m = lines[k].match(/^([a-z-]+):\s*(.+)$/);
+    if (m) fields[m[1]] = m[2].trim();
   }
+  return { fields, end: close > 0 ? close + 1 : 0 };
+}
+
+const linesOf = (md: string) => md.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+export const frontmatter = (md: string): Record<string, string> => frontmatterOf(linesOf(md)).fields;
+
+export function parsePlaybook(md: string): ParsedPlaybook {
+  const lines = linesOf(md);
+  const { fields, end } = frontmatterOf(lines);
+  let i = end;
+  const domain: DomainId = ID_RE.test(fields.domain ?? '') ? fields.domain : 'workstyle';
+  const title = fields.title ?? '';
   const rules: ParsedRule[] = [];
+  const unclear: string[] = [];
   const passthrough: string[] = [];
   const preamble: string[] = [];
   const notes: Partial<Record<RuleType, string[]>> = {};
   let section: RuleType | 'unknown' | null = null;
   let current: ParsedRule | null = null;
+  let currentUnclear = false;
   let blankPending = false;
   let inFence = false;
   /** Inside a code fence that is part of the current rule's text (an indented ``` continuation line). */
@@ -58,8 +70,12 @@ export function parsePlaybook(md: string): ParsedPlaybook {
   /** Width of the current item's marker plus its space: the indent renderPlaybook gives continuation lines. */
   let indent = 2;
   const flush = () => {
-    if (current && current.text.trim()) rules.push({ ...current, text: current.text.trim() });
+    if (current && current.text.trim()) {
+      rules.push({ ...current, text: current.text.trim() });
+      if (currentUnclear) unclear.push(current.text.trim());
+    }
     current = null;
+    currentUnclear = false;
     blankPending = false;
     inRuleFence = false;
   };
@@ -115,11 +131,13 @@ export function parsePlaybook(md: string): ParsedPlaybook {
       let paths: string[] | undefined;
       const c = text.match(ID_COMMENT);
       if (c) {
-        id = c[1];
+        id = c[1] ?? '';
         if (SCOPE_RE.test(c[2].trim())) scope = c[2].trim() as Scope;
+        else currentUnclear = true;
         // A pattern that is not valid (hand-edited) is read as no limit: the rule is kept.
         const ps = c[3]?.split(',');
         if (validPaths(ps)) paths = normalizePaths(ps);
+        else if (ps) currentUnclear = true;
         text = text.replace(ID_COMMENT, '');
       }
       current = { id, domain, type: section, scope, text, updatedAt: '', ...(paths ? { paths } : {}) };
@@ -141,29 +159,30 @@ export function parsePlaybook(md: string): ParsedPlaybook {
   flush();
   const trimmedNotes: Partial<Record<RuleType, string>> = {};
   for (const [t, ls] of Object.entries(notes)) if (ls?.join('\n').trim()) trimmedNotes[t as RuleType] = ls.join('\n').trim();
-  return { domain, title: title || undefined, rules, passthrough: passthrough.join('\n').trim(), preamble: preamble.join('\n').trim(), notes: trimmedNotes };
+  return { domain, title: title || undefined, rules, passthrough: passthrough.join('\n').trim(), preamble: preamble.join('\n').trim(), notes: trimmedNotes, ...(unclear.length ? { unclear } : {}) };
 }
 
+/** `exported`: more frontmatter lines, for a file to give away (transfer.ts); its rules carry no ids. */
 export function renderPlaybook(
   domain: DomainId,
   title: string,
   rules: Rule[] | ParsedRule[],
   passthrough = '',
-  extra: { preamble?: string; notes?: Partial<Record<RuleType, string>> } = {},
+  extra: { preamble?: string; notes?: Partial<Record<RuleType, string>>; exported?: string[] } = {},
 ): string {
-  const out: string[] = ['---', `domain: ${domain}`, `title: ${title}`, '---', '', `# ${title}`, ''];
+  const out: string[] = ['---', `domain: ${domain}`, `title: ${title}`, ...(extra.exported ?? []), '---', '', `# ${title}`, ''];
   if (extra.preamble?.trim()) out.push(extra.preamble.trim(), '');
   for (const [type, heading] of SECTIONS) {
     out.push(`## ${heading}`, '');
     if (extra.notes?.[type]?.trim()) out.push(extra.notes[type]!.trim(), '');
     const items = rules.filter((r) => r.type === type);
     items.forEach((r, idx) => {
-      if (!r.id) throw new Error(`cannot render a rule without an id: "${r.text.slice(0, 40)}"`);
+      if (!r.id && !extra.exported) throw new Error(`cannot render a rule without an id: "${r.text.slice(0, 40)}"`);
       const [first, ...rest] = r.text.split('\n');
       const marker = type === 'procedure' ? `${idx + 1}.` : '-';
       const indent = ' '.repeat(marker.length + 1);
       const paths = normalizePaths(r.paths);
-      out.push(`${marker} ${first} <!-- jlm:${r.id} scope=${r.scope}${paths ? ` paths=${paths.join(',')}` : ''} -->`);
+      out.push(`${marker} ${first} <!-- jlm${extra.exported ? '' : `:${r.id}`} scope=${r.scope}${paths ? ` paths=${paths.join(',')}` : ''} -->`);
       for (const l of rest) out.push(l ? indent + l : '');
     });
     if (items.length) out.push('');

@@ -119,13 +119,13 @@ export async function browseRules(svc: Service, io: Prompt, cwd?: string): Promi
 const TYPE_WORDS: Record<string, RuleType> = { rule: 'rule', procedure: 'procedure', setup: 'environment', environment: 'environment', redline: 'redline', 'red-line': 'redline' };
 
 /** The playbook a word names: its id, its title, or the start of either. */
-function findPlaybook(books: readonly { id: string; title: string }[], word: string): { id: string; title: string } {
+export function findPlaybook(books: readonly { id: string; title: string }[], word: string): { id: string; title: string } {
   const w = word.toLowerCase();
   const exact = books.find((b) => b.id === w || b.title.toLowerCase() === w);
   if (exact) return exact;
   const hits = books.filter((b) => b.id.startsWith(w) || b.title.toLowerCase().startsWith(w));
   if (hits.length === 1) return hits[0];
-  throw new UsageError(`${hits.length ? `--playbook ${word} fits more than one` : `no playbook is called ${word}`}: ${playbookList(books)}`);
+  throw new UsageError(`${hits.length ? `${word} fits more than one playbook` : `no playbook is called ${word}`}: ${playbookList(books)}`);
 }
 const playbookList = (books: readonly { id: string; title: string }[]) => books.map((b) => `${b.id} (${b.title})`).join(', ');
 

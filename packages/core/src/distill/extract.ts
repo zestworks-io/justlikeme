@@ -425,6 +425,7 @@ interface CandidateRow {
   promotion_of: string | null;
   created_at: string;
   paths?: string | null;
+  imported?: string | null;
 }
 
 export interface StoredCandidate extends Candidate {
@@ -448,6 +449,7 @@ export function rowToCandidate(r: CandidateRow): StoredCandidate {
   if (r.similar_to) c.similarTo = r.similar_to;
   if (r.not_similar) c.notSimilar = JSON.parse(r.not_similar);
   if (r.paths) c.paths = JSON.parse(r.paths);
+  if (r.imported) c.imported = r.imported;
   return c;
 }
 
@@ -463,7 +465,8 @@ export function rejectedTexts(db: Db): string[] {
 /**
  * Suggestions left undecided `days` days with nothing said about them since leave the Inbox (status `expired`), with
  * what is folded under them. "Since" counts from the newer of when it was suggested and its newest quote, so a
- * rebuild that relearns old history does not expire what it just found. Unlike a rejection, an expired suggestion
+ * rebuild that relearns old history does not expire what it just found. An imported one stays: it was put there on
+ * purpose, and nothing would suggest it again. Unlike a rejection, an expired suggestion
  * blocks nothing: if the habit comes up again it is suggested afresh. Returns how many top-level suggestions left.
  */
 export function expireCandidates(db: Db, days: number, now: Date): number {
@@ -473,6 +476,7 @@ export function expireCandidates(db: Db, days: number, now: Date): number {
   const ids = new Set(all.map((c) => c.id));
   const newest = db.prepare(`SELECT MAX(ts) AS ts FROM evidence WHERE id IN (SELECT value FROM json_each(?))`);
   const old = all.filter((c) => {
+    if (c.imported) return false;
     // Members are decided with what they are folded under.
     if (c.relatedTo && c.relatedTo !== c.id && ids.has(c.relatedTo)) return false;
     if (c.createdAt >= cutoff) return false;
@@ -495,10 +499,10 @@ export const MIN_QUOTES = 4;
 /**
  * A pending candidate held back from review: it rests on fewer than MIN_QUOTES quotes, which is too little to tell a
  * standard from a passing remark. It is not lost; when a later scan merges more evidence into it, it comes back on its
- * own. Promotions and red lines (one warning about irreversible harm is enough) always show.
+ * own. Promotions, imported rules and red lines (one warning about irreversible harm is enough) always show.
  */
-export const isWaiting = (c: Pick<StoredCandidate, 'evidenceIds' | 'promotionOf' | 'type'>, minQuotes = MIN_QUOTES): boolean =>
-  !c.promotionOf && c.type !== 'redline' && c.evidenceIds.length < minQuotes;
+export const isWaiting = (c: Pick<StoredCandidate, 'evidenceIds' | 'promotionOf' | 'type' | 'imported'>, minQuotes = MIN_QUOTES): boolean =>
+  !c.promotionOf && !c.imported && c.type !== 'redline' && c.evidenceIds.length < minQuotes;
 
 export function listCandidates(db: Db, status?: Candidate['status']): StoredCandidate[] {
   const rows = status
@@ -506,3 +510,6 @@ export function listCandidates(db: Db, status?: Candidate['status']): StoredCand
     : db.prepare('SELECT * FROM candidates ORDER BY created_at, rowid').all();
   return (rows as unknown as CandidateRow[]).map(rowToCandidate);
 }
+
+/** The suggestions learning works on: not promotions, not what is folded under a combined rule, and nothing imported. */
+export const learnedPending = (db: Db): StoredCandidate[] => listCandidates(db, 'pending').filter((c) => !c.promotionOf && !c.relatedTo && !c.imported);

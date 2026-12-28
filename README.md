@@ -122,12 +122,16 @@ jlm config             Your settings: choose one to change it (or config list, g
 jlm apply --dry-run    Show what would be written to your agents
 jlm apply              Write it (prints an id for `jlm undo <id>`)
 jlm undo <id>          Revert an apply
+jlm export [playbook]  Save playbooks as files to give away or take to another computer
+jlm import <file>      Put an exported playbook's rules in your Inbox, to accept or not
 jlm upgrade            Upgrade jlm and its web UI, and the desktop app if it is open (--check only looks)
 jlm uninstall          Remove everything JustLikeMe wrote, stop it opening at login, delete ~/.justlikeme
 jlm uninstall --keep-data   The same, but keep ~/.justlikeme (rules, playbooks, history)
 ```
 
 Every command but `daemon` takes `--json` for machine-readable output, and all take `-h` / `--help`, which shows that command's forms, options and keys. `jlm undo` without an id lists recent applies, and `jlm uninstall` asks first in a terminal (`--yes` skips that, and scripts need it).
+
+The app does the same on its Playbooks page: **Export…** on a playbook, **Export all…** in All, and **Import playbook**, which takes several files at once.
 
 While the app or `jlm daemon` runs, every `jlm` command that changes something goes through it. `jlm uninstall` needs it quit first. It takes out every block, rule file, project file, skill link and ignore line an apply recorded (and anything of ours the current rules would write), but only where our marker is still there: a file you have since made your own is listed as left behind, not touched. On macOS and Linux it removes the app's login item; on Windows it tells you where to turn that off. Then it prints what it removed and what it left, and the app itself you move to the Trash.
 

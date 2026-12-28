@@ -13,6 +13,8 @@ export interface Suggestion {
   confidence: number;
   evidenceCount: number;
   quote?: string;
+  /** The file it was imported from: it has no quotes. */
+  imported?: string;
   createdAt: string;
   combines?: string[];
   relatedTo?: string;
@@ -107,7 +109,7 @@ const suggestionsOf = (d: Decision): Suggestion[] => (d.kind === 'pair' ? [d.new
 /** One suggestion: what it is and where it applies, its text, and the quote it came from. */
 function card(c: Suggestion, titles: Map<string, string>, indent: string, ids: boolean): string {
   const type = TYPES[c.type] ?? c.type;
-  const facts = dim([titles.get(c.domain) ?? c.domain, scopeWords(c.scope), plural(c.evidenceCount, 'quote')].join(' · '));
+  const facts = dim([titles.get(c.domain) ?? c.domain, scopeWords(c.scope), c.imported ? `imported from ${c.imported}` : plural(c.evidenceCount, 'quote')].join(' · '));
   const lines = [`${indent}${ids ? `${cyan(shortId(c.id))}  ` : ''}${c.type === 'redline' ? red(type) : dim(type)}${dim(' · ')}${facts}`, `${indent}${bold(c.text)}`];
   if (c.quote) lines.push(`${indent}${dim(`“${c.quote.replace(/\s+/g, ' ').trim()}”`)}`);
   return lines.join('\n');

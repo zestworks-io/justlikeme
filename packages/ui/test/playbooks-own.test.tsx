@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import type { SaveFiles } from '../src/api';
 import { Playbooks } from '../src/pages/Playbooks';
 import { Apply } from '../src/pages/Apply';
 import { PlaybookSuggestion } from '../src/components/PlaybookSuggestion';
@@ -51,7 +52,7 @@ describe('Playbooks page: your own playbooks', () => {
   it('a core playbook can be renamed but not deleted', async () => {
     responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('r1', 'workstyle', 'Plan before building')] })];
     render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Work style/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Work style \d/ }));
     // No delete in the header; the Always kept tag says why.
     expect(screen.queryByRole('button', { name: 'Delete…' })).toBeNull();
     expect(screen.getByText('Always kept').getAttribute('title')).toMatch(/Rules from deleted playbooks move here/);
@@ -66,7 +67,7 @@ describe('Playbooks page: your own playbooks', () => {
     setPlaybooks([{ id: 'design', title: 'Design & UX', ownTitle: false }, { id: 'review', title: 'Review & audit', ownTitle: false }, { id: 'workstyle', title: 'Work style', ownTitle: false }]);
     responses['GET /api/playbooks'] = [pb('design', 'Design & UX', { rules: [rule('d1', 'design', 'Keep screens consistent')] }), pb('review', 'Review & audit'), pb('workstyle', 'Work style', { core: true })];
     render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Design & UX/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Design & UX \d/ }));
     expect(screen.getByText('Keep screens consistent')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
     // Asked above the rules, which stay in view.
@@ -82,7 +83,7 @@ describe('Playbooks page: your own playbooks', () => {
   it('shows what the playbook holds and when agents use it, editable from Edit playbook', async () => {
     responses['GET /api/playbooks'] = [pb('design', 'Design & UX', { covers: 'design standards across products', when: 'making design decisions' })];
     render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Design & UX/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Design & UX \d/ }));
     expect(screen.getByText('design standards across products')).toBeTruthy();
     expect(screen.getByText('making design decisions')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit playbook' }));
@@ -96,7 +97,7 @@ describe('Playbooks page: your own playbooks', () => {
   it('a playbook that is gone after a reload falls back to All instead of a blank page', async () => {
     responses['GET /api/playbooks'] = [pb('design', 'Design & UX', { rules: [rule('d1', 'design', 'Keep screens consistent')] }), pb('workstyle', 'Work style', { core: true, rules: [rule('w1', 'workstyle', 'Plan first')] })];
     render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Design & UX/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Design & UX \d/ }));
     responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true, rules: [rule('w1', 'workstyle', 'Plan first')] })];
     // Any save reloads the list; here the rule's own delete.
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -147,7 +148,7 @@ describe('Playbooks page: your own playbooks', () => {
     setPlaybooks([{ id: 'design', title: 'Design & UX', ownTitle: false }, { id: 'workstyle', title: 'Work style', ownTitle: false }]);
     responses['GET /api/playbooks'] = [pb('design', 'Design & UX'), pb('workstyle', 'Work style', { core: true })];
     render(<Playbooks />);
-    fireEvent.click(await screen.findByRole('button', { name: /Design & UX/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Design & UX \d/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete…' }));
     expect(screen.getByLabelText('Move its rules and suggestions to')).toBeTruthy();
   });
@@ -376,5 +377,221 @@ describe('Apply page: undoing an apply', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Undo this apply?' })).getByRole('button', { name: 'Undo' }));
     expect((await screen.findByText(/Undone, except/)).textContent).toMatch(/~\/\.claude\/CLAUDE\.md: a later apply wrote them again/);
+  });
+});
+
+describe('a playbook as a file', () => {
+  const saved = vi.fn(async (_name: string, _text: string) => true);
+  afterEach(() => {
+    delete window.__JLM__;
+    saved.mockClear();
+  });
+  const TEXT = 'jlm-playbook: 1';
+  const pick = (...names: string[]) =>
+    fireEvent.change(screen.getByLabelText('Playbook files'), { target: { files: (names.length ? names : ['release.md']).map((name) => new File([name === 'notes.md' ? 'my notes' : TEXT], name)) } });
+  const found = (o: object = {}) => ({
+    title: 'Release', covers: '', when: '', into: { id: 'release', title: 'Release' }, ids: [], skipped: [{ text: 'Thank users', why: 'have' }, { text: 'Tag by hand', why: 'project', project: 'acme/shop' }],
+    add: [{ type: 'redline', scope: 'global', text: 'Never bump the version' }], ...o,
+  });
+  const posts = () => calls.filter((c) => c.url === '/api/playbooks/import').map((c) => c.body);
+
+  it('export says what is left out and what to check, then saves the file', async () => {
+    window.__JLM__ = { port: 1, token: 't', desktop: true, saveFile: saved } as unknown as typeof window.__JLM__;
+    responses['GET /api/playbooks'] = [pb('release', 'Release', { rules: [rule('r1', 'release', 'Thank users')] })];
+    responses['GET /api/playbooks/release/export'] = {
+      fileName: 'release.md', markdown: '# Release', count: 1, left: [{ text: 'Only here', project: 'private-thing' }], check: [{ text: 'Look in ~/notes', why: 'folder' }],
+    };
+    render(<Playbooks target="release" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Export…' }));
+    const box = screen.getByRole('dialog', { name: 'Export playbook' });
+    expect(await within(box).findByText(/^1 rule in a text file/)).toBeTruthy();
+    expect(within(box).getByText('Only here').textContent).toContain('private-thing');
+    expect(within(box).getByText('Look in ~/notes').textContent).toContain('names a folder on this computer');
+    // Cancelling the save dialog keeps the panel; saving closes it.
+    saved.mockResolvedValueOnce(false);
+    fireEvent.click(within(box).getByRole('button', { name: 'Save file' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledWith('release.md', '# Release'));
+    expect(screen.getByRole('dialog', { name: 'Export playbook' })).toBeTruthy();
+    await waitFor(() => expect((within(box).getByRole('button', { name: 'Save file' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(box).getByRole('button', { name: 'Save file' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export playbook' })).toBeNull());
+  });
+
+  it('a rule deleted while the export is open is not in the file saved', async () => {
+    window.__JLM__ = { port: 1, token: 't', desktop: true, saveFile: saved } as unknown as typeof window.__JLM__;
+    const file = (texts: string[]) => ({ fileName: 'release.md', markdown: texts.join(), count: texts.length, left: [], check: texts.filter((x) => x.includes('~')).map((text) => ({ text, why: 'folder' })) });
+    const keep = rule('r1', 'release', 'Thank users');
+    responses['GET /api/playbooks'] = [pb('release', 'Release', { rules: [keep, rule('r2', 'release', 'Look in ~/notes')] })];
+    responses['GET /api/playbooks/release/export'] = file(['Thank users', 'Look in ~/notes']);
+    render(<Playbooks target="release" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Export…' }));
+    const box = screen.getByRole('dialog', { name: 'Export playbook' });
+    await within(box).findByText('Look in ~/notes');
+    responses['GET /api/playbooks'] = [pb('release', 'Release', { rules: [keep] })];
+    responses['GET /api/playbooks/release/export'] = file(['Thank users']);
+    responses['POST /api/rules/r2/delete'] = { ok: true };
+    const row = screen.getAllByText('Look in ~/notes').map((x) => x.closest('.rule-row')).find(Boolean) as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(row).getAllByRole('button', { name: /^Delete/ }).at(-1)!);
+    await waitFor(() => expect(screen.queryByText('Look in ~/notes')).toBeNull());
+    const save = within(box).getByRole('button', { name: 'Save file' }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(saved).toHaveBeenCalledWith('release.md', 'Thank users'));
+  });
+
+  it('a playbook with no rules has nothing to export', async () => {
+    responses['GET /api/playbooks'] = [pb('release', 'Release')];
+    render(<Playbooks target="release" />);
+    expect((await screen.findByRole('button', { name: 'Export…' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('import shows what would be added and skipped, adds it to the playbook chosen, then opens the Inbox', async () => {
+    setPlaybooks([{ id: 'release', title: 'Release', ownTitle: false }, { id: 'review', title: 'Review & audit', ownTitle: false }]);
+    responses['GET /api/playbooks'] = [pb('release', 'Release'), pb('review', 'Review & audit')];
+    responses['POST /api/playbooks/import'] = [found()];
+    const open = vi.fn();
+    render(<Playbooks onOpenInbox={open} />);
+    await screen.findByRole('button', { name: 'Import playbook' });
+    pick();
+    expect(await screen.findByText('Never bump the version')).toBeTruthy();
+    expect(screen.getByText('Thank users').textContent).toContain('You have it');
+    expect(screen.getByText('Tag by hand').textContent).toContain('acme/shop is not on this computer');
+    expect(posts()).toEqual([{ files: [{ text: TEXT, fileName: 'release.md' }], dryRun: true }]);
+    choose(screen.getByLabelText('Add to'), 'Review & audit');
+    responses['POST /api/playbooks/import'] = [found({ ids: ['i1'] })];
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 to Inbox' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('i1'));
+    expect(posts()[1]).toEqual({ files: [{ text: TEXT, fileName: 'release.md', into: 'review' }] });
+  });
+
+  it('a playbook you do not have is created, with its descriptions shown first', async () => {
+    responses['GET /api/playbooks'] = [pb('workstyle', 'Work style', { core: true })];
+    responses['POST /api/playbooks/import'] = [found({ title: 'Desktop apps', into: null, when: 'building desktop apps' })];
+    render(<Playbooks />);
+    await screen.findByRole('button', { name: 'Import playbook' });
+    pick('desktop-apps.md');
+    expect((await screen.findByLabelText('Add to')).textContent).toBe('New playbook: Desktop apps');
+    expect(screen.getByText('building desktop apps')).toBeTruthy();
+  });
+
+  it('a file with nothing new, or that is no playbook, says so and offers no add', async () => {
+    responses['GET /api/playbooks'] = [pb('release', 'Release')];
+    responses['POST /api/playbooks/import'] = [found({ add: [] })];
+    render(<Playbooks />);
+    await screen.findByRole('button', { name: 'Import playbook' });
+    pick();
+    expect(await screen.findByText('Nothing new for you in release.md.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /to Inbox$/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    responses['POST /api/playbooks/import'] = [{ error: 'not a playbook file' }];
+    pick('notes.md');
+    expect((await screen.findByRole('alert')).textContent).toBe('notes.md: not a playbook file');
+    expect(screen.queryByText(/Nothing becomes a rule/)).toBeNull();
+    // No playbook in the side list is marked as the open one.
+    expect(within(screen.getByRole('navigation', { name: 'Playbooks' })).queryByRole('button', { current: true })).toBeNull();
+  });
+
+  it('several files are shown one by one: a wrong one stops no other, and all new rules are added together', async () => {
+    setPlaybooks([{ id: 'release', title: 'Release', ownTitle: false }, { id: 'review', title: 'Review & audit', ownTitle: false }]);
+    responses['GET /api/playbooks'] = [pb('release', 'Release'), pb('review', 'Review & audit')];
+    responses['POST /api/playbooks/import'] = [
+      found(),
+      { error: 'not a playbook file' },
+      found({ title: 'Desktop apps', into: null, add: [{ type: 'rule', scope: 'global', text: 'Sign builds' }], skipped: [{ text: 'Never bump the version', why: 'file' }] }),
+    ];
+    const open = vi.fn();
+    render(<Playbooks onOpenInbox={open} />);
+    await screen.findByRole('button', { name: 'Import playbook' });
+    pick('release.md', 'notes.md', 'desktop-apps.md');
+    expect(await screen.findByRole('heading', { name: 'Import 3 files' })).toBeTruthy();
+    const part = (name: string) => within(screen.getByRole('region', { name }));
+    expect((await screen.findByRole('alert')).textContent).toBe('not a playbook file');
+    expect(part('notes.md').getByRole('alert')).toBeTruthy();
+    expect(part('desktop-apps.md').getByText('Never bump the version').textContent).toContain('In another of these files');
+    expect(part('desktop-apps.md').getByLabelText('Add to').textContent).toBe('New playbook: Desktop apps');
+    choose(part('release.md').getByLabelText('Add to'), 'Review & audit');
+    // The wrong file's text is not sent.
+    expect(posts()[0]).toEqual({ files: [{ text: TEXT, fileName: 'release.md' }, { text: '', fileName: 'notes.md' }, { text: TEXT, fileName: 'desktop-apps.md' }], dryRun: true });
+    responses['POST /api/playbooks/import'] = [found({ ids: ['i1'] }), found({ ids: ['i2'] })];
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 to Inbox' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('i1'));
+    expect(posts()[1]).toEqual({ files: [{ text: TEXT, fileName: 'release.md', into: 'review' }, { text: TEXT, fileName: 'desktop-apps.md' }] });
+  });
+
+  describe('all of them', () => {
+    const file = (id: string, o: object = {}) => ({ id, fileName: `${id}.md`, markdown: `# ${id}`, count: 1, left: [], check: [], ...o });
+    const files = vi.fn<SaveFiles>(async () => ({ status: 'saved' }));
+    afterEach(() => files.mockReset());
+    const openBox = async () => {
+      responses['GET /api/playbooks'] = [pb('release', 'Release', { rules: [rule('r1', 'release', 'Thank users')] }), pb('review', 'Review & audit', { rules: [rule('r2', 'review', 'Only here')] })];
+      responses['GET /api/playbooks/export'] = [
+        file('release', { check: [{ text: 'Look in ~/notes', why: 'folder' }] }),
+        file('review', { count: 0, left: [{ text: 'Only in one repo', project: 'private-thing' }] }),
+        file('design', { markdown: '# Design é' }),
+      ];
+      render(<Playbooks />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Export all…' }));
+      const box = within(screen.getByRole('dialog', { name: 'Export all playbooks' }));
+      await box.findByText(/^2 rules in 2 files/);
+      return box;
+    };
+    const desktop = () => (window.__JLM__ = { port: 1, token: 't', desktop: true, saveFiles: files } as unknown as typeof window.__JLM__);
+    const sent = [{ name: 'release.md', text: '# release' }, { name: 'design.md', text: '# Design é' }];
+
+    it('shows each playbook\'s notes and files, and asks before it replaces a file', async () => {
+      desktop();
+      const box = await openBox();
+      expect(box.getByText('Release').nextElementSibling?.textContent).toContain('Look in ~/notes');
+      expect(box.getByText('Review & audit').nextElementSibling?.textContent).toContain('private-thing');
+      expect(box.getByText('design.md').closest('details')!.textContent).toContain('# Design é');
+      expect(box.queryByText('review.md')).toBeNull(); // nothing in it to save
+      // Cancelling the folder picker keeps the box.
+      files.mockResolvedValueOnce({ status: 'cancelled' });
+      fireEvent.click(box.getByRole('button', { name: 'Save files…' }));
+      await waitFor(() => expect(files).toHaveBeenLastCalledWith(sent, undefined));
+      files.mockResolvedValueOnce({ status: 'exists', folder: 'Rules', files: ['release.md'] });
+      await waitFor(() => expect((box.getByRole('button', { name: 'Save files…' }) as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(box.getByRole('button', { name: 'Save files…' }));
+      expect(await box.findByText('Nothing was saved yet. Already in Rules: release.md')).toBeTruthy();
+      expect(box.getByRole('button', { name: 'Choose another folder' })).toBeTruthy();
+      files.mockResolvedValueOnce({ status: 'saved' });
+      await waitFor(() => expect((box.getByRole('button', { name: 'Replace 1 file' }) as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(box.getByRole('button', { name: 'Replace 1 file' }));
+      await waitFor(() => expect(files).toHaveBeenLastCalledWith(sent, ['release.md']));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export all playbooks' })).toBeNull());
+    });
+
+    it('never saves files other than the ones shown', async () => {
+      desktop();
+      const box = await openBox();
+      // Edited in another window since: shown again first, then saved.
+      responses['GET /api/playbooks/export'] = [file('release', { markdown: '# newer' })];
+      files.mockResolvedValue({ status: 'saved' });
+      fireEvent.click(box.getByRole('button', { name: 'Save files…' }));
+      expect(await box.findByText(/Your rules changed just now/)).toBeTruthy();
+      expect(files).not.toHaveBeenCalled();
+      expect(box.getByText('# newer')).toBeTruthy();
+      fireEvent.click(box.getByRole('button', { name: 'Save files…' }));
+      await waitFor(() => expect(files).toHaveBeenCalledWith([{ name: 'release.md', text: '# newer' }], undefined));
+    });
+
+    it('in a browser saves one .zip', async () => {
+      const blobs: Blob[] = [];
+      const names: string[] = [];
+      Object.assign(URL, { createObjectURL: (b: Blob) => (blobs.push(b), 'blob:x'), revokeObjectURL: () => {} });
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) { names.push(this.download); });
+      const box = await openBox();
+      fireEvent.click(box.getByRole('button', { name: 'Save as .zip' }));
+      await waitFor(() => expect(names).toEqual(['justlikeme-playbooks.zip']));
+      expect(blobs[0].type).toBe('application/zip');
+      click.mockRestore();
+    });
+
+    it('is off while no playbook has rules', async () => {
+      responses['GET /api/playbooks'] = [pb('release', 'Release')];
+      render(<Playbooks />);
+      expect((await screen.findByRole('button', { name: 'Export all…' }) as HTMLButtonElement).disabled).toBe(true);
+    });
   });
 });

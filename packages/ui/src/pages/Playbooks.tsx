@@ -6,10 +6,12 @@ import { ScopePicker } from '../components/ScopePicker';
 import { HeldPill, holdWhy, RuleEditor, type RulePatch } from '../components/RuleEditor';
 import { EvidenceDrawer } from '../components/EvidenceDrawer';
 import { DeletePlaybook, PlaybookForm } from '../components/PlaybookForm';
+import { ExportAll, ExportPlaybook, ImportPlaybooks } from '../components/PlaybookTransfer';
 import { SectionEditor } from '../components/SectionEditor';
 import { Empty, Icon, InlineError, Meter, PageHead } from '../components/ui';
 import { plural } from '../format';
 import { list, t } from '../i18n';
+import { setBatch } from '../inboxBatch';
 import { AGENT_NAMES, playbookTitle, TYPE_LABEL, noteProjectScopes, type ApplyAgent, type DomainId, type Rule, type RuleHealth, type RuleType } from '../types';
 
 /** A rule at least this sure doesn't show how sure it is. */
@@ -69,8 +71,7 @@ function AllRules({ pbs, onWhy, onOpen, onChanged }: { pbs: Playbook[]; onWhy: (
       {withRules.map((p) => (
         <div key={p.domain} className="all-area">
           <div className="section-head">
-            <h2>{p.title} <span className="count">{p.rules.length}</span></h2>
-            <button className="ghost sm" onClick={() => onOpen(p.domain)}>{t('Open')}</button>
+            <h2><button type="button" className="link" onClick={() => onOpen(p.domain)}>{playbookTitle(p.domain)}</button> <span className="count">{p.rules.length}</span></h2>
           </div>
           <RuleGroups rules={p.rules} onWhy={onWhy} onChanged={onChanged} />
         </div>
@@ -113,7 +114,7 @@ function RuleRow({ r, onWhy, onChanged }: { r: Rule; onWhy: (r: Rule) => void; o
         {r.evidenceIds.length ? (
           <button className="link" onClick={() => onWhy(r)}>{plural(r.evidenceIds.length, 'quote')}</button>
         ) : (
-          <span className="faint">{t('Added by you')}</span>
+          <span className="faint">{r.imported ? t('Imported from {file}', { file: r.imported }) : t('Added by you')}</span>
         )}
         {!askDelete ? (
           <span className="rule-actions">
@@ -209,7 +210,7 @@ const noop = () => {};
 const NOTHING = { n: 0, words: '', known: false };
 
 /** `waiting`: what an apply would change (the status's counts, format.ts waitingToApply), shown on the Apply button. `target`: the playbook to open. */
-export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onOpenLearningSettings, onOpenApply = noop }: { target?: DomainId; waiting?: { n: number; words: string; known?: boolean }; refreshStatus?: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void } = {}) {
+export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onOpenLearningSettings, onOpenApply = noop, onOpenInbox = noop }: { target?: DomainId; waiting?: { n: number; words: string; known?: boolean }; refreshStatus?: () => void; onOpenLearningSettings?: () => void; onOpenApply?: () => void; onOpenInbox?: (id: string) => void } = {}) {
   const unapplied = waiting.n;
   const [pbs, setPbs] = useState<Playbook[] | null>(null);
   const [health, setHealth] = useState<RuleHealth>({ notFollowed: [], stale: [] });
@@ -228,8 +229,9 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
   const [why, setWhy] = useState<Rule | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  /** 'new' or 'edit' show the details form in place of the rules; 'delete' asks above them. */
-  const [form, setForm] = useState<'new' | 'edit' | 'delete' | null>(null);
+  /** 'new' or 'edit' show the details form in place of the rules, files their import; 'delete' and 'export' ask above them. */
+  const [form, setForm] = useState<'new' | 'edit' | 'delete' | 'export' | File[] | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
 
   const healthSeq = useRef(0);
   const load = useCallback(() => {
@@ -257,6 +259,9 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
     else setForm(null);
   };
   noteProjectScopes(pbs?.flatMap((p) => p.rules.map((r) => r.scope)) ?? []);
+  const total = pbs?.reduce((n, p) => n + p.rules.length, 0) ?? 0;
+  /** The playbook marked in the side list: none while a new or imported one is open. */
+  const shown = form === 'new' || Array.isArray(form) ? null : domain;
   return (
     <HealthFlags.Provider value={health}>
     <NotApplied.Provider value={notApplied}>
@@ -278,16 +283,23 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
       <div className="split">
         <nav className="domains" aria-label={t('Playbooks')}>
           {pbs ? (
-            <button className={domain === 'all' ? 'on' : ''} aria-current={domain === 'all'} onClick={() => open('all')}>
-              {t('All')} <span className="count">{pbs.reduce((n, p) => n + p.rules.length, 0)}</span>
+            <button className={shown === 'all' ? 'on' : ''} aria-current={shown === 'all'} onClick={() => open('all')}>
+              {t('All')} <span className="count">{total}</span>
             </button>
           ) : null}
           {(pbs ?? []).map((p) => (
-            <button key={p.domain} className={`${p.domain === domain ? 'on' : ''}${p.rules.length ? '' : ' empty-pb'}`} aria-current={p.domain === domain} onClick={() => open(p.domain)}>
+            <button key={p.domain} className={`${p.domain === shown ? 'on' : ''}${p.rules.length ? '' : ' empty-pb'}`} aria-current={p.domain === shown} onClick={() => open(p.domain)}>
               {playbookTitle(p.domain)} <span className="count">{p.rules.length}</span>
             </button>
           ))}
           {pbs ? <button className="add-playbook" onClick={() => setForm('new')}><Icon name="plus" size={13} />{t('New playbook')}</button> : null}
+          {pbs ? (
+            <>
+              <button className="add-playbook" onClick={() => picker.current?.click()}><Icon name="import" size={13} />{t('Import playbook')}</button>
+              {/* Emptied after each choice, so the same files can be chosen again. */}
+              <input ref={picker} type="file" multiple accept=".md,.markdown,text/markdown" hidden aria-label={t('Playbook files')} onChange={(e) => (e.target.files?.length && setForm([...e.target.files]), (e.target.value = ''))} />
+            </>
+          ) : null}
         </nav>
         <section className="playbook">
           {form === 'new' ? (
@@ -296,6 +308,17 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
               <p className="muted">{t('Learning starts filing suggestions here from its next run. It also suggests playbooks on its own when several rules share a theme.')}</p>
               <PlaybookForm initial={{ title: '', covers: '', when: '' }} onSaved={(id) => void reload(id)} onCancel={() => setForm(null)} />
             </>
+          ) : Array.isArray(form) ? (
+            <ImportPlaybooks
+              files={form}
+              onImported={(ids) => {
+                // A fresh round of the Inbox, so what was just imported is in it.
+                setBatch({ keys: null, left: null, quietAt: null, resting: false });
+                refreshStatus();
+                onOpenInbox(ids[0]);
+              }}
+              onCancel={() => setForm(null)}
+            />
           ) : form === 'edit' && pb ? (
             <>
               <h2>{playbookTitle(pb.domain)}</h2>
@@ -306,7 +329,16 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
               />
             </>
           ) : domain === 'all' && pbs ? (
-            <AllRules pbs={pbs} onWhy={setWhy} onOpen={open} onChanged={load} />
+            <>
+              <div className="section-head">
+                <h2>{t('All')} <span className="count">{total}</span></h2>
+                <span className="actions">
+                  <button className="ghost sm" disabled={!total} onClick={() => setForm('export')}><Icon name="export" size={13} />{t('Export all…')}</button>
+                </span>
+              </div>
+              {form === 'export' ? <ExportAll from={pbs} onClose={() => setForm(null)} /> : null}
+              <AllRules pbs={pbs} onWhy={setWhy} onOpen={open} onChanged={load} />
+            </>
           ) : !pb ? null : editing !== null ? (
             <>
               <h2>{playbookTitle(pb.domain)}</h2>
@@ -343,12 +375,14 @@ export function Playbooks({ target, waiting = NOTHING, refreshStatus = noop, onO
                 </h2>
                 <span className="actions">
                   <button className="ghost sm" onClick={() => setForm('edit')}><Icon name="pencil" size={13} />{t('Edit playbook')}</button>
+                  <button className="ghost sm" disabled={!pb.rules.length} onClick={() => setForm('export')}><Icon name="export" size={13} />{t('Export…')}</button>
                   {pb.core ? null : <button className="danger sm" onClick={() => setForm('delete')}>{t('Delete…')}</button>}
                 </span>
               </div>
               {form === 'delete' && !pb.core ? (
                 <DeletePlaybook id={pb.domain} onDeleted={() => void reload('all')} onCancel={() => setForm(null)} />
               ) : null}
+              {form === 'export' ? <ExportPlaybook id={pb.domain} rules={pb.rules} onClose={() => setForm(null)} /> : null}
               {/* What the details form edits, shown so it is clear there is something to edit. */}
               <dl className="pb-about">
                 {pb.covers ? <><dt>{t('What belongs here')}</dt><dd>{pb.covers}</dd></> : null}

@@ -63,6 +63,7 @@ The Inbox holds everything that needs a decision, most important first:
   true now.
 - **Not followed:** you said an applied rule again in two or more sessions, so your agent isn't following it. Take
   the firmer wording offered, make it a red line, or keep watching.
+- **Imported rules**, under the name of the file they came from. They have no quotes.
 - **New rules**, grouped by playbook. Each shows the quote it came from and how many times you said it.
 - Folded at the bottom: suggestions an accepted rule already covers, rules that may be stale, and things you haven't
   said often enough yet (they wait for more mentions: 4 by default, set in Settings → Learning).
@@ -106,12 +107,42 @@ What you can do here:
 - **Edit** or **Delete** a rule, or change its scope from the dropdown.
 - **Hold back** a rule to keep it in its playbook without sending it to your agents; it shows *Held back* until you
   choose **Send to agents**.
-- **Open** a playbook to edit it as a whole. *Edit all* edits a section as rows, and *Edit the whole file as text*
-  is there for notes of your own.
+- **Open** a playbook to edit it as a whole: choose it in the list on the left, or click its name above its rules in
+  **All**. *Edit all* edits a section as rows, and *Edit the whole file as text* is there for notes of your own.
 - **New playbook** adds your own area. Say what belongs in it, and learning files matching suggestions there.
+- **Export…** saves a playbook as a file, **Export all…** (in **All**) saves every one, and **Import playbook** reads
+  one or several; see
+  [Export and import a playbook](#export-and-import-a-playbook).
 
 Playbooks are plain Markdown files in `~/.justlikeme/playbooks/`. You can edit them by hand or keep them in git, and
 they keep working without JustLikeMe.
+
+### Export and import a playbook
+
+To give your rules to someone, or take them to another computer, open a playbook and choose **Export…**. It is saved
+as one Markdown file anyone can read. Only the rules are in it, with their type and where they apply: never your
+quotes or your notes. Before you save, it lists:
+
+- rules **left out**, because their project has no GitHub name another computer could know it by;
+- rules to **check**, because something private was removed from them or they name a folder on your computer.
+
+To save every playbook with rules, open **All** and choose **Export all…**. You get one file per playbook, with the same
+lists, grouped by playbook, and each file to read first. The desktop app asks for a folder, and asks again before it
+replaces a file that is already there. In a browser (`jlm ui`) the files come as one download,
+`justlikeme-playbooks.zip`: open it to get them out before importing them.
+
+You can go on editing rules while an export is open: the files follow, and what is saved is always what is shown.
+
+To use a file you were given, choose **Import playbook** on the Playbooks page. You see which rules are new, which
+playbook they go in (yours of the same name, or a new one; you can pick another), and which are skipped and why: you
+have the rule, it is in your Inbox or set aside, you turned it down before, its project is not on this computer, or
+it can't be read safely. **Add to Inbox** puts the new ones at the top of your Inbox under the file's name. None is a
+rule until you accept it, *Decide for me* leaves them to you, and they don't expire.
+
+You can choose several files at once. Each is shown under its name with its own new and skipped rules; a rule that is in
+two of them is added once, and a file that is not an exported playbook says so without stopping the others.
+
+A file is a copy, not a link: later changes to the playbook need a new export.
 
 ## Apply: write the rules for your agents
 
@@ -299,6 +330,8 @@ The `jlm` command comes with `npm install -g justlikeme`. It uses the same data 
 | `jlm apply --dry-run` | Show what would be written, as a diff |
 | `jlm apply` | Write it; prints an id for `jlm undo` |
 | `jlm undo <applyId>` | Put an apply's files back; without an id, lists the recent applies |
+| `jlm export [<playbook>…]` | Save playbooks as files (all with rules when none is named); `--out <folder>`, `--force` to replace files. See [Export and import a playbook](#export-and-import-a-playbook) |
+| `jlm import <file>…` | Put an exported playbook's rules in your Inbox; `--dry-run` only shows them, `--into <playbook>` picks where they go |
 | `jlm upgrade [--check]` | Upgrade `jlm` with its web UI, and the desktop app if it's open; `--check` only looks. See [Upgrade](#upgrade) |
 | `jlm uninstall [--keep-data]` | Remove everything JustLikeMe wrote; asks first (`--yes` skips that); see [Uninstall](#uninstall) |
 

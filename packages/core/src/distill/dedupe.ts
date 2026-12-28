@@ -11,7 +11,7 @@ import { runAgent, type Learner, type RunError } from '../runner/run.js';
 import { type DomainId, type Rule } from '../types.js';
 import { playbookIds } from '../playbooks/registry.js';
 import { pathsOverlap } from '../playbooks/scope.js';
-import { listCandidates, rowToCandidate, type StoredCandidate } from './extract.js';
+import { learnedPending, listCandidates, rowToCandidate, type StoredCandidate } from './extract.js';
 import { parseJson, type Runner } from '../runner/ask.js';
 import { kindOf, negated, similar } from './merge.js';
 import { containsSecret } from '../redact.js';
@@ -242,7 +242,7 @@ export async function dedupe(db: Db, agent: Learner, run: Runner = runAgent, opt
   await pool(opts.domains ?? playbookIds(db), CONCURRENCY, async (domain) => {
     if (fatal) return;
     // Members folded under a combined rule are reviewed through it, so they are left out here too.
-    const pending = listCandidates(db, 'pending').filter((c) => c.domain === domain && !c.promotionOf && !c.relatedTo);
+    const pending = learnedPending(db).filter((c) => c.domain === domain);
     if (!pending.length) return;
     // Nothing new in this domain since the last successful pass: don't pay for the same answer twice.
     // A rule accepted since then counts as new: pending suggestions may restate it.
@@ -282,7 +282,7 @@ export async function dedupe(db: Db, agent: Learner, run: Runner = runAgent, opt
         applyGroups(db, groups.related, groups.conflicts, now, res);
       });
     }
-    const after = listCandidates(db, 'pending').filter((c) => c.domain === domain && !c.promotionOf && !c.relatedTo);
+    const after = learnedPending(db).filter((c) => c.domain === domain);
     setSetting(db, markerKey(domain), JSON.stringify([...after.map((c) => c.id), ...rules.map(ruleMark)]));
   });
   // The same rule is often filed under two areas (a photo red line under testing, design and work style), which
@@ -294,7 +294,7 @@ export async function dedupe(db: Db, agent: Learner, run: Runner = runAgent, opt
 
 async function acrossDomains(db: Db, agent: Learner, run: Runner, opts: DedupeOptions, now: Date, res: DedupeResult): Promise<void> {
   // Members already folded under a combined rule are represented by it.
-  const pending = listCandidates(db, 'pending').filter((c) => !c.promotionOf && !c.relatedTo);
+  const pending = learnedPending(db);
   // Duplicates inside one area are the per-domain pass's call; this pass only exists for ones across areas. Accepted
   // rules take part too: a suggestion filed under another area that restates one is attached to it.
   const rules = opts.rules ?? [];
@@ -326,7 +326,7 @@ async function acrossDomains(db: Db, agent: Learner, run: Runner, opts: DedupeOp
       return;
     }
   }
-  const after = listCandidates(db, 'pending').filter((c) => !c.promotionOf && !c.relatedTo);
+  const after = learnedPending(db);
   setSetting(db, markerKey('all'), JSON.stringify([...after.map((c) => c.id), ...rules.map(ruleMark)]));
 }
 

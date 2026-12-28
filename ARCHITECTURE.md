@@ -35,6 +35,9 @@ into the files each agent reads. There is no JustLikeMe server.
   (`cli/src/service.ts`), and ask in a terminal with menus (`cli/src/tty.ts`). `jlm review` orders the Inbox's
   decisions as the app does (`pages/Inbox.tsx`; the UI bundle does not import core, so the grouping and order are kept
   in step by hand). `jlm config` covers the settings the app shows, listed in `settings.ts`.
+- **Export and import**: the page and the CLI pass the file's text to and from the API, so the service opens no path a
+  page names. The desktop app saves through dialogs of its own (`save_file`, and `save_files` for a folder, in main.rs;
+  `save.rs` never replaces a file it was not told to), a browser downloads (several files as one .zip, `ui/src/zip.ts`).
 - **Upgrades** (`cli/src/upgrade.ts`): `jlm upgrade` replaces its own npm package and restarts a background service.
   For the desktop app it posts to `/api/app-update`; the sidecar passes that to main.rs on stdout and hears back on
   stdin (`core/src/appupdate.ts`), so the app's own updater, which checks signatures, is the only thing that installs it.
@@ -68,7 +71,8 @@ into the files each agent reads. There is no JustLikeMe server.
    *Not now*. Accepted rules go into a playbook: a Markdown file in `playbooks/` (`core/src/playbooks/store.ts`), with
    per-rule metadata in `rules_meta`. Rejections are kept so they are never suggested again. *Not now* (status
    `dismissed`) teaches nothing: like an expired suggestion it blocks nothing, and it can be restored from the Inbox's
-   Skipped group.
+   Skipped group. A playbook exported to a file (`core/src/playbooks/transfer.ts`) is imported here too: its rules become
+   candidates with `imported` set to the file's name and no quotes, which learning, expiry and *Decide for me* leave alone.
 5. **Apply** (`core/src/apply/`): plans every change as a diff (marked blocks in `~/.claude/CLAUDE.md`,
    `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.copilot/copilot-instructions.md`, project files, path-limited
    rule files, skills), backs up what it replaces, writes, and records an apply id for undo. Skills are generated

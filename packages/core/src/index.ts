@@ -10,6 +10,7 @@ export { LANGUAGES, LEARN_EVERY, MAX_SINCE_DAYS, THEMES, loadConfig } from './co
 export { detectAgents } from './runner/detect.js';
 export { LEARNERS, type Learner } from './runner/run.js';
 export { PlaybookStore } from './playbooks/store.js';
+export type { ExportedPlaybook, ImportResult, SkipWhy } from './playbooks/transfer.js';
 export { listApplies, type ApplyChange } from './apply/apply.js';
 export { AGENTS } from './agents/descriptors.js';
 export { uninstall, type UninstallResult } from './apply/uninstall.js';

@@ -13,6 +13,7 @@ import { latestVersion, newer } from './latest.js';
 import type { AppUpdates } from './appupdate.js';
 import type { Resolve, ReviewAction } from './distill/review.js';
 import { RULE_TYPES, type DomainId, type RuleType, type Scope } from './types.js';
+import { RULE_MAX } from './playbooks/format.js';
 import { MAX_PATHS, validPaths, validScope } from './playbooks/scope.js';
 import type { SessionStatus } from './sessions.js';
 
@@ -72,7 +73,6 @@ function pathsParam(v: unknown): string[] | null {
 }
 
 /** A rule's words as stored: one kind of line break, trimmed, at most RULE_MAX characters (empty stays empty). */
-const RULE_MAX = 4000;
 function ruleText(raw: string): string {
   const text = raw.replace(/\r\n?/g, '\n').trim();
   if (text.length > RULE_MAX) throw new CoreError(400, `a rule is at most ${RULE_MAX} characters`);
@@ -187,7 +187,25 @@ function routes(core: Core, appUpdates?: AppUpdates): [string, RegExp, Handler][
         return core.addPlaybook({ ...input, title: input.title ?? '' });
       },
     ],
-    // Before /api/playbooks/:id, which would take `starting` as a playbook id (registry.ts keeps that id free).
+    // An exported playbook's text (the page reads the file; the service opens no path the page names). `dryRun`: only what
+    // it would do. The CLI sends one file, the page a list of `files` to import together.
+    [
+      'POST',
+      /^\/api\/playbooks\/import$/,
+      (_r, _p, b) => {
+        const { dryRun, files } = (b ?? {}) as { dryRun?: unknown; files?: unknown };
+        const file = (f: unknown) => {
+          const into = optStr(f, 'into');
+          return { text: optStr(f, 'text') ?? '', fileName: optStr(f, 'fileName') ?? '', ...(into === undefined ? {} : { into: domainParam(core, into) }) };
+        };
+        if (Array.isArray(files)) return core.importPlaybooks(files.map(file), dryRun === true);
+        const { text, ...o } = file(b);
+        return core.importPlaybook(text, { ...o, dryRun: dryRun === true });
+      },
+    ],
+    ['GET', /^\/api\/playbooks\/export$/, () => core.exportPlaybooks()],
+    ['GET', /^\/api\/playbooks\/([^/]+)\/export$/, (_r, [d]) => core.exportPlaybook(domainParam(core, d))],
+    // Before /api/playbooks/:id, which would take `starting` (and `import`) as a playbook id (registry.ts keeps those ids free).
     ['GET', /^\/api\/playbooks\/starting$/, () => core.startingPlaybooks()],
     ['POST', /^\/api\/playbooks\/starting$/, () => (core.markPlaybooksChosen(), { ok: true })],
     ['POST', /^\/api\/playbooks\/([^/]+)$/, (_r, [d], b) => core.updatePlaybook(domainParam(core, d), playbookBody(b))],

@@ -77,12 +77,26 @@ describe('Inbox: a list in groups beside the selected item', () => {
     }
   });
 
+  it('imported rules come first under the name of their file, with no quotes, and are not for "Decide for me"', async () => {
+    setup({ pending: [c('i1', 'release', { imported: 'from-alex.md', evidenceIds: [], text: 'Thank users' })] });
+    const list = await screen.findByRole('region', { name: 'Inbox items' });
+    expect(within(list).getByRole('region', { name: 'Imported from from-alex.md' })).toBeTruthy();
+    expect(list.querySelector('.inbox-row')!.textContent).toContain('Release');
+    expect(screen.queryByRole('button', { name: /quote/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Decide for me' })).toBeNull();
+    cleanup();
+    setup({ pending: [c('d1', 'design'), c('i1', 'release', { imported: 'from-alex.md', evidenceIds: [] })] });
+    await screen.findByRole('button', { name: 'Decide for me' });
+    const groups = within(screen.getByRole('region', { name: 'Inbox items' })).getAllByRole('region').map((r) => r.getAttribute('aria-label'));
+    expect(groups.slice(0, 2)).toEqual(['Imported from from-alex.md', 'Design & UX']);
+  });
+
   it('"Decide for me" asks first, then decides once and says what it did; "Always" also turns it on', async () => {
     setup({ pending: [c('d1', 'design')] });
     responses['POST /api/inbox/decide'] = { status: 'done', output: '3 accepted, 1 merged into rules you have, 0 playbooks created, 0 reworded\n2 contradictions left for you\napplied to your agents (a1)\n' };
     fireEvent.click(await screen.findByRole('button', { name: 'Decide for me' }));
     const box = screen.getByRole('dialog', { name: 'Decide for me' });
-    expect(within(box).getByText(/Contradictions stay here for you/)).toBeTruthy();
+    expect(within(box).getByText(/Contradictions and imported rules stay here for you/)).toBeTruthy();
     expect(calls.some((x) => x.url === '/api/inbox/decide')).toBe(false);
     fireEvent.click(within(box).getByRole('button', { name: 'Decide now' }));
     expect(await screen.findByText('3 rules accepted · 1 merged into rules you have · 2 contradictions left for you · applied to your agents')).toBeTruthy();

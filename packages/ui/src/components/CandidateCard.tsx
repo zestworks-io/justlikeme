@@ -178,17 +178,19 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
           <div className="rule-controls">
             <ScopePicker scope={c.scope} paths={c.paths} evidenceIds={evidenceIds} domain={c.domain} disabled={busy} onChange={(scope, paths) => void act({ kind: 'scope', scope, ...(paths !== undefined ? { paths } : {}) })} />
             <PlaybookPicker value={c.domain} disabled={busy} onChange={(domain) => void act({ kind: 'domain', domain })} />
-            <button
-              type="button"
-              className="chip"
-              aria-expanded={showWhy}
-              aria-controls={`q-${c.id}`}
-              onClick={() => setShowWhy(rememberQuotes(!showWhy))}
-              title={t('See what you said that this rule comes from')}
-            >
-              <Icon name="quote" size={13} />
-              {plural(quoteCount(c), 'quote')}
-            </button>
+            {c.imported ? <span className="faint">{t('Imported from {file}', { file: c.imported })}</span> : (
+              <button
+                type="button"
+                className="chip"
+                aria-expanded={showWhy}
+                aria-controls={`q-${c.id}`}
+                onClick={() => setShowWhy(rememberQuotes(!showWhy))}
+                title={t('See what you said that this rule comes from')}
+              >
+                <Icon name="quote" size={13} />
+                {plural(quoteCount(c), 'quote')}
+              </button>
+            )}
             {c.promotionOf ? <span className="tag tag-promo">{t('Seen in 3+ projects. Use everywhere?')}</span> : null}
           </div>
         ) : null}
@@ -206,7 +208,7 @@ export function CandidateCard({ c, onChanged, keepOnly, inArea, alsoReject = [] 
         </div>
       ) : null}
       {/* Inline, under the decision buttons: read why while the rule and Accept stay in view. */}
-      {showWhy ? (
+      {showWhy && !c.imported ? (
         <section id={`q-${c.id}`} className="inline-quotes" aria-label={t('Where this came from')}>
           <p className="inline-quotes-head">{t('Your own words. Only these are used as evidence.')}</p>
           {evidenceIds ? <QuoteList ids={evidenceIds} /> : <Skeleton rows={2} label={t('Loading quotes…')} />}

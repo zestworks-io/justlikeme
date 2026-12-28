@@ -76,7 +76,7 @@ export class PlaybookStore {
       const p = parsePlaybook(original);
       const withIds = p.rules.map((r, k) => ({ ...r, id: r.id || `pending-${k}` }));
       const round = renderPlaybook(domain, p.title ?? this.title(domain), withIds, p.passthrough, p);
-      const strip = (l: string) => l.replace(/<!-- jlm:\S* scope=.+? -->/, '').replace(/^\s*(?:[-*]|\d+\.)\s+/, '').trim();
+      const strip = (l: string) => l.replace(/<!-- jlm(?::\S*)? scope=.+? -->/, '').replace(/^\s*(?:[-*]|\d+\.)\s+/, '').trim();
       const kept = new Set(round.replace(/\r\n?/g, '\n').split('\n').map(strip));
       const lost = original.replace(/\r\n?/g, '\n').split('\n').map(strip).filter((l) => l && l !== '---' && !/^(domain|title|updatedAt):/.test(l) && !kept.has(l));
       if (lost.length) copyFileSync(f, `${f}.bak-${Date.now()}`);

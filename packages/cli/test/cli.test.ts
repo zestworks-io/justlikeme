@@ -104,6 +104,33 @@ describe('jlm', () => {
     expect(existsSync(env.JLM_HOME)).toBe(false);
   });
 
+  it('export saves a playbook as a file, and import puts its rules in another Inbox', { timeout: 30_000 }, () => {
+    expect(jlm('add', 'Release notes thank users', '--playbook', 'release').code).toBe(0);
+    const out = join(root, 'files');
+    const e = jlm('export', '--out', out);
+    expect(e).toMatchObject({ code: 0, err: '' });
+    const file = join(out, 'release.md');
+    expect(e.out).toBe(`✓ ${file}  1 rule\n`);
+    expect(readdirSync(out)).toEqual(['release.md']);
+    // Never over a file that is there, unless told to.
+    expect(jlm('export', 'release', '--out', out).err).toContain('already there: add --force');
+    expect(jlm('export', 'Release', '--out', out, '--force').code).toBe(0);
+    expect(jlm('export', 'voice', '--out', out)).toMatchObject({ code: 1, out: expect.stringContaining('no rules to export') });
+    expect(jlm('export', 'nope', '--out', out).err).toContain('no playbook is called nope');
+
+    env.JLM_HOME = join(root, 'other-computer');
+    const other = join(root, 'notes.md');
+    writeFileSync(other, '# Notes');
+    // One wrong file: none is imported.
+    expect(jlm('import', file, other)).toMatchObject({ code: 1, err: expect.stringContaining(`${other}: not a playbook exported from JustLikeMe`) });
+    expect(jlm('import', file, '--dry-run').out).toContain('Nothing was added');
+    expect(jlm('review', 'list').out).toContain('Nothing to review.');
+    expect(jlm('import', file).out).toBe(`${file}  1 new suggestion in Release\n  + Release notes thank users (Rule, all projects)\n\nThey wait in your Inbox: jlm review\n`);
+    expect(jlm('review', 'list').out).toMatch(/Release · All projects · imported from release\.md\n +Release notes thank users/);
+    expect(jlm('import', file).out).toContain('– Release notes thank users (already in your Inbox or set aside)');
+    expect(jlm('import').code).toBe(2);
+  });
+
   it('ships the web UI inside the package', () => {
     expect(readFileSync(join(__dirname, '..', 'dist', 'ui', 'index.html'), 'utf8')).toContain('<title>JustLikeMe</title>');
   });
@@ -117,7 +144,7 @@ describe('jlm', () => {
   it('help lists exactly the commands it has; others are unknown', { timeout: 30_000 }, () => {
     const help = jlm('--help').out;
     const cmds = [...new Set([...help.matchAll(/^  ([a-z]+)\b/gm)].map((m) => m[1]))];
-    expect(cmds).toEqual(['ui', 'learn', 'review', 'rules', 'add', 'apply', 'undo', 'status', 'doctor', 'config', 'daemon', 'upgrade', 'uninstall']);
+    expect(cmds).toEqual(['ui', 'learn', 'review', 'rules', 'add', 'apply', 'undo', 'export', 'import', 'status', 'doctor', 'config', 'daemon', 'upgrade', 'uninstall']);
     expect(jlm('help').out).toBe(help);
     expect(jlm('nope').code).toBe(2);
     expect(jlm('--version').out.trim()).toBe(JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8')).version);

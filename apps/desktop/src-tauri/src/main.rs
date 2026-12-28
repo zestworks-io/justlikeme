@@ -1,6 +1,8 @@
 // JustLikeMe desktop shell: starts the core daemon as a sidecar, shows the UI, lives in the tray.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod save;
+
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -13,6 +15,7 @@ use tauri::menu::{Menu, MenuItem};
 use tauri_plugin_updater::Update;
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
@@ -43,6 +46,8 @@ struct Shell {
     install_when_ready: AtomicBool,
     /// What the updater knows, for Settings → About.
     update_state: Mutex<UpdateState>,
+    /// The folder chosen last for exported playbooks (`save_files`): asked before replacing, it is used again.
+    export_folder: Mutex<Option<PathBuf>>,
 }
 
 /// The updater's state as Settings → About reads it (`update_status`): `{ "state": "up-to-date" }`, and so on.
@@ -273,6 +278,12 @@ const INIT_SCRIPT: &str = r#"(function () {
     setAutostart: function (on) { return window.__TAURI__.core.invoke(on ? "plugin:autostart|enable" : "plugin:autostart|disable"); },
     getAutostart: function () { return window.__TAURI__.core.invoke("plugin:autostart|is_enabled"); },
     notify: function (title, body) { return window.__TAURI__.core.invoke("plugin:notification|notify", { options: { title: title, body: body } }); },
+    saveFile: function (name, text) {
+      return window.__TAURI__.core.invoke("save_file", { name: name, text: text }).catch(function (e) { throw new Error(String(e)); });
+    },
+    saveFiles: function (files, replace) {
+      return window.__TAURI__.core.invoke("save_files", { files: files, replace: replace }).catch(function (e) { throw new Error(String(e)); });
+    },
     update: {
       status: function () { return window.__TAURI__.core.invoke("update_status"); },
       check: function () { return window.__TAURI__.core.invoke("update_check"); },
@@ -326,6 +337,51 @@ fn open_in_browser(url: &tauri::Url) {
     if let Err(e) = tauri_plugin_shell::open::open(None, url.as_str(), None) {
         eprintln!("jlm: could not open {url}: {e}");
     }
+}
+
+/// Saves an exported playbook where the user chooses (the webview can't download files). False when they cancel.
+/// Async: the dialog blocks its thread, which must not be the main one.
+#[tauri::command]
+async fn save_file(window: tauri::WebviewWindow, name: String, text: String) -> Result<bool, String> {
+    let dialog = window.dialog().file().set_parent(&window).set_file_name(name).add_filter("Markdown", &["md"]);
+    let Some(chosen) = dialog.blocking_save_file() else { return Ok(false) };
+    let path = chosen.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(true)
+}
+
+#[derive(Deserialize)]
+struct NewFile {
+    name: String,
+    text: String,
+}
+
+/// What `save_files` did. `Exists`: nothing was written, as these files are in the folder already.
+#[derive(serde::Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+enum Saved {
+    Cancelled,
+    Exists { folder: String, files: Vec<String> },
+    Saved,
+}
+
+/// Saves exported playbooks in a folder the user chooses. With `replace` (the files the user agreed to replace, after
+/// `Exists`) they go in the folder chosen before. The page never names a folder. Async for its dialog, as save_file.
+#[tauri::command]
+async fn save_files(window: tauri::WebviewWindow, files: Vec<NewFile>, replace: Option<Vec<String>>) -> Result<Saved, String> {
+    let shell = window.state::<Shell>();
+    if replace.is_none() {
+        let Some(chosen) = window.dialog().file().set_parent(&window).blocking_pick_folder() else { return Ok(Saved::Cancelled) };
+        *shell.export_folder.lock().unwrap() = Some(chosen.into_path().map_err(|e| e.to_string())?);
+    }
+    let folder = shell.export_folder.lock().unwrap().clone().ok_or("no folder chosen")?;
+    let files: Vec<(String, String)> = files.into_iter().map(|f| (f.name, f.text)).collect();
+    let there = save::write_files(&folder, &files, &replace.unwrap_or_default())?;
+    if there.is_empty() {
+        return Ok(Saved::Saved);
+    }
+    let folder = folder.file_name().map_or_else(|| folder.display().to_string(), |n| n.to_string_lossy().into_owned());
+    Ok(Saved::Exists { folder, files: there })
 }
 
 /// A link clicked in the UI that opens a new tab (INIT_SCRIPT catches those clicks).
@@ -533,11 +589,12 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Shell::default())
-        .invoke_handler(tauri::generate_handler![update_status, update_check, update_install, open_link])
+        .invoke_handler(tauri::generate_handler![update_status, update_check, update_install, open_link, save_file, save_files])
         .setup(|app| {
             let handle = app.handle().clone();
             // The sidecar exits by itself when another JustLikeMe service already serves this data dir.

@@ -12,6 +12,10 @@ Learn and apply:
   apply [--dry-run]   Write accepted rules for your agents; --dry-run only shows the changes
   undo <applyId>      Put back the files an apply changed (without an id: lists recent applies)
 
+Export and import:
+  export [playbook]   Save playbooks as files to give away or take to another computer
+  import <file>       Put an exported playbook's rules in your Inbox, to accept or not
+
 Check:
   status              What was learned, what waits for you, and whether the service runs
   doctor              Check your agents and the GitHub CLI, and how to fix what is missing
@@ -155,6 +159,31 @@ Options:
 
 Example:
   jlm config set minQuotes 3`,
+
+  export: `Usage: jlm export [<playbook> ...] [--out <folder>] [--force]
+
+Saves each playbook named, by its id or title (or the start of one), as a readable Markdown file: release.md. Without a name,
+every playbook with rules. Your quotes and folders are never in it. Rules for a project with no GitHub
+name are left out, and secrets are removed; it lists both, so read the file before you give it away.
+
+Options:
+  --out <folder>      Where to save (this folder unless you say)
+  --force             Replace files that are there already
+  --json              Machine-readable output
+
+Example:
+  jlm export release "Work style" --out ~/Desktop`,
+
+  import: `Usage: jlm import <file> ... [--into <playbook>] [--dry-run]
+
+Puts an exported playbook's rules in your Inbox. None is a rule until you accept it: jlm review. They go in
+your playbook of the same name, which is made if you have none. Rules you already have or turned down are
+skipped, and so are rules for projects that are not on this computer.
+
+Options:
+  --into <playbook>   The playbook to put them in instead: its id or title
+  --dry-run           Only show what would be added and skipped
+  --json              Machine-readable output`,
 
   apply: `Usage: jlm apply [--dry-run]
 

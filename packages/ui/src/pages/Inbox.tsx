@@ -172,7 +172,9 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
   const units = reviewOrder(cands?.pending.filter((c) => !inConflict.has(c.id) && !grouped.has(c.id)) ?? []);
   const clashes = units.filter((c) => c.conflictsRule);
   const covered = units.filter((c) => !c.conflictsRule && c.similar);
-  const fresh = units.filter((c) => !c.conflictsRule && !c.similar);
+  // Imported rules come first: you just asked for them.
+  const [imported, learned] = [true, false].map((x) => units.filter((c) => !c.conflictsRule && !c.similar && !!c.imported === x));
+  const fresh = [...imported, ...learned];
   const pairs = (cands?.conflicts ?? []).filter(([n, o]) => byId.get(n) && byId.get(o));
   const waiting = [...(cands?.waiting ?? [])].sort((a, b) => b.confidence - a.confidence);
 
@@ -216,7 +218,8 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
       items: [...pairs.map(([n, o]): Item => ({ key: `pair:${n}`, kind: 'pair', newer: byId.get(n)!, older: byId.get(o)! })), ...clashes.map(rule('clash'))],
     },
     { id: 'unfollowed', section: 'unfollowed' as const, title: t('Not followed'), items: health.unfollowed.map((x): Item => ({ key: `nf:${x.r.id}`, kind: 'unfollowed', ...x })) },
-    ...byPlaybook(fresh).map(([d, cs]) => ({ id: `new:${d}`, section: 'new' as const, title: playbookTitle(d), items: cs.map(rule('new')) })),
+    ...[...new Set(imported.map((c) => c.imported!))].map((file) => ({ id: `new:from:${file}`, section: 'new' as const, title: t('Imported from {file}', { file }), items: imported.filter((c) => c.imported === file).map(rule('new')) })),
+    ...byPlaybook(learned).map(([d, cs]) => ({ id: `new:${d}`, section: 'new' as const, title: playbookTitle(d), items: cs.map(rule('new')) })),
     { id: 'covered', section: 'covered' as const, title: t('Already covered'), items: covered.map(rule('covered')) },
     { id: 'stale', section: 'stale' as const, title: t('Possibly stale'), items: health.stale.map((x): Item => ({ key: `st:${x.r.id}`, kind: 'stale', ...x })) },
     { id: 'waiting', section: 'waiting' as const, title: t('Waiting for more evidence'), items: waiting.map(rule('waiting')) },
@@ -443,7 +446,9 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
     else if (i.kind === 'skipped') parts.push(t('Skipped {when}', { when: ago(i.c.dismissedAt ?? i.c.createdAt) }));
     else if (i.section === 'clash') parts.push(t('Contradicts: {text}', { text: i.c.conflictsRule!.text }));
     else if (i.section === 'covered') parts.push(t('Already says: {text}', { text: i.c.similar!.text }));
-    else {
+    else if (i.c.imported) {
+      if (view === 'category') parts.push(playbookTitle(i.c.domain));
+    } else {
       // The count first, so a long project name can't cut it off.
       const q = quoteCount(i.c);
       parts.push(<span key="q" className={q >= STRONG ? 'strong' : undefined}>{plural(q, 'quote')}</span>);
@@ -455,7 +460,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
       const at = itemTime(i);
       // The day is in the heading: today's rows say how long ago, older ones the time of day.
       const label = at && (dayLabel(at) === t('Today') ? ago(at) : new Date(at).toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' }));
-      const kind = i.kind === 'rule' && i.section === 'new' ? playbookTitle(i.c.domain) : where(i);
+      const kind = i.kind === 'rule' && i.section === 'new' ? (i.c.imported ? t('Imported from {file}', { file: i.c.imported }) : playbookTitle(i.c.domain)) : where(i);
       parts.unshift(<span key="kind" className="inbox-kind">{kind}</span>, ...(at ? [<time key="at" dateTime={at} title={when(at)}>{label}</time>] : []));
     }
     // One colour per kind of attention: red lines, contradictions, suggested playbooks. The rest stay neutral, and
@@ -567,8 +572,8 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
   const applyFirst = !!unapplied;
   const notAppliedLine = t("{changes} not applied yet: your agents don't get accepted rules until you apply them.", { changes: unappliedWords });
   // What "Decide for me" can settle (core autoResolve): new rules, repeats, suggested playbooks, and rules not followed
-  // that have firmer wording. Contradictions, stale rules and what waits for a second mention stay.
-  const decidable = fresh.length + covered.length + suggested.length + health.unfollowed.filter((x) => x.nf.stronger).length;
+  // that have firmer wording. Contradictions, imported and stale rules and what waits for a second mention stay.
+  const decidable = learned.length + covered.filter((c) => !c.imported).length + suggested.length + health.unfollowed.filter((x) => x.nf.stronger).length;
   return (
     <main className="page wide inbox">
       <PageHead title={t('Inbox')} sub={t('What needs you now: suggested rules and playbooks, contradictions, and rules your agents are not following or that may be stale.')}>
@@ -591,7 +596,7 @@ export function Inbox({ target, status, refreshStatus, onOpenLearningSettings, o
             </>
           }
         >
-          <p>{t("JustLikeMe accepts every rule that is ready, merges repeats into the rules you have, creates the suggested playbooks, gives firmer wording to rules your agents don't follow, and applies it all to your agents. Contradictions stay here for you. Every rule can be deleted and every apply undone.")}</p>
+          <p>{t("JustLikeMe accepts every rule that is ready, merges repeats into the rules you have, creates the suggested playbooks, gives firmer wording to rules your agents don't follow, and applies it all to your agents. Contradictions and imported rules stay here for you. Every rule can be deleted and every apply undone.")}</p>
         </ConfirmBox>
       ) : null}
       {decided?.note ? <p className="callout" role="status" tabIndex={-1} ref={decidedRef}>{decided.note}</p> : null}

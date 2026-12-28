@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../src/db.js';
@@ -52,6 +52,26 @@ afterEach(async () => {
 });
 
 describe('server', () => {
+  it('exports a playbook, and imports a file into the Inbox only when it is not a dry run', async () => {
+    const post = (b: object) => api('/api/playbooks/import', { method: 'POST', body: JSON.stringify(b) });
+    const text = readFileSync(new URL('./fixtures/release-from-alex.md', import.meta.url), 'utf8');
+    const pending = async () => (await (await api('/api/candidates')).json()).pending.filter((c: { imported?: string }) => c.imported === 'alex.md').length;
+    const dry = await (await post({ text, fileName: 'alex.md', dryRun: true })).json();
+    expect(dry).toMatchObject({ into: { id: 'release' }, ids: [], skipped: [{ why: 'project', project: 'acme/shop' }] });
+    expect(dry.add).toHaveLength(3);
+    expect(await pending()).toBe(0);
+    expect((await (await post({ text, fileName: 'alex.md' })).json()).ids).toHaveLength(3);
+    expect(await pending()).toBe(3);
+    expect((await post({ text: '# Just notes' })).status).toBe(400);
+    expect((await post({ text, into: 'nope' })).status).toBe(404);
+    await api('/api/rules', { method: 'POST', body: JSON.stringify({ domain: 'release', text: 'Tag every release' }) });
+    expect(await (await api('/api/playbooks/release/export')).json()).toMatchObject({ fileName: 'release.md', count: 1, left: [] });
+    expect(await (await api('/api/playbooks/export')).json()).toMatchObject([{ id: 'release', fileName: 'release.md', count: 1 }]);
+    const both = await (await post({ files: [{ text, fileName: 'again.md' }, { text: '# Just notes', fileName: 'notes.md' }], dryRun: true })).json();
+    expect(both).toMatchObject([{ add: [] }, { error: expect.stringContaining('not a playbook') }]);
+    expect((await post({ files: [{ text, into: 'nope' }] })).status).toBe(404);
+  });
+
   it('a rule added or reworded is stored with one kind of line break, and refused past 4000 characters', async () => {
     const add = (b: object) => api('/api/rules', { method: 'POST', body: JSON.stringify(b) });
     const r = await (await add({ domain: 'release', text: '  Run the tests\r\nbefore saying done\r' })).json();

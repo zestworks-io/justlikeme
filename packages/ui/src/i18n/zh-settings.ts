@@ -157,7 +157,7 @@ export const zh: Record<string, string> = {
   'Deciding…': '正在决定…',
   'Decide now': '现在决定',
   'Always decide for me': '以后都帮我决定',
-  "JustLikeMe accepts every rule that is ready, merges repeats into the rules you have, creates the suggested playbooks, gives firmer wording to rules your agents don't follow, and applies it all to your agents. Contradictions stay here for you. Every rule can be deleted and every apply undone.": 'JustLikeMe 会接受所有可以接受的规则，把重复的并入已有规则，创建建议的规则手册，为 agent 没有遵守的规则换上更明确的措辞，然后全部应用到你的 agent。互相矛盾的会留在这里等你。每条规则都可以删除，每次应用都可以撤销。',
+  "JustLikeMe accepts every rule that is ready, merges repeats into the rules you have, creates the suggested playbooks, gives firmer wording to rules your agents don't follow, and applies it all to your agents. Contradictions and imported rules stay here for you. Every rule can be deleted and every apply undone.": 'JustLikeMe 会接受所有可以接受的规则，把重复的并入已有规则，创建建议的规则手册，为 agent 没有遵守的规则换上更明确的措辞，然后全部应用到你的 agent。互相矛盾的规则和导入的规则会留在这里等你。每条规则都可以删除，每次应用都可以撤销。',
   '{n} days': '{n} 天',
   'Learn from my GitHub review comments': '从我的 GitHub 审查评论中学习',
   'Skip what agents wrote as me': '跳过代理以我的名义写的内容',

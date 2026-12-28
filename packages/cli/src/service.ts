@@ -1,5 +1,5 @@
 import { request } from 'node:http';
-import { Core, PlaybookStore, loadConfig, openDb, runningDaemon, type Rule, type RuleType } from '@justlikeme/core';
+import { Core, PlaybookStore, loadConfig, openDb, runningDaemon, type ExportedPlaybook, type ImportResult, type Rule, type RuleType } from '@justlikeme/core';
 import type { Listing, Suggestion } from './review.js';
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -79,6 +79,8 @@ export interface Service {
   editRule(id: string, patch: { text?: string; scope?: string }): Promise<void>;
   holdRule(id: string, held: boolean): Promise<void>;
   deleteRule(id: string): Promise<void>;
+  exportPlaybook(id: string): Promise<ExportedPlaybook>;
+  importPlaybook(text: string, o: { fileName: string; into?: string; dryRun: boolean }): Promise<ImportResult>;
   config(): Promise<Config>;
   putConfig(patch: unknown): Promise<Config>;
 }
@@ -98,6 +100,8 @@ export async function connect(): Promise<Service> {
       editRule: async (id, patch) => void (await call(rule(id), 'PUT', patch)),
       holdRule: async (id, held) => void (await call(rule(id), 'PUT', { held })),
       deleteRule: async (id) => void (await call(`${rule(id)}/delete`, 'POST')),
+      exportPlaybook: (id) => call<ExportedPlaybook>(`/api/playbooks/${encodeURIComponent(id)}/export`),
+      importPlaybook: (text, o) => call<ImportResult>('/api/playbooks/import', 'POST', { text, ...o }),
       config: () => call<Config>('/api/config'),
       putConfig: (patch) => call<Config>('/api/config', 'PUT', patch),
     };
@@ -117,6 +121,8 @@ export async function connect(): Promise<Service> {
     editRule: async (id, patch) => void core.editRule(id, patch as never),
     holdRule: async (id, held) => void core.holdRule(id, held),
     deleteRule: async (id) => core.deleteRule(id),
+    exportPlaybook: (id) => core.exportPlaybook(id),
+    importPlaybook: (text, o) => core.importPlaybook(text, o),
     config: async () => core.config,
     putConfig: async (patch) => core.putConfig(patch),
   };
